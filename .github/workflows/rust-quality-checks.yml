@@ -17,10 +17,12 @@ jobs:
       - name: Install Rust toolchain
         run: rustup show
 
-      - name: Install FFmpeg for recording tests
+      - name: Install FFmpeg for Rust quality checks
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends ffmpeg
+          ffmpeg -version
+          ffprobe -version
 
       - name: Run quality gate
         timeout-minutes: 15
