@@ -145,6 +145,24 @@ fn corner_gain(img: &RgbImage) -> Result<Option<String>> {
     Ok(gain(&format!("+{number}")))
 }
 
+fn resolve_name(
+    local: &str,
+    words: &BTreeSet<&str>,
+    use_model: bool,
+    reread: impl FnOnce() -> Option<String>,
+) -> Option<String> {
+    if use_model {
+        return reread();
+    }
+    let alternative = |word: &str| super::reread::one_glyph(word, local);
+    if words.contains(local) || local.chars().count() < 5 || !words.iter().any(|w| alternative(w)) {
+        return Some(local.to_owned());
+    }
+    // A different known spelling and two identical OCR mistakes can coexist.
+    // Resolve the disagreement on the actual ribbon before recording either name.
+    reread().filter(|name| name == local || (words.contains(name.as_str()) && alternative(name)))
+}
+
 fn read(
     frame: &Frame,
     a: &Analyzer<'_>,
@@ -172,14 +190,7 @@ fn read(
         a.ocr_command,
     )?;
     let local = local.split_whitespace().collect::<String>();
-    let variants: Vec<_> = words
-        .iter()
-        .copied()
-        .filter(|word| local.chars().count() >= 5 && super::reread::one_glyph(word, &local))
-        .collect();
-    let name = if a.ocr_command.is_none()
-        || (!words.contains(local.as_str()) && !variants.is_empty())
-    {
+    let name = resolve_name(&local, words, a.ocr_command.is_none(), || {
         let (w, h) = rgb.dimensions();
         let picture = img.crop_imm(
             w * 678 / 1000,
@@ -188,16 +199,8 @@ fn read(
             h * 79 / 1000,
         );
         let prompt = "戦利品通知の一行を拡大しました。アイコンの右に書かれた日本語の品名だけを、一字ずつ画面通りに写してください。読めない場合は空文字にしてください。";
-        let read = reader.read(frame.second, &local, &mask, &picture, prompt, a.model)?;
-        if a.ocr_command.is_none() {
-            read
-        } else {
-            read.filter(|s| variants.contains(&s.as_str()))
-                .or(Some(local))
-        }
-    } else {
-        Some(local)
-    };
+        reader.read(frame.second, &local, &mask, &picture, prompt, a.model)
+    });
     let Some(name) = name.filter(|s| super::valid_name(s)) else {
         return Ok(None);
     };
@@ -213,7 +216,7 @@ pub(super) fn confirm(
     events: &[Event],
     a: &Analyzer<'_>,
     video: &Path,
-) -> Result<Vec<Event>> {
+) -> Result<Vec<super::Sighting>> {
     let mut reader = super::reread::Reader::default();
     let words = events
         .iter()
@@ -240,6 +243,26 @@ pub(super) fn confirm(
 mod tests {
     use super::*;
     use std::{fs, os::unix::fs::PermissionsExt, process::Command};
+
+    #[test]
+    fn disputed_crop_requires_agreement_from_the_unprompted_reread() {
+        let crop = "テッキュウのパネ";
+        let source = "テッキュウのバネ";
+        let words = BTreeSet::from([source]);
+        for answer in [None, Some(""), Some("ヘビの下あご")] {
+            assert!(resolve_name(crop, &words, false, || answer.map(str::to_owned)).is_none());
+        }
+        for answer in [crop, source] {
+            assert_eq!(
+                resolve_name(crop, &words, false, || Some(answer.into())).as_deref(),
+                Some(answer)
+            );
+        }
+        assert_eq!(
+            resolve_name(source, &words, false, || panic!("already agrees")).as_deref(),
+            Some(source)
+        );
+    }
 
     #[test]
     fn silent_field_feed_preserves_two_adjacent_names_and_the_held_display() -> Result<()> {

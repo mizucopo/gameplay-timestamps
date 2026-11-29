@@ -3,7 +3,7 @@ mod gift;
 mod hud;
 mod reread;
 
-use std::{collections::BTreeSet, path::Path, sync::LazyLock};
+use std::{collections::BTreeSet, ops::RangeInclusive, path::Path, sync::LazyLock};
 
 use anyhow::Result;
 use image::{DynamicImage, codecs::jpeg::JpegEncoder};
@@ -64,6 +64,12 @@ struct Reading {
     text: String,
 }
 
+struct Sighting {
+    displayed: RangeInclusive<u64>,
+    item: String,
+    event: Event,
+}
+
 fn witnessed(
     first: &Reading,
     proof: &Reading,
@@ -100,7 +106,7 @@ fn repeated(
     kind: &str,
     mut read: impl FnMut(&Frame) -> Result<Option<(String, String)>>,
     event: impl Fn(&Reading, &Reading) -> Result<Event>,
-) -> Result<Vec<Event>> {
+) -> Result<Vec<Sighting>> {
     let seconds: Vec<_> = seeds
         .into_iter()
         .flat_map(|t| t.saturating_sub(1)..=t + 1)
@@ -109,8 +115,15 @@ fn repeated(
         .collect();
     let mut result = Vec::new();
     let (mut first, mut proof): (Option<Reading>, Option<Reading>) = (None, None);
-    let mut last = None;
+    let mut last = 0;
     let mut warned = false;
+    let sighting = |first: &Reading, proof: &Reading, last| -> Result<Sighting> {
+        Ok(Sighting {
+            displayed: first.frame.second..=last,
+            item: first.name.clone(),
+            event: event(first, proof)?,
+        })
+    };
     for chunk in seconds.chunks(48) {
         for frame in sample(video, chunk.to_vec())?.into_values() {
             let t = frame.second;
@@ -126,7 +139,7 @@ fn repeated(
             };
             let current = words.map(|(name, text)| Reading { frame, name, text });
             if let Some((start, next)) = first.as_ref().zip(current.as_ref())
-                && last == t.checked_sub(1)
+                && Some(last) == t.checked_sub(1)
                 && start.name == next.name
             {
                 if proof.is_none() || next.frame.jpeg != start.frame.jpeg {
@@ -134,15 +147,15 @@ fn repeated(
                 }
             } else {
                 if let Some((start, end)) = first.as_ref().zip(proof.take()) {
-                    result.push(event(start, &end)?);
+                    result.push(sighting(start, &end, last)?);
                 }
                 first = current;
             }
-            last = Some(t);
+            last = t;
         }
     }
     if let Some((start, end)) = first.as_ref().zip(proof) {
-        result.push(event(start, &end)?);
+        result.push(sighting(start, &end, last)?);
     }
     Ok(result)
 }
@@ -155,23 +168,23 @@ fn acquisition(heading: &str) -> bool {
 
 fn same_receipt(heading: &str, item: &str) -> bool {
     let title = heading.trim_end_matches(['。', '！', '!']);
-    let Some(label) = [
-        "を手に入れた",
-        "を手に入れる",
-        "を受け取った",
-        "を受け取る",
-        "を入手する",
-        "を獲得する",
-        "を取得する",
-        "を入手",
-        "を獲得",
-        "を取得",
-        "の入手",
-        "の獲得",
-        "の取得",
-    ]
-    .iter()
-    .find_map(|suffix| title.strip_suffix(suffix)) else {
+    let Some(label) = gift::receipt_subject(title).or_else(|| {
+        [
+            "を手に入れる",
+            "を受け取る",
+            "を入手する",
+            "を獲得する",
+            "を取得する",
+            "を入手",
+            "を獲得",
+            "を取得",
+            "の入手",
+            "の獲得",
+            "の取得",
+        ]
+        .iter()
+        .find_map(|suffix| title.strip_suffix(suffix))
+    }) else {
         return false;
     };
     label == item
@@ -203,21 +216,18 @@ pub(crate) fn requirements_only(e: &Event) -> bool {
     }
     let screen = crate::dictionary::Evidence::new(e.seen, &e.ocr, "").ocr;
     let compact = screen.split_whitespace().collect::<String>();
-    if [
-        "を手に入れた",
-        "を入手した",
-        "を入手しました",
-        "を獲得した",
-        "開発を開始した",
-        "開発を開始しました",
-        "を開発した",
-        "を開発しました",
-        "開発完了",
-        "製作完了",
-        "作成しました",
-    ]
-    .iter()
-    .any(|s| compact.contains(s))
+    if gift::has_receipt(&screen)
+        || [
+            "開発を開始した",
+            "開発を開始しました",
+            "を開発した",
+            "を開発しました",
+            "開発完了",
+            "製作完了",
+            "作成しました",
+        ]
+        .iter()
+        .any(|s| compact.contains(s))
     {
         return false;
     }
@@ -269,20 +279,18 @@ pub(crate) fn supplement(
     }
     let mut found = hud::confirm(drops.ribbons, events, a, video)?;
     found.extend(gift::confirm(&drops.messages, &drops.speakers, a, video)?);
-    for event in found {
-        if let Some(item) = event
-            .heading
-            .strip_prefix('「')
-            .and_then(|s| s.strip_suffix("」を入手"))
-        {
-            events.retain(|old| {
-                !(old.seen.abs_diff(event.seen) <= 3 && same_receipt(&old.heading, item))
-            });
-        }
-        events.push(event);
-    }
-    events.sort_by_key(|e| e.start);
+    merge(events, found);
     Ok(())
+}
+
+fn merge(events: &mut Vec<Event>, found: Vec<Sighting>) {
+    events.retain(|old| {
+        !found
+            .iter()
+            .any(|s| s.displayed.contains(&old.seen) && same_receipt(&old.heading, &s.item))
+    });
+    events.extend(found.into_iter().map(|s| s.event));
+    events.sort_by_key(|e| e.start);
 }
 
 #[cfg(test)]
@@ -348,6 +356,7 @@ mod tests {
     fn coalescing_requires_the_same_named_object_and_completed_action() {
         assert!(same_receipt("宝箱から「月の石」を手に入れた！", "月の石"));
         assert!(same_receipt("月の石を獲得", "月の石"));
+        assert!(same_receipt("月の石を獲得しました。", "月の石"));
         for other in [
             "青い月の石を獲得",
             "素材「青い月の石」を入手",
@@ -356,6 +365,110 @@ mod tests {
             "月の石を入手して祭壇を開く",
         ] {
             assert!(!same_receipt(other, "月の石"));
+        }
+    }
+
+    #[test]
+    fn distinct_displays_replace_only_model_sightings_during_each_receipt() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let video = tmp.path().join("same-item.mkv");
+        assert!(
+            std::process::Command::new("ffmpeg")
+                .args([
+                    "-v",
+                    "error",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "color=c=black:s=32x32:r=1:d=31",
+                    "-vf",
+                    "drawbox=color=red:t=fill:enable='eq(t,18)'",
+                    "-c:v",
+                    "ffv1"
+                ])
+                .arg(&video)
+                .status()?
+                .success()
+        );
+        let found = repeated(
+            &video,
+            8..=30,
+            "受取表示",
+            |f| {
+                Ok(
+                    ((10..=18).contains(&f.second) || (20..=27).contains(&f.second))
+                        .then(|| ("月の石".into(), "月の石を手に入れた。".into())),
+                )
+            },
+            |first, proof| {
+                let mut event = claim("「月の石」を入手", "");
+                event.start = first.frame.second - 4; // The gift conversation starts before its receipt.
+                event.seen = proof.frame.second;
+                Ok(event)
+            },
+        )?;
+        assert_eq!(
+            found
+                .iter()
+                .map(|s| (s.displayed.clone(), s.event.seen))
+                .collect::<Vec<_>>(),
+            [(10..=18, 18), (20..=27, 21)]
+        );
+
+        let old = |t, heading| {
+            let mut e = claim(heading, "");
+            e.start = t;
+            e.seen = t;
+            e
+        };
+        let mut rows = vec![
+            old(8, "月の石を獲得"),
+            old(10, "月の石を獲得"),
+            old(15, "青い月の石を獲得"),
+            old(17, "月の石を使う"),
+            old(19, "月の石を獲得"),
+            old(26, "月の石を獲得"),
+            old(28, "月の石を獲得"),
+        ];
+        merge(&mut rows, found);
+        assert_eq!(
+            rows.iter()
+                .map(|e| (e.seen, e.heading.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                (18, "「月の石」を入手"),
+                (8, "月の石を獲得"),
+                (15, "青い月の石を獲得"),
+                (21, "「月の石」を入手"),
+                (17, "月の石を使う"),
+                (19, "月の石を獲得"),
+                (28, "月の石を獲得")
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn completed_transfers_are_preserved_on_top_of_a_recipe() {
+        for screen in [
+            "20 銀のかぎを受け取った。 どの武器を開発する？ 鉱石 10/4",
+            "20 どの武器を開発する？ 鉱石 10/4\n銀のかぎを 獲得しました！",
+            "20 どの武器を開発する？ 鉱石 10/4 銀のかぎを\n受け取った。",
+            "20 どの武器を開発する？ 銀のかぎを獲得しました 鉱石 10/4",
+        ] {
+            assert!(!requirements_only(&claim("銀のかぎを入手", screen)));
+        }
+        for text in [
+            "銀のかぎを受け取ったら",
+            "銀のかぎを受け取った？",
+            "銀のかぎを受け取った ？",
+            "銀のかぎを受け取った ら",
+            "銀のかぎを獲得したい",
+        ] {
+            assert!(requirements_only(&claim(
+                "銀のかぎを入手",
+                &format!("20 {text} どの武器を開発する？ 鉱石 10/4")
+            )));
         }
     }
 }

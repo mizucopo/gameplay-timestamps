@@ -7,11 +7,7 @@ use std::{
 use anyhow::Result;
 use image::{DynamicImage, GrayImage, Luma, RgbImage};
 
-use crate::{
-    analyze::{Analyzer, Event},
-    media::Frame,
-    speech::frames::sample,
-};
+use crate::{analyze::Analyzer, media::Frame, speech::frames::sample};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Panel {
@@ -50,11 +46,46 @@ pub(super) fn panel(img: &RgbImage) -> Option<Panel> {
 fn received(text: &str) -> Option<String> {
     let line = text.split_whitespace().collect::<String>();
     let sentence = line.trim_end_matches(['。', '！', '!']);
-    let item = ["を手に入れた", "を受け取った", "を入手した", "を獲得した"]
-        .iter()
-        .find_map(|verb| sentence.strip_suffix(verb))?
-        .trim_matches(['「', '」', '『', '』']);
+    let item = receipt_subject(sentence)?.trim_matches(['「', '」', '『', '』']);
     (super::valid_name(item) && !item.contains('を')).then(|| item.to_owned())
+}
+
+pub(super) fn receipt_subject(sentence: &str) -> Option<&str> {
+    [
+        "を手に入れた",
+        "を手に入れました",
+        "を受け取った",
+        "を受け取りました",
+        "を入手した",
+        "を入手しました",
+        "を獲得した",
+        "を獲得しました",
+    ]
+    .iter()
+    .find_map(|verb| sentence.strip_suffix(verb))
+    .filter(|subject| !subject.is_empty())
+}
+
+pub(super) fn has_receipt(screen: &str) -> bool {
+    screen
+        .split_inclusive(['。', '！', '!', '？', '?'])
+        .any(|line| {
+            // The verb may wrap to the next OCR line, or a menu column
+            // may follow an unpunctuated receipt on the same line.
+            let mut sentence = String::new();
+            let mut words = line.split_whitespace().peekable();
+            while let Some(word) = words.next() {
+                sentence.push_str(word);
+                if receipt_subject(sentence.trim_end_matches(['。', '！', '!'])).is_some()
+                    && words.peek().is_none_or(|next| {
+                        !next.starts_with(|c: char| matches!(c, 'ぁ'..='ん' | '？' | '?'))
+                    })
+                {
+                    return true;
+                }
+            }
+            false
+        })
 }
 
 fn receipt(
@@ -103,7 +134,7 @@ fn receipt(
     });
     let picture = img.crop_imm(w * 23 / 100, h * 739 / 1000, w * 53 / 100, h * 118 / 1000);
     let prompt = "ゲームのシステムメッセージの拡大画像です。実際の取得を明示している文から、取得した品名だけを画面通りに写してください。使用・約束・不明の場合は空文字にしてください。";
-    let Some(verified) = reader.read(frame.second, &name, &mask, &picture, prompt, a.model)? else {
+    let Some(verified) = reader.read(frame.second, &name, &mask, &picture, prompt, a.model) else {
         return Ok(None);
     };
     if name == verified {
@@ -153,7 +184,7 @@ pub(super) fn confirm(
     speakers: &BTreeSet<u64>,
     a: &Analyzer<'_>,
     video: &Path,
-) -> Result<Vec<Event>> {
+) -> Result<Vec<super::Sighting>> {
     // A recording can start on the receipt. Later in the recording a message
     // must directly follow on-screen dialogue to nominate a gift.
     let seeds = messages
