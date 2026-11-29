@@ -10,6 +10,7 @@ mod evidence;
 mod location;
 mod map;
 mod media;
+mod meetings;
 mod model;
 mod notice;
 mod objective;
@@ -156,6 +157,7 @@ fn generate(args: Args) -> Result<PathBuf> {
     notice::supplement(&analyzer, &video, args.step, &mut scan)?;
     speech::supplement(&analyzer, &video, &subtitles, &mut scan)?;
     let mut events = scan.events;
+    meetings::qualify(&mut events, &analyzer, &video)?;
     editor::refine(&mut events, &model, &args.game);
     let opponent_claims: Vec<_> = events.iter().map(opponent::needs_check).collect();
     captions::enrich(&mut events, &subtitles, &dictionary, &model, &args.game)?;
