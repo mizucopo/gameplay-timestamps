@@ -11,10 +11,17 @@ use crate::{
     ocr, speech,
 };
 
+const LABEL_MARKS: [char; 4] = ['：', ':', '「', '『'];
+const SELF_REFERENCE: [&str; 5] = ["私は", "僕は", "俺は", "名前は", "名は"];
+
+fn label_separator(c: char) -> bool {
+    c.is_whitespace() || LABEL_MARKS.contains(&c)
+}
+
 fn named_line<'a>(line: &'a str, name: &str) -> Option<&'a str> {
     let rest = line.trim().strip_prefix(name)?;
-    (rest.is_empty() || rest.starts_with(|c: char| c.is_whitespace() || "：:「『".contains(c)))
-        .then(|| rest.trim())
+    (rest.is_empty() || rest.starts_with(label_separator))
+        .then(|| rest.trim().trim_start_matches(['：', ':']).trim_start())
 }
 
 // Two consecutive speaker captions distinguish an actual conversation from
@@ -130,9 +137,7 @@ fn self_introduction(e: &Event) -> Option<(&str, &str)> {
         .iter()
         .find_map(|end| words.strip_suffix(end))?
         .strip_suffix(name)?;
-    let first_person = ["私は", "僕は", "俺は", "名前は", "名は"]
-        .iter()
-        .any(|s| before.ends_with(s));
+    let first_person = SELF_REFERENCE.contains(&before.trim());
     let role = before.ends_with('の')
         && ["を任され", "を務め", "を預か", "に仕え", "に所属"]
             .iter()
@@ -146,6 +151,20 @@ fn possible_label(s: &str) -> bool {
             .all(|c| matches!(c,'ァ'..='ヺ'|'ー'|'一'..='龯') || c.is_ascii_alphabetic())
 }
 
+// A line following a bare speaker name must not introduce another speaker.
+// A colon or opening quote is explicit regardless of the characters in the
+// preceding name. A word and a space can also be a name in the OCR output.
+fn begins_with_label(line: &str) -> bool {
+    let Some(at) = line.find(label_separator) else {
+        return false;
+    };
+    let (prefix, rest) = line.split_at(at);
+    !prefix.is_empty()
+        && (rest.trim_start().starts_with(LABEL_MARKS)
+            || (!SELF_REFERENCE.contains(&prefix)
+                && prefix.chars().all(|c| c.is_alphanumeric() || c == '・')))
+}
+
 fn subtitle<'a>(lines: impl Iterator<Item = &'a str>, name: &str) -> Option<&'a str> {
     let mut lines = lines.map(str::trim).peekable();
     while let Some(line) = lines.next() {
@@ -154,10 +173,7 @@ fn subtitle<'a>(lines: impl Iterator<Item = &'a str>, name: &str) -> Option<&'a 
         };
         let words = if rest.is_empty() {
             let next = lines.peek().copied().unwrap_or_default();
-            if next
-                .split_once(char::is_whitespace)
-                .is_some_and(|(label, _)| possible_label(label))
-            {
+            if begins_with_label(next) {
                 continue;
             }
             next
@@ -535,5 +551,32 @@ mod tests {
         assert!(rows[2].basis.contains("王冠の取得通知"));
         assert_eq!(rows[2].screen_label.as_deref(), Some("ハル"));
         assert_eq!(rows[3].heading, "ハルが名乗る");
+    }
+
+    #[test]
+    fn a_second_speaker_label_starts_a_new_utterance() {
+        for other in ["役者", "ユウ", "ゆう", "王"] {
+            for separator in ["：", ":", "「", "『", "　", " "] {
+                let ocr = format!("10 ハル\n10 {other}{separator}私はハルです。\n11 ハル おいで");
+                let mut rows = vec![row(10, "ハルとの会話", "ハルの台詞", &ocr)];
+                qualify_with(&mut rows, |_, _| Ok(None)).unwrap();
+                assert_eq!(rows[0].heading, "ハルとの会話", "{ocr}");
+                assert_eq!(rows[0].screen_label, None, "{ocr}");
+            }
+        }
+        for words in [
+            "ハル：私はハルです。",
+            "ハル「私はハルです。」",
+            "ハル\n10 私は ハルです。",
+        ] {
+            let mut rows = vec![row(
+                10,
+                "ハルとの会話",
+                "ハルの台詞",
+                &format!("10 {words}\n11 ハル おいで"),
+            )];
+            qualify_with(&mut rows, |_, _| Ok(None)).unwrap();
+            assert_eq!(rows[0].heading, "ハルが名乗る", "{words}");
+        }
     }
 }
