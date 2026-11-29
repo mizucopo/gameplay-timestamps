@@ -195,7 +195,7 @@ fn begins_with_label(line: &str, name: &str) -> bool {
             }))
 }
 
-fn subtitle<'a>(lines: impl Iterator<Item = &'a str>, name: &str) -> Option<&'a str> {
+pub(crate) fn subtitle<'a>(lines: impl Iterator<Item = &'a str>, name: &str) -> Option<&'a str> {
     let mut lines = lines.map(str::trim).peekable();
     while let Some(line) = lines.next() {
         let Some(rest) = named_line(line, name) else {
