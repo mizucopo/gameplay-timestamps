@@ -1,16 +1,19 @@
 //! Write a pasteable description and keep every confirmed item when it overflows.
 use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::{BufWriter, Write};
+use std::ops::Bound::{Excluded, Included};
 use std::path::Path;
 
 use anyhow::Result;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthChar;
 
-use crate::{analyze::Event, clock, editor, onset};
+use crate::{analyze::Event, clock, editor, notice, onset};
 
 const LIMIT: usize = 5000;
+const REPORT_WINDOW: u64 = 180;
 
 // YouTube's Japanese Studio help expresses its limit in half-width characters.
 // Count line endings and keep a UTF-16 unit even for a zero-width character.
@@ -27,8 +30,8 @@ fn line_cost(event: &Event) -> usize {
     clock(event.start).len() + 2 + text_cost(&event.heading)
 }
 
-fn shorten(event: &Event) -> String {
-    let mut remaining = LIMIT - clock(event.start).len() - 2 - text_cost("…");
+fn shorten(event: &Event, line_limit: usize) -> String {
+    let mut remaining = line_limit - clock(event.start).len() - 2 - text_cost("…");
     let mut title = String::new();
     for part in event.heading.graphemes(true).take(36) {
         let cost = text_cost(part);
@@ -62,26 +65,231 @@ fn write_pair<'a>(
     Ok(())
 }
 
+// A return objective can be visible during travel or while talking to another
+// character. Give the chapter to the ensuing exchange with the named recipient.
+fn report_recipient(word: &str) -> Option<&str> {
+    let (name, command) = word
+        .split_once("に報告")
+        .or_else(|| word.split_once("へ報告"))?;
+    (matches!(command, "する" | "せよ" | "しよう")
+        && (1..=24).contains(&name.chars().count())
+        && name.chars().all(char::is_alphabetic))
+    .then_some(name)
+}
+
+fn witnessed_reply(event: &Event, recipient: &str) -> Option<u64> {
+    if !editor::conversation(event)
+        || !event.basis.contains(recipient)
+        || !["報告", "確認", "感謝", "礼を", "お礼", "渡す", "受け取"]
+            .iter()
+            .any(|word| event.heading.contains(word))
+    {
+        return None;
+    }
+    let letters = |s: &str| {
+        s.chars()
+            .filter(|c| c.is_alphanumeric())
+            .collect::<String>()
+    };
+    let mut quotes = Vec::new();
+    let mut attributed = false;
+    let mut clauses = event.basis.split(['「', '」', '『', '』']);
+    while let (Some(lead), Some(quote)) = (clauses.next(), clauses.next()) {
+        if !lead.trim().is_empty() {
+            attributed = lead
+                .rsplit(['、', '。', '\n'])
+                .next()
+                .is_some_and(|s| s.contains(recipient));
+        }
+        if attributed {
+            let words = letters(quote);
+            if words.chars().count() >= 2 {
+                quotes.push(words);
+            }
+        }
+    }
+    // The speaker portrait can appear a frame before the line begins. Keep
+    // the original proof when it shows the words, otherwise seek the adjacent
+    // frame that actually supports the observation's quoted utterance.
+    [
+        event.seen,
+        event.seen.saturating_sub(1),
+        event.seen.saturating_add(1),
+    ]
+    .into_iter()
+    .filter(|&second| second >= event.start)
+    .find(|&second| {
+        let mut lines = crate::evidence::timed_lines(event.seen, &event.ocr)
+            .filter(|(t, _)| *t == second)
+            .map(|(_, text)| text.trim())
+            .peekable();
+        while let Some(line) = lines.next() {
+            let Some(after_name) = line.strip_prefix(recipient) else {
+                continue;
+            };
+            let words = if after_name.is_empty() {
+                lines.peek().copied().unwrap_or_default()
+            } else if after_name.starts_with(|c: char| c.is_whitespace() || "「『：:".contains(c))
+            {
+                after_name
+            } else {
+                continue;
+            };
+            let reading = letters(words);
+            if reading.chars().count() >= if second == event.seen { 2 } else { 4 }
+                && (quotes
+                    .iter()
+                    .any(|q| q.contains(&reading) || reading.contains(q))
+                    || second == event.seen
+                        && quotes.is_empty()
+                        && words.contains(['。', '？', '！', '?', '!']))
+            {
+                return true;
+            }
+        }
+        false
+    })
+}
+
+fn quest_offer(event: &Event) -> bool {
+    if event
+        .heading
+        .strip_prefix("依頼「")
+        .and_then(|s| s.strip_suffix('」'))
+        .is_some_and(|name| Some(name) == event.screen_label.as_deref())
+    {
+        return true;
+    }
+    // Some cards show the quest name and requester together above the
+    // objective and reward, without a separate "quest started" banner.
+    let Some((name, client)) = event.heading.split_once("依頼人") else {
+        return false;
+    };
+    let screen = crate::dictionary::Evidence::new(event.seen, &event.ocr, "").ocr;
+    !name.trim().is_empty()
+        && !client.trim_matches([' ', '：', ':']).is_empty()
+        && screen.contains(&event.heading)
+        && screen.contains("達成条件")
+        && screen.contains("報酬")
+        && !["依頼一覧", "クエスト一覧", "受注済", "受注中", "達成済"]
+            .iter()
+            .any(|word| screen.contains(word) || event.basis.contains(word))
+        && (screen.contains("受注")
+            || ["受け取れ", "受けられ", "受注", "引き受け"]
+                .iter()
+                .any(|word| event.basis.contains(word)))
+}
+
+fn quest_chapter_proofs(events: &[Event]) -> Vec<Option<u64>> {
+    let mut proofs = vec![None; events.len()];
+    let mut changes = BTreeSet::new();
+    let mut sightings: BTreeMap<&str, Vec<u64>> = BTreeMap::new();
+    for (i, event) in events.iter().enumerate() {
+        if quest_offer(event) || notice::confirmed_notice(event).is_some() {
+            proofs[i] = Some(event.seen);
+            changes.insert(event.seen);
+        }
+        // OCR can come from well after the start that a viewer seeks to.
+        for (second, line) in crate::evidence::timed_lines(event.seen, &event.ocr) {
+            for name in line
+                .split(|c: char| c.is_whitespace() || "「」『』：:、。！？（）()".contains(c))
+                .filter_map(report_recipient)
+            {
+                sightings.entry(name).or_default().push(second);
+            }
+        }
+    }
+    if sightings.is_empty() {
+        return proofs;
+    }
+    let mut by_seen: Vec<_> = events.iter().enumerate().collect();
+    by_seen.sort_unstable_by_key(|(_, event)| event.seen);
+    for (recipient, mut times) in sightings {
+        times.sort_unstable();
+        // One continuing objective can be visible in many observations.
+        // A fresh showing after another quest stage may be a second errand
+        // for the same person, even when the two returns are close together.
+        for run in times.chunk_by(|a, b| {
+            a == b || (b - a <= REPORT_WINDOW && changes.range((a + 1)..=*b).next().is_none())
+        }) {
+            let begin = run[0];
+            let last = run[run.len() - 1];
+            let mut end = last.saturating_add(REPORT_WINDOW);
+            if let Some(next) = changes.range((Excluded(last), Included(end))).next() {
+                end = next - 1;
+            }
+            // A conversation can start before the return objective appears.
+            // Select by the first actual reply in this phase; for the same
+            // proof, keep the chapter that covers the earlier introduction.
+            let first = by_seen.partition_point(|(_, e)| e.seen.saturating_add(1) < begin);
+            let replies: Vec<_> = by_seen[first..]
+                .iter()
+                .copied()
+                .take_while(|(_, e)| e.seen.saturating_sub(1) <= end)
+                .filter(|(_, e)| e.start <= end)
+                .filter_map(|(i, e)| {
+                    let proof = witnessed_reply(e, recipient)?;
+                    (begin..=end)
+                        .contains(&proof)
+                        .then_some((proof, e.start, i))
+                })
+                .collect();
+            if let Some(first_reply) = replies.iter().copied().min() {
+                let (_, first_start, first_id) = first_reply;
+                // A later line of the same conversation can confirm its
+                // outcome while preserving a separately witnessed earlier
+                // introduction. The intervening reply belongs to that chapter.
+                let (proof, _, i) = replies
+                    .into_iter()
+                    .filter(|&(_, start, i)| {
+                        start <= first_start
+                            && events[i].heading == events[first_id].heading
+                            && onset::has_conversation_intro(&events[i])
+                    })
+                    .min_by_key(|&(proof, start, i)| (start, proof, i))
+                    .unwrap_or(first_reply);
+                proofs[i] = Some(proof);
+            }
+        }
+    }
+    proofs
+}
+
+pub(crate) fn report_proof_updates(events: &[Event]) -> Vec<(usize, u64)> {
+    quest_chapter_proofs(events)
+        .into_iter()
+        .enumerate()
+        // This label was confirmed at its existing proof. Keep that frame
+        // even when another second also corroborates a spoken turn-in.
+        .filter(|(i, _)| events[*i].screen_label.is_none())
+        .filter_map(|(i, proof)| proof.filter(|&t| t != events[i].seen).map(|t| (i, t)))
+        .collect()
+}
+
 fn select(events: &[Event]) -> Vec<bool> {
     let mut keep = vec![false; events.len()];
     let costs: Vec<_> = events.iter().map(line_cost).collect();
     let mut resume = None;
     let priorities: Vec<_> = events
         .iter()
-        .map(|event| {
+        .zip(quest_chapter_proofs(events))
+        .map(|(event, proof)| {
             if editor::resumes_play(event) {
                 resume = Some(event.start);
-                return 3;
+                return 4;
             }
             // Keep an immediate, independently witnessed introduction after a
             // resume even when there are many later on-screen names.
-            let priority =
-                editor::chapter_priority(event).max(u8::from(onset::has_conversation_intro(event)));
+            let priority = if proof.is_some() {
+                3
+            } else {
+                editor::chapter_priority(event).max(u8::from(onset::has_conversation_intro(event)))
+            };
             if priority > 0
                 && !event.basis.trim().is_empty()
                 && resume.is_some_and(|t| event.start.abs_diff(t) <= 10)
             {
-                return 3;
+                return 4;
             }
             priority
         })
@@ -124,11 +332,23 @@ pub fn write(dir: &Path, mut events: Vec<Event>) -> Result<()> {
         }
         if line_cost(event) > LIMIT {
             // A backend may ignore the requested 36-character heading schema.
-            event.heading = shorten(event);
+            event.heading = shorten(event, LIMIT);
         }
     }
     if !overflow {
         return write_pair(dir, "", &events);
+    }
+    // Each end may fit on its own while the pair is too long. Reserve room
+    // for both before selecting any intermediate chapters.
+    if let [first, .., last] = events.as_mut_slice() {
+        let first_budget = LIMIT - line_cost(last).min(LIMIT / 2);
+        if line_cost(first) > first_budget {
+            first.heading = shorten(first, first_budget);
+        }
+        let last_budget = LIMIT - line_cost(first);
+        if line_cost(last) > last_budget {
+            last.heading = shorten(last, last_budget);
+        }
     }
     let keep = select(&events);
     let count = keep.iter().filter(|&&item| item).count();
@@ -208,6 +428,192 @@ mod tests {
         assert!(
             fs::read_to_string(dir.path().join("timestamps-full.txt"))?.contains(&large_cluster)
         );
+        Ok(())
+    }
+
+    #[test]
+    fn both_ends_survive_when_their_combined_headings_exceed_the_limit() -> Result<()> {
+        let dir = tempdir()?;
+        let mut ends = [event(0, "冒頭"), event(99, "終盤")];
+        for e in &mut ends {
+            e.heading.push_str(&"長".repeat(1800));
+            assert!(line_cost(e) < LIMIT);
+        }
+        write(dir.path(), ends.into())?;
+        let paste = fs::read_to_string(dir.path().join("timestamps.txt"))?;
+        let full = fs::read_to_string(dir.path().join("timestamps-full.txt"))?;
+        assert_eq!(paste.lines().count(), 2);
+        assert!(paste.starts_with("0:00 冒頭") && paste.contains("\n1:39 終盤"));
+        assert!(text_cost(&paste) <= LIMIT && text_cost(&full) > LIMIT);
+        Ok(())
+    }
+
+    #[test]
+    fn report_cycles_follow_source_seconds_and_new_quest_stages_for_the_same_recipient() {
+        let mut rows = vec![
+            event(1, "目標の記録"),
+            event(8, "職人が修理の結果を確認"),
+            event(12, "別の旅人が修理の結果を確認"),
+            event(15, "職人が修理の結果を確認"),
+            event(20, "クエスト「橋の修理」完了"),
+            event(25, "職人が配達の結果を確認"),
+            event(30, "職人が結果を確認"),
+            event(300, "職人が結果を確認"),
+        ];
+        rows[0].seen = 21;
+        rows[0].ocr = "10 職人に報告する\n21 職人に報告する".into();
+        for row in &mut rows[1..] {
+            row.basis = "職人の台詞「終わったか？」".into();
+            row.ocr = format!("{} 職人 終わったか？", row.seen);
+        }
+        rows[2].ocr = "3 職人\n12 旅人 職人と話した？".into();
+        rows[3].ocr = "14 職人 終わったか？\n15 職人\nスキップ\n16 職人\n終わったか？".into();
+        rows[4].ocr = "20 クエスト完了\n20 橋の修理\n19 橋の修理".into();
+        assert_eq!(
+            quest_chapter_proofs(&rows),
+            [None, None, None, Some(16), Some(20), Some(25), None, None]
+        );
+        assert_eq!(report_proof_updates(&rows), [(3, 16)]);
+        rows[3].screen_label = Some("東の橋".into());
+        assert!(report_proof_updates(&rows).is_empty());
+        rows[3].screen_label = None;
+        rows[4].heading = "依頼一覧".into();
+        assert_eq!(
+            quest_chapter_proofs(&rows),
+            [None, None, None, Some(16), None, None, None, None]
+        );
+        rows[3].seen = 16;
+        assert!(report_proof_updates(&rows).is_empty());
+    }
+
+    #[test]
+    fn another_utterance_or_another_speakers_quote_cannot_move_the_proof() {
+        let mut row = event(41, "職人が修理の結果を確認");
+        row.basis = "漁師が「久しぶりだね」と話し、職人が「直ったかな？」と尋ねる台詞".into();
+        row.ocr = "41 職人\nスキップ\n42 職人 久しぶりだね".into();
+        assert_eq!(witnessed_reply(&row, "職人"), None);
+        row.ocr = "41 職人\nスキップ\n42 職人 荷物は届いたかな？".into();
+        assert_eq!(witnessed_reply(&row, "職人"), None);
+    }
+
+    #[test]
+    fn a_turn_in_can_begin_before_the_goal_if_its_reply_is_witnessed_during_that_phase() {
+        let reply = |start, seen| {
+            let mut r = event(start, "職人が修理の結果を確認");
+            r.seen = seen;
+            r.basis = "職人の台詞「直ったかな？」".into();
+            r.ocr = format!("{seen} 職人 直ったかな？");
+            r
+        };
+        for start in [98, 100] {
+            let mut rows = vec![
+                event(1, "目標の記録"),
+                reply(94, 99),  // Earlier conversation.
+                reply(95, 281), // The goal has expired by the time this reply appears.
+                reply(96, 112), // Only witnessed after the next quest starts.
+                reply(97, 106), // Earlier introduction but a later reply.
+                reply(start, 104),
+                reply(103, 104), // Same proof, less of the introduction.
+                event(109, "クエスト「西の修理」開始"),
+            ];
+            rows[0].ocr = "100 職人に報告する".into();
+            // The provisional seen second falls at the boundary, but the
+            // actual spoken line is outside it on an adjacent frame.
+            rows[1].seen = 100;
+            rows[2].seen = 280;
+            rows[7].ocr = "109 クエスト開始\n109 西の修理\n108 西の修理".into();
+            assert_eq!(
+                quest_chapter_proofs(&rows),
+                [None, None, None, None, None, Some(104), None, Some(109)]
+            );
+            for r in &mut rows[4..7] {
+                r.ocr.clear();
+            }
+            assert_eq!(
+                quest_chapter_proofs(&rows),
+                [None, None, None, None, None, None, None, Some(109)]
+            );
+            rows[7].ocr.clear();
+            rows[3].ocr.clear();
+            assert_eq!(quest_chapter_proofs(&rows), [None; 8]);
+        }
+    }
+
+    #[test]
+    fn a_mid_conversation_reply_keeps_its_already_witnessed_intro() {
+        let mut objective = event(100, "記録");
+        objective.ocr = "100 職人に報告する".into();
+        let mut intro = event(115, "職人が船員に感謝する");
+        intro.seen = 130;
+        intro.evidence_image = "frames/00000130.jpg".into();
+        intro.basis = "職人の台詞「手伝ってくれてありがとう！」".into();
+        intro.ocr = "130 職人 手伝ってくれてありがとう！".into();
+        let mut reply = event(120, "職人が船員に感謝する");
+        reply.basis = "職人の台詞「助かったよ！」".into();
+        reply.ocr = "120 職人 助かったよ！".into();
+        let mut rows = [objective, intro, reply];
+        assert_eq!(quest_chapter_proofs(&rows), [None, Some(130), None]);
+        rows[1].heading = "職人が別の調査に感謝する".into();
+        assert_eq!(quest_chapter_proofs(&rows), [None, None, Some(120)]);
+    }
+
+    #[test]
+    fn overflowing_description_keeps_the_offer_actual_report_and_completion_separately()
+    -> Result<()> {
+        let mut rows = vec![
+            event(0, "録画開始"),
+            event(69, "プレイ再開"),
+            event(73, "港の入口の紹介"),
+            event(100, "東の灯 依頼人：灯台守"),
+            event(180, "灯台守に報告する"),
+            event(190, "水夫が進み具合を確認"),
+            event(200, "灯台守が修理の結果を確認"),
+            event(205, "海図を見る"),
+            event(210, "灯台守が船員に感謝する"),
+            event(218, "クエスト「東の灯」完了"),
+            event(300, "録画終了"),
+        ];
+        rows[3].ocr = "100 東の灯 依頼人：灯台守 報酬 銀貨 達成条件 修理する 受注".into();
+        rows[4].ocr = "180 目標 灯台守に報告する".into();
+        rows[5].basis = "水夫の台詞「灯台守には会った？」".into();
+        rows[5].ocr = "190 水夫 灯台守には会った？".into();
+        rows[6].basis = "灯台守が「直ったか？」と尋ねる台詞".into();
+        rows[6].ocr = "200 スキップ\n201 灯台守 直ったか？".into();
+        rows[7].ocr = "205 海図 灯台守に報告する".into();
+        rows[8].basis = "灯台守の台詞「ありがとう！」".into();
+        rows[8].ocr = "210 灯台守 ありがとう！".into();
+        rows[9].ocr = "218 QUEST CLEAR\n218 東の灯\n217 東の灯".into();
+
+        let selected = [0, 1, 2, 3, 6, 9, 10];
+        let cost: usize = selected.iter().map(|&i| line_cost(&rows[i])).sum();
+        rows[0].heading.push_str(&"a".repeat(LIMIT - cost));
+        let expected = selected.map(|i| serde_json::to_value(&rows[i]).unwrap());
+        let all: Vec<_> = rows
+            .iter()
+            .map(serde_json::to_value)
+            .collect::<Result<_, _>>()?;
+        let dir = tempdir()?;
+        write(dir.path(), rows)?;
+        for (suffix, expected) in [("", expected.as_slice()), ("-full", all.as_slice())] {
+            let file = fs::read_to_string(dir.path().join(format!("evidence{suffix}.jsonl")))?;
+            let actual: Vec<serde_json::Value> = file
+                .lines()
+                .map(serde_json::from_str)
+                .collect::<Result<_, _>>()?;
+            assert_eq!(actual, expected);
+            let text = fs::read_to_string(dir.path().join(format!("timestamps{suffix}.txt")))?;
+            assert_eq!(text_cost(&text) <= LIMIT, suffix.is_empty());
+            for (line, e) in text.lines().zip(actual) {
+                assert_eq!(
+                    line,
+                    format!(
+                        "{} {}",
+                        clock(e["start"].as_u64().unwrap()),
+                        e["heading"].as_str().unwrap()
+                    )
+                );
+            }
+        }
         Ok(())
     }
 

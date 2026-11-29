@@ -49,16 +49,7 @@ pub struct Evidence {
 impl Evidence {
     pub fn new(seen: u64, ocr: &str, basis: &str) -> Self {
         let mut frames = BTreeMap::<u64, String>::new();
-        let mut second = seen; // Older and single-frame observations may have no time labels.
-        for line in ocr.lines() {
-            let text = if let Some((label, text)) = line.split_once(' ')
-                && let Ok(time) = label.parse::<u64>()
-            {
-                second = time;
-                text
-            } else {
-                line
-            };
+        for (second, text) in crate::evidence::timed_lines(seen, ocr) {
             if second.abs_diff(seen) <= 1 {
                 let frame = frames.entry(second).or_default();
                 if !frame.is_empty() {
