@@ -34,8 +34,21 @@ fn load_decision(screen: &str) -> Option<bool> {
     for line in screen.lines() {
         let line: String = line.split_whitespace().collect::<String>().to_lowercase();
         let label = line.trim_start_matches(|c: char| !c.is_alphanumeric());
-        if matches!(label, "キャンセル" | "cancel") {
-            if line.starts_with(['✓', '✔', '▶', '►', '>']) {
+        if matches!(
+            label,
+            "キャンセル"
+                | "いいえ"
+                | "ロードしない"
+                | "読み込まない"
+                | "やめる"
+                | "戻る"
+                | "no"
+                | "cancel"
+                | "back"
+        ) {
+            let marker = &line[..line.len() - label.len()];
+            if marker.contains(['✓', '✔', '☑', '▶', '▷', '►', '▸', '→', '>', '＞'])
+            {
                 return Some(false);
             }
             cancel = true;
@@ -180,6 +193,12 @@ mod tests {
             load_decision("このセーブデータをロードしますか？\nロードする\n▶ キャンセル"),
             Some(false)
         );
+        for screen in [
+            "このセーブデータをロードしますか？\nCHAPTER 5\nはい\n▶ いいえ",
+            "Load this save?\nYes\n> No",
+        ] {
+            assert_eq!(load_decision(screen), Some(false), "{screen}");
+        }
         for ambiguous in [
             "第４章\nCHAPTER 5",
             "CHAPTER 4\nCHAPTER 4",

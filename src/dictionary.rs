@@ -364,6 +364,33 @@ fn valid_name(name: &str) -> bool {
         ])
 }
 
+// The surrounding page may cover several editions. Use a quote for a loaded
+// chapter only if this sentence names the requested edition as its source.
+fn chapter_attribution(before: &str, after: &str, game: &str, edition: &str) -> bool {
+    if edition.is_empty() {
+        return false;
+    }
+    let end_sentence = ['。', '！', '？', '\n'];
+    let ending = after.split(end_sentence).next().unwrap_or_default().trim();
+    if !matches!(
+        ending,
+        "" | "です" | "である" | "となります" | "と表示されます"
+    ) {
+        return false;
+    }
+    let clause = compact(before.rsplit(end_sentence).next().unwrap_or_default());
+    let prefix = clause.trim_end_matches(['は', '：', ':']);
+    let Some(subject) = ["章名", "章タイトル", "章のタイトル", "チャプター名"]
+        .iter()
+        .find_map(|label| prefix.strip_suffix(label))
+    else {
+        return false;
+    };
+    let subject = subject.trim_end_matches('の');
+    let subject = subject.strip_prefix(game).unwrap_or(subject);
+    subject == edition || subject.strip_suffix('版') == Some(edition)
+}
+
 fn extract(response: &Value, source: &str, game: &str, edition: &str) -> BTreeSet<Term> {
     let rows = if source == "brave" {
         &response["web"]["results"]
@@ -396,16 +423,18 @@ fn extract(response: &Value, source: &str, game: &str, edition: &str) -> BTreeSe
         for hit in NAMES.captures_iter(&text) {
             // Require the source to identify this quote as a chapter title.
             // Guides also quote objectives or phase labels with chapter numbers.
-            let before = text[..hit.get(0).unwrap().start()]
-                .trim_end_matches(|c: char| c.is_whitespace() || "は：:".contains(c));
-            if ["章名", "章タイトル", "章のタイトル", "チャプター名"]
-                .iter()
-                .any(|label| before.ends_with(label))
-                && let Some(quoted) = hit.get(1)
+            let matched = hit.get(0).unwrap();
+            if let Some(quoted) = hit.get(1)
                 && let Some((shown, rest)) =
                     crate::chapter_opening::chapter_heading(quoted.as_str())
                 && rest.starts_with(char::is_whitespace)
                 && valid_name(rest.trim())
+                && chapter_attribution(
+                    &text[..matched.start()],
+                    &text[matched.end()..],
+                    &game_key,
+                    &edition_key,
+                )
                 && let Some(number) = crate::chapter_opening::normalized_number(shown)
             {
                 terms.insert(Term {
@@ -938,11 +967,37 @@ mod tests {
     fn search_keeps_chapter_names_paired_with_their_printed_number() {
         let url = "https://game.example.jp/guide";
         let response = json!({"results":[{"url":url,"title":"物語 原作・章の紹介",
-            "content":"章名は「CHAPTER ０２　海の朝」。選択肢「CHAPTER 3 北の港」や第三章の地名「北の港」もある。"}]});
+            "content":"原作の章名は「CHAPTER ０２　海の朝」。選択肢「CHAPTER 3 北の港」や第三章の地名「北の港」もある。"}]});
         let dictionary = Dictionary {
             entries: extract(&response, "command", "物語", "原作"),
         };
         assert_eq!(dictionary.chapter_title("2"), Some(("海の朝", url)));
         assert_eq!(dictionary.chapter_title("3"), None);
+    }
+
+    #[test]
+    fn a_chapter_title_specific_to_another_edition_cannot_name_the_loaded_save() {
+        let url = "https://game.example.jp/guide";
+        let row = |content| json!({"results":[{"url":url,"title":"海の町 Steam版とSwitch版の違い","content":content}]});
+        for source in [
+            "Switch版限定の章名は「CHAPTER 3 北の港」。Steam版にはこの章名はありません。",
+            "Steam版の章名は「CHAPTER 3 北の港」ではありません。",
+            "章名は「CHAPTER 3 北の港」。",
+        ] {
+            let d = Dictionary {
+                entries: extract(&row(source), "command", "海の町", "Steam版"),
+            };
+            assert_eq!(d.chapter_title("3"), None, "{source}");
+        }
+        let editions =
+            row("Switch版の章名は「CHAPTER 3 北の港」。Steam版の章名は「CHAPTER 3 南の海」です。");
+        let steam = Dictionary {
+            entries: extract(&editions, "command", "海の町", "Steam版"),
+        };
+        assert_eq!(steam.chapter_title("3"), Some(("南の海", url)));
+        let unspecified = Dictionary {
+            entries: extract(&editions, "command", "海の町", ""),
+        };
+        assert_eq!(unspecified.chapter_title("3"), None);
     }
 }

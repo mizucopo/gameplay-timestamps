@@ -793,6 +793,40 @@ mod tests {
     }
 
     #[test]
+    fn a_phase_at_the_chapter_boundary_uses_the_card_confirmed_at_that_second() {
+        let mut early = event(0, "第3章 冬の港");
+        early.ocr = early.heading.clone();
+        let mut next = event(20, "第4章 北の港");
+        next.ocr = next.heading.clone();
+        let mut rows = vec![early, phase_card(20, "調査フェーズ"), next];
+        crate::chapter_opening::qualify_phases(&mut rows, &[], &Default::default());
+        assert!(rows.iter().any(|e| e.heading == "第4章 調査フェーズ開始"));
+        assert_eq!(rows[1].heading, "第4章 北の港");
+    }
+
+    #[test]
+    fn a_chapter_with_save_in_its_title_stays_in_the_published_description() -> Result<()> {
+        let mut event = event(12, "CHAPTER 3 Save the Queen");
+        event.ocr = "12 CHAPTER 3\n12 Save the Queen".into();
+        let dir = tempdir()?;
+        write(
+            dir.path(),
+            vec![
+                phase_card(1, "調査フェーズ"),
+                event,
+                phase_card(60, "投票フェーズ"),
+            ],
+            Some(64),
+        )?;
+        let text = fs::read_to_string(dir.path().join("timestamps.txt"))?;
+        assert!(
+            text.lines()
+                .any(|line| line == "0:12 CHAPTER 3 Save the Queen")
+        );
+        Ok(())
+    }
+
+    #[test]
     fn phase_recording_keeps_the_first_loaded_play_and_independent_progress() -> Result<()> {
         let dir = tempdir()?;
         let mut opening = event(0, "動画開始");

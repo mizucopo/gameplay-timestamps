@@ -27,11 +27,15 @@ static DATE: LazyLock<Regex> = LazyLock::new(|| {
 
 pub(crate) fn clue(text: &str) -> bool {
     text.lines().any(|line| {
-        reading(line).is_some()
-            || (DATE.is_match(line)
-                && line
-                    .chars()
-                    .all(|c| c.is_ascii_digit() || c.is_whitespace() || "-/.年月日".contains(c)))
+        // OCR can join several panels into one line. Only the single-frame
+        // reread below is allowed to interpret the words following a marker.
+        super::CHAPTER.find_iter(line).any(|marker| {
+            !line[..marker.start()].ends_with(char::is_alphanumeric)
+                && super::title_follows(&line[marker.end()..])
+        }) || (DATE.is_match(line)
+            && line
+                .chars()
+                .all(|c| c.is_ascii_digit() || c.is_whitespace() || "-/.年月日".contains(c)))
     })
 }
 
@@ -73,14 +77,31 @@ pub(super) fn controls(text: &str) -> bool {
     ]
     .iter()
     .any(|term| lower.contains(term))
-        || lower
-            .split(|c: char| !c.is_ascii_alphanumeric())
-            .any(|word| {
+        || lower.lines().any(|line| {
+            let row = chapter_heading(line).map_or(line, |(_, suffix)| suffix);
+            row.split(['|', '｜', '/', '／']).any(|part| {
+                let label = part.trim_matches(|c: char| !c.is_alphanumeric());
                 matches!(
-                    word,
-                    "save" | "load" | "download" | "select" | "cancel" | "slot"
-                )
+                    label,
+                    "save"
+                        | "save game"
+                        | "save data"
+                        | "load"
+                        | "load game"
+                        | "load data"
+                        | "download"
+                        | "select"
+                        | "cancel"
+                        | "slot"
+                        | "chapter select"
+                        | "select chapter"
+                        | "select a chapter"
+                        | "select a slot"
+                ) || label
+                    .strip_prefix("slot ")
+                    .is_some_and(|n| n.parse::<u32>().is_ok())
             })
+        })
         || text.contains(['。', '？', '?'])
 }
 
@@ -98,9 +119,7 @@ fn reading(text: &str) -> Option<Reading> {
     let mut lines = text.lines().map(str::trim).filter(|s| !s.is_empty());
     let first = lines.next()?;
     let (number, suffix) = chapter_heading(first)?;
-    if !suffix.is_empty()
-        && !suffix.starts_with(|c: char| c.is_whitespace() || "「『：:".contains(c))
-    {
+    if !super::title_follows(suffix) {
         return None;
     }
     let marker = first.strip_suffix(suffix)?.trim().to_string();
@@ -387,6 +406,10 @@ mod tests {
         let r = reading("CHAPTER ０３\n霧 の 港").unwrap();
         assert_eq!((r.number.as_str(), r.title.as_str()), ("3", "霧の港"));
         assert_eq!(reading("第三章「The Last Harbour」").unwrap().number, "3");
+        assert_eq!(
+            reading("CHAPTER 3\nSave the Queen").unwrap().title,
+            "Save the Queen"
+        );
         for other in [
             "CHAPTER3abc",
             "第2章へ",
@@ -394,6 +417,8 @@ mod tests {
             "彼は CHAPTER 3 に戻った",
             "目次\n第3章 霧の港",
             "CHAPTER 3 Select",
+            "CHAPTER 3\nSelect a chapter",
+            "CHAPTER 3\nSave game",
             "CHAPTER 1\nCHAPTER 2",
             "Download",
             "CHAPTER 3\nDownload",
@@ -404,6 +429,9 @@ mod tests {
         }
         assert!(clue("2026/08/03 2026/08/02"));
         assert!(!clue("2026/08/03 12:23:01"));
+        let sheet = "CHAPTER 4 CHAPTER 4 CHAPTER 4\nThe Harbour The Harbour The Harbour";
+        assert!(clue(sheet));
+        assert!(reading(sheet).is_none());
     }
 
     #[test]

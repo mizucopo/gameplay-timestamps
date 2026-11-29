@@ -36,6 +36,11 @@ fn title(text: &str) -> &str {
     text.trim_matches(|c: char| c.is_whitespace() || "「」『』：:".contains(c))
 }
 
+fn title_follows(marker_suffix: &str) -> bool {
+    marker_suffix.is_empty()
+        || marker_suffix.starts_with(|c: char| c.is_whitespace() || "「『：:".contains(c))
+}
+
 fn digit(c: char) -> Option<u8> {
     match c {
         '0'..='9' => Some(c as u8 - b'0'),
@@ -98,18 +103,16 @@ pub(crate) fn normalized_number(text: &str) -> Option<String> {
 // selector cannot establish that play has entered it.
 pub(crate) fn card_number(event: &Event) -> Option<String> {
     let (number, claim) = chapter_heading(&event.heading)?;
-    let proof = timed_lines(event.seen, &event.ocr)
+    let lines: Vec<_> = timed_lines(event.seen, &event.ocr)
         .filter_map(|(t, text)| (t == event.seen).then_some(text.trim()))
-        .collect::<Vec<_>>()
-        .join(" ");
+        .collect();
+    if lines.iter().any(|line| card::controls(line)) {
+        return None;
+    }
+    let proof = lines.join(" ");
     let (shown, after) = chapter_heading(&proof)?;
     let number = normalized_number(number)?;
-    if normalized_number(shown)? != number
-        || (!after.is_empty()
-            && !after.starts_with(|c: char| c.is_whitespace() || "「『：:".contains(c)))
-        || CHAPTER.is_match(after)
-        || card::controls(&proof)
-    {
+    if normalized_number(shown)? != number || !title_follows(after) || CHAPTER.is_match(after) {
         return None;
     }
     let claim = title(claim);
@@ -152,7 +155,6 @@ pub(crate) fn supplement(
     }
     let complete = card::supplement(events, analyzer, video, step, candidates)?;
     let loads = load::refine(events, analyzer, video)?;
-    events.sort_by_key(|e| e.start);
     qualify_phases(events, &loads, dictionary);
     Ok(complete)
 }
@@ -162,6 +164,9 @@ pub(crate) fn qualify_phases(
     loads: &[(u64, String)],
     dictionary: &Dictionary,
 ) {
+    // The two supplemental scans can append a phase before its chapter card.
+    // At an equal playback second, establish the chapter before naming phases.
+    events.sort_by_cached_key(|e| (e.start, !(loaded_play(e) || card_number(e).is_some())));
     let mut chapter = None;
     for event in events {
         if loaded_play(event) {
