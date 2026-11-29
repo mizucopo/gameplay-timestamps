@@ -745,10 +745,15 @@ fn confirm(
                 }
             }
             *previous = Some(second);
+            let proof = crate::speech::save_replacement(analyzer.dir, event, a)?;
             event.start = onset;
             event.seen = a.second;
-            event.start_image = Some(save(analyzer.dir, &frames[&onset])?);
-            event.evidence_image = save(analyzer.dir, a)?;
+            event.start_image = Some(if onset == a.second {
+                proof.clone()
+            } else {
+                save(analyzer.dir, &frames[&onset])?
+            });
+            event.evidence_image = proof;
             event.basis = format!(
                 "{onset}秒から対決が始まり、{}秒と{second}秒の異なる元画像で敵名「{name}」と隣接した体力ゲージを確認",
                 a.second

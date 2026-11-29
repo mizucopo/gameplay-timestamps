@@ -644,7 +644,11 @@ fn inspect(event: &Event, a: &Analyzer<'_>, video: &Path) -> Result<Edit> {
     let mut evidence_image = event.evidence_image.clone();
     if let Some(entry) = entrance {
         let before = save(a.dir, &frames[&entry.before])?;
-        let after = save(a.dir, &frames[&entry.visible])?;
+        let after = if other.is_none() {
+            crate::speech::save_replacement(a.dir, event, &frames[&entry.visible])?
+        } else {
+            save(a.dir, &frames[&entry.visible])?
+        };
         basis = format!(
             "{}秒（{}）から{}秒（{}）の原画で入場を確認。{}",
             entry.before,

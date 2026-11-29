@@ -5,12 +5,14 @@ use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::ops::Bound::{Excluded, Included};
 use std::path::Path;
+use std::sync::LazyLock;
 
 use anyhow::Result;
+use regex::Regex;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthChar;
 
-use crate::{analyze::Event, clock, editor, notice, onset};
+use crate::{analyze::Event, clock, editor, notice, onset, speech};
 
 const LIMIT: usize = 5000;
 const REPORT_WINDOW: u64 = 180;
@@ -77,6 +79,30 @@ fn report_recipient(word: &str) -> Option<&str> {
     .then_some(name)
 }
 
+fn letters(s: &str) -> String {
+    s.chars().filter(|c| c.is_alphanumeric()).collect()
+}
+
+// The speaker label may share a line with the subtitle or occupy the
+// previous line of the same frame. A mention inside a subtitle is no label.
+fn speaker_lines<'a>(event: &'a Event, name: &'a str) -> impl Iterator<Item = (u64, &'a str)> {
+    let mut after_label = None;
+    crate::evidence::timed_lines(event.seen, &event.ocr).filter_map(move |(second, text)| {
+        let after = after_label.take() == Some(second);
+        let line = text.trim();
+        if let Some(rest) = line.strip_prefix(name) {
+            if rest.is_empty() {
+                after_label = Some(second);
+                return None;
+            }
+            if rest.starts_with(|c: char| c.is_whitespace() || "「『：:".contains(c)) {
+                return Some((second, rest));
+            }
+        }
+        after.then_some((second, line))
+    })
+}
+
 fn witnessed_reply(event: &Event, recipient: &str) -> Option<u64> {
     if !editor::conversation(event)
         || !event.basis.contains(recipient)
@@ -86,11 +112,6 @@ fn witnessed_reply(event: &Event, recipient: &str) -> Option<u64> {
     {
         return None;
     }
-    let letters = |s: &str| {
-        s.chars()
-            .filter(|c| c.is_alphanumeric())
-            .collect::<String>()
-    };
     let mut quotes = Vec::new();
     let mut attributed = false;
     let mut clauses = event.basis.split(['「', '」', '『', '』']);
@@ -119,35 +140,17 @@ fn witnessed_reply(event: &Event, recipient: &str) -> Option<u64> {
     .into_iter()
     .filter(|&second| second >= event.start)
     .find(|&second| {
-        let mut lines = crate::evidence::timed_lines(event.seen, &event.ocr)
-            .filter(|(t, _)| *t == second)
-            .map(|(_, text)| text.trim())
-            .peekable();
-        while let Some(line) = lines.next() {
-            let Some(after_name) = line.strip_prefix(recipient) else {
-                continue;
-            };
-            let words = if after_name.is_empty() {
-                lines.peek().copied().unwrap_or_default()
-            } else if after_name.starts_with(|c: char| c.is_whitespace() || "「『：:".contains(c))
-            {
-                after_name
-            } else {
-                continue;
-            };
+        speaker_lines(event, recipient).any(|(t, words)| {
             let reading = letters(words);
-            if reading.chars().count() >= if second == event.seen { 2 } else { 4 }
+            t == second
+                && reading.chars().count() >= if second == event.seen { 2 } else { 4 }
                 && (quotes
                     .iter()
                     .any(|q| q.contains(&reading) || reading.contains(q))
                     || second == event.seen
                         && quotes.is_empty()
                         && words.contains(['。', '？', '！', '?', '!']))
-            {
-                return true;
-            }
-        }
-        false
+        })
     })
 }
 
@@ -266,10 +269,264 @@ pub(crate) fn report_proof_updates(events: &[Event]) -> Vec<(usize, u64)> {
         .collect()
 }
 
-fn select(events: &[Event]) -> Vec<bool> {
+// An information chapter needs an actual statement about the named subject.
+// A label can appear just before the subtitle, then disappear as it is read.
+fn witnessed_information(event: &Event) -> bool {
+    let Some(head) = [
+        "の情報を得る",
+        "の情報を得た",
+        "の情報が得られる",
+        "の情報が得られた",
+    ]
+    .iter()
+    .find_map(|end| event.heading.strip_suffix(end)) else {
+        return false;
+    };
+    let (speakers, topic) = if let Some((source, topic)) = head.split_once("から") {
+        (source.rsplit(['が', 'は']).next().unwrap_or(source), topic)
+    } else if let Some((pair, topic)) = head
+        .split_once("の会話で")
+        .or_else(|| head.split_once("の対話で"))
+    {
+        (pair.trim_end_matches('と'), topic)
+    } else {
+        return false;
+    };
+    if topic.chars().count() < 2 || !topic.chars().all(char::is_alphabetic) {
+        return false;
+    }
+    let mut clauses = event.basis.split(['「', '」', '『', '』']);
+    while let (Some(lead), Some(quote)) = (clauses.next(), clauses.next()) {
+        let lead = lead
+            .trim_end_matches(['、', ' '])
+            .rsplit(['、', '。', '\n'])
+            .next()
+            .unwrap_or("");
+        let text = quote.trim_end_matches(['。', '！', '!']);
+        let predicate = text.split_once(topic).and_then(|(_, after)| {
+            ["", "さん", "様", "さま", "君", "くん", "ちゃん"]
+                .iter()
+                .find_map(|title| after.strip_prefix(title)?.strip_prefix(['は', 'が']))
+        });
+        if !predicate.is_some_and(states_information) {
+            continue;
+        }
+        let quoted = letters(text);
+        if quoted.chars().count() < topic.chars().count() + 5 {
+            continue;
+        }
+        for speaker in speakers.split('と').filter(|s| !s.is_empty()) {
+            let Some((_, relation)) = lead.rsplit_once(speaker) else {
+                continue;
+            };
+            if matches!(
+                relation,
+                "が" | "は" | "の台詞" | "の発言" | "と会話し" | "と対話し" | "との会話で"
+            ) && sustained_quote(event, speaker, &quoted)
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn states_information(text: &str) -> bool {
+    // A witnessed location or an affirmative report supplies a fact.
+    // A polite sentence ending can equally well ask for the information.
+    static FACT: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?:に(?:い(?:る|た|ます|ました)|あ(?:る|った|ります|りました))|",
+            r"で(?:見(?:た|ました)|会(?:った|いました))|[てで](?:いる|いた|る|た))",
+            r"(?:(?:そう(?:だ|です)|らしい(?:です)?)?[よね]?$|",
+            r"(?:って|と)(?:言って(?:い)?(?:た|ました)|聞(?:いた|きました))",
+            r"(?:[よね]?$|[こそあ]れ[もはが]))"
+        ))
+        .unwrap()
+    });
+    let clause = text.split(['。', '！', '!']).next().unwrap_or(text);
+    !clause.contains(['?', '？']) && FACT.is_match(clause)
+}
+
+fn sustained_quote(event: &Event, speaker: &str, quoted: &str) -> bool {
+    let mut last_named = None;
+    let mut frames = BTreeSet::new();
+    for (t, raw) in crate::evidence::timed_lines(event.seen, &event.ocr) {
+        let line = raw.trim();
+        if t < event.seen.saturating_sub(2) || t > event.seen.saturating_add(1) || line.is_empty() {
+            continue;
+        }
+        if line == speaker {
+            last_named = Some(t);
+            continue;
+        }
+        let own = line
+            .strip_prefix(speaker)
+            .filter(|s| s.starts_with(|c: char| c.is_whitespace() || "「『：:".contains(c)));
+        let words = own.map_or(line, |s| {
+            s.trim_start_matches(|c: char| c.is_whitespace() || "「『：:".contains(c))
+        });
+        // Compare complete quoted words. Speech may begin with a separately
+        // punctuated hesitation. An intervening speaker, line or HUD breaks the link.
+        let matches = letters(words) == quoted
+            || words
+                .split_once(['、', '。', '…', '.'])
+                .is_some_and(|(lead, rest)| {
+                    !lead.contains(|c: char| c.is_whitespace() || "「『：:".contains(c))
+                        && letters(rest) == quoted
+                });
+        if matches
+            && (own.is_some()
+                || last_named.is_some_and(|s| t.checked_sub(s).is_some_and(|dt| dt <= 2)))
+        {
+            frames.insert(t);
+            last_named = Some(t);
+        } else {
+            last_named = None;
+        }
+    }
+    frames.contains(&event.seen) && frames.iter().any(|t| t.abs_diff(event.seen) == 1)
+}
+
+// A named speaker alone is not a chapter. Look for the introduction and a
+// spoken line, or for a turning point with a quoted line visible on screen.
+fn witnessed_conversation(event: &Event) -> bool {
+    if !editor::conversation(event) {
+        return false;
+    }
+    if witnessed_information(event) {
+        return true;
+    }
+    if let Some(name) = ["との会話開始", "との対話開始"]
+        .iter()
+        .find_map(|suffix| event.heading.strip_suffix(suffix))
+    {
+        return event.start < event.seen
+            && event
+                .start_image
+                .as_ref()
+                .is_some_and(|s| *s != event.evidence_image)
+            && !name.is_empty()
+            && speaker_lines(event, name).any(|(second, words)| {
+                second == event.seen && words.chars().any(|c| ('ぁ'..='ん').contains(&c))
+            });
+    }
+    let Some((speaker, action)) = event.heading.split_once(['が', 'と']) else {
+        return false;
+    };
+    if speaker.is_empty() || !event.basis.contains(speaker) {
+        return false;
+    }
+    let screen = crate::dictionary::Evidence::new(event.seen, &event.ocr, "").ocr;
+    // A question about a specifically named subject is independently useful
+    // even when a later chapter shows the formal offer. Require the subject
+    // in both the utterance on the proof frame and the quoted observation.
+    let question = action.contains("尋ね")
+        && action.split_once('の').is_some_and(|(topic, _)| {
+            topic.chars().count() >= 3 && screen.contains(topic) && event.basis.contains(topic)
+        });
+    if !question
+        && !["謝罪", "仲直り", "和解", "告白"]
+            .iter()
+            .any(|word| action.contains(word))
+    {
+        return false;
+    }
+    let screen = letters(&screen);
+    let lines: Vec<_> = speaker_lines(event, speaker)
+        .filter(|(second, _)| second.abs_diff(event.seen) <= 1)
+        .map(|(_, words)| letters(words))
+        .collect();
+    event
+        .basis
+        .split(['「', '」', '『', '』'])
+        .skip(1)
+        .step_by(2)
+        .any(|quote| {
+            let quote: Vec<_> = letters(quote).chars().collect();
+            quote.windows(5).any(|words| {
+                let part: String = words.iter().collect();
+                screen.contains(&part) && lines.iter().any(|line| line.contains(&part))
+            })
+        })
+}
+
+fn mission_tabs(screen: &str) -> bool {
+    crate::chapters::menu_tabs(screen)
+        && ["ミッション", "クエスト", "依頼一覧"]
+            .iter()
+            .any(|word| screen.contains(word))
+}
+
+fn quest_change(screen: &str) -> bool {
+    crate::quest::is_offer_screen(screen)
+        || [
+            "依頼を受けました",
+            "クエストを受けました",
+            "任務を受けました",
+            "受注しました",
+            "報告しました",
+        ]
+        .iter()
+        .any(|s| screen.contains(s))
+        || screen.split_whitespace().any(|word| {
+            matches!(
+                word,
+                "依頼受注"
+                    | "クエスト受注"
+                    | "依頼開始"
+                    | "クエスト開始"
+                    | "報告完了"
+                    | "依頼達成"
+                    | "クエスト完了"
+            )
+        })
+}
+
+fn journal_claim(event: &Event) -> bool {
+    if editor::conversation(event)
+        || !event.basis.contains("表示")
+        || ![
+            "探す",
+            "調べる",
+            "調査する",
+            "回収する",
+            "依頼された",
+            "頼まれた",
+        ]
+        .iter()
+        .any(|action| event.heading.ends_with(action))
+    {
+        return false;
+    }
+    let mut frames = BTreeMap::<u64, String>::new();
+    for (second, line) in crate::evidence::timed_lines(event.seen, &event.ocr) {
+        if second.abs_diff(event.seen) <= 1 {
+            let screen = frames.entry(second).or_default();
+            screen.push_str(line);
+            screen.push('\n');
+        }
+    }
+    let Some(proof) = frames.get(&event.seen) else {
+        return false;
+    };
+    // The visible tracking command or retrospective belongs to a journal
+    // entry. A receipt of a new quest or offer is an independent event.
+    mission_tabs(proof)
+        && ["追跡開始", "追跡解除", "頼まれた", "依頼された"]
+            .iter()
+            .any(|s| proof.contains(s))
+        && !quest_change(proof)
+        && frames
+            .iter()
+            .any(|(&t, screen)| t != event.seen && mission_tabs(screen))
+}
+
+fn select(events: &mut [Event]) -> Vec<bool> {
     let mut keep = vec![false; events.len()];
-    let costs: Vec<_> = events.iter().map(line_cost).collect();
+    let supplemental: Vec<_> = events.iter().map(speech::supplied_proof).collect();
     let mut resume = None;
+    let mut last_turn = None;
     let priorities: Vec<_> = events
         .iter()
         .zip(quest_chapter_proofs(events))
@@ -280,10 +537,18 @@ fn select(events: &[Event]) -> Vec<bool> {
             }
             // Keep an immediate, independently witnessed introduction after a
             // resume even when there are many later on-screen names.
+            let turn = witnessed_conversation(event)
+                && last_turn.is_none_or(|(heading, seen)| {
+                    heading != event.heading || event.seen.abs_diff(seen) > REPORT_WINDOW
+                });
+            if turn {
+                last_turn = Some((event.heading.as_str(), event.seen));
+            }
             let priority = if proof.is_some() {
                 3
             } else {
-                editor::chapter_priority(event).max(u8::from(onset::has_conversation_intro(event)))
+                editor::chapter_priority(event)
+                    .max(u8::from(turn || onset::has_conversation_intro(event)))
             };
             if priority > 0
                 && !event.basis.trim().is_empty()
@@ -294,23 +559,71 @@ fn select(events: &[Event]) -> Vec<bool> {
             priority
         })
         .collect();
+    let journal: Vec<_> = events
+        .iter()
+        .zip(&priorities)
+        .map(|(e, &priority)| priority < 2 && journal_claim(e))
+        .collect();
     let mut distances = vec![u64::MAX; events.len()];
     let mut remaining = LIMIT;
     // Keep the ends of the recording. For entries of equal importance, fill
     // parts of the timeline that are farthest from an already selected entry.
-    let mut ends = [0, events.len() - 1].into_iter();
+    let mut last = events.len() - 1;
+    if journal[last] {
+        // A menu can be open for several observations. Keep the last separate
+        // event as the ending instead of pinning a neighbouring journal entry.
+        last = (0..last)
+            .rfind(|&i| {
+                let e = &events[i];
+                let screen = crate::dictionary::Evidence::new(e.seen, &e.ocr, "").ocr;
+                priorities[i] >= 2
+                    || !mission_tabs(&screen)
+                    || quest_change(&screen)
+                    || ["を開く", "を確認", "を選択", "を閉じる"]
+                        .iter()
+                        .any(|view| e.heading.ends_with(view))
+            })
+            .unwrap_or(0);
+    }
+    // Each end may fit on its own while the pair is too long. Reserve room
+    // for both before selecting any intermediate chapters.
+    if last > 0 {
+        let (earlier, ending) = events.split_at_mut(last);
+        let first = &mut earlier[0];
+        let last = &mut ending[0];
+        let first_budget = LIMIT - line_cost(last).min(LIMIT / 2);
+        if line_cost(first) > first_budget {
+            first.heading = shorten(first, first_budget);
+        }
+        let last_budget = LIMIT - line_cost(first);
+        if line_cost(last) > last_budget {
+            last.heading = shorten(last, last_budget);
+        }
+    }
+    let costs: Vec<_> = events.iter().map(line_cost).collect();
+    let mut ends = [0, last].into_iter();
     loop {
         let fits = |&i: &usize| !keep[i] && costs[i] <= remaining;
         let next = ends.find(fits).or_else(|| {
-            (0..events.len())
-                .filter(fits)
-                .max_by_key(|&i| (priorities[i], distances[i], Reverse(i)))
+            (0..=last).filter(fits).max_by_key(|&i| {
+                (
+                    !journal[i],
+                    priorities[i],
+                    priorities[i] != 0 || !supplemental[i],
+                    distances[i],
+                    Reverse(i),
+                )
+            })
         });
         let Some(i) = next else { break };
         keep[i] = true;
         remaining -= costs[i];
-        for (distance, event) in distances.iter_mut().zip(events) {
-            *distance = (*distance).min(event.start.abs_diff(events[i].start));
+        for (j, distance) in distances.iter_mut().enumerate() {
+            // A speech-nominated chapter may fill a gap. Keep the spacing
+            // order among independently detected visual chapters stable.
+            if !supplemental[i] || supplemental[j] {
+                *distance = (*distance).min(events[j].start.abs_diff(events[i].start));
+            }
         }
     }
     keep
@@ -338,19 +651,7 @@ pub fn write(dir: &Path, mut events: Vec<Event>) -> Result<()> {
     if !overflow {
         return write_pair(dir, "", &events);
     }
-    // Each end may fit on its own while the pair is too long. Reserve room
-    // for both before selecting any intermediate chapters.
-    if let [first, .., last] = events.as_mut_slice() {
-        let first_budget = LIMIT - line_cost(last).min(LIMIT / 2);
-        if line_cost(first) > first_budget {
-            first.heading = shorten(first, first_budget);
-        }
-        let last_budget = LIMIT - line_cost(first);
-        if line_cost(last) > last_budget {
-            last.heading = shorten(last, last_budget);
-        }
-    }
-    let keep = select(&events);
+    let keep = select(&mut events);
     let count = keep.iter().filter(|&&item| item).count();
     eprintln!(
         "概要欄に収まる {count} 行を出力します。全 {} 行は timestamps-full.txt に保存します",
@@ -383,6 +684,228 @@ mod tests {
             screen_label: None,
             ocr: String::new(),
         }
+    }
+
+    #[test]
+    fn a_new_spoken_scene_leaves_the_visual_chapters_in_their_original_spacing_order() {
+        let mut rows = [
+            event(0, "録画開始"),
+            event(250, "小道をたどる"),
+            event(500, "丘から見渡す"),
+            event(510, "水夫との会話開始"),
+            event(750, "広場を横切る"),
+            event(1000, "録画終了"),
+        ];
+        // Only this existing chapter's opening was refined with speech.
+        rows[2].start_image = Some("frames/speech-00000500.jpg".into());
+        rows[2].seen = 503;
+        rows[2].evidence_image = "frames/00000503.jpg".into();
+        rows[3].seen = 521;
+        rows[3].basis = "水夫との会話。画面に本人の台詞が出る".into();
+        rows[3].start_image = Some("frames/speech-00000510.jpg".into());
+        rows[3].evidence_image = "frames/speech-00000521.jpg".into();
+        rows[3].ocr = "521 水夫\n521 来てくれてありがとう".into();
+
+        let cost: usize = [0, 1, 2, 3, 5].iter().map(|&i| line_cost(&rows[i])).sum();
+        rows[0].heading.push_str(&"a".repeat(LIMIT - cost));
+        // The genuinely new encounter fits. Its proximity to the hill does
+        // not make the hill disappear in favour of the distant square.
+        assert_eq!(select(&mut rows), [true, true, true, true, false, true]);
+        let mut without: Vec<_> = rows
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, e)| (i != 3).then_some(e))
+            .collect();
+        assert!(select(&mut without)[2]);
+    }
+
+    #[test]
+    fn a_rechecked_spoken_report_does_not_displace_the_nearby_visual_chapter() -> Result<()> {
+        let dir = tempdir()?;
+        fs::create_dir(dir.path().join("frames"))?;
+        let video = dir.path().join("report.mp4");
+        let status = std::process::Command::new("ffmpeg")
+            .args([
+                "-nostdin",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=64x48:rate=1:duration=17",
+                "-c:v",
+                "mpeg4",
+            ])
+            .arg(&video)
+            .status()?;
+        anyhow::ensure!(status.success(), "report fixture");
+        let mut rows = vec![
+            event(0, "録画開始"),
+            event(4, "小道をたどる"),
+            event(8, "丘から見渡す"),
+            event(9, "水夫が修理の結果を確認"),
+            event(12, "広場を横切る"),
+            event(16, "録画終了"),
+        ];
+        rows[0].ocr = "4 水夫に報告する".into();
+        rows[3].basis = "水夫の台詞「直ったか？」".into();
+        rows[3].ocr = "9 スキップ\n10 水夫 直ったか？".into();
+        rows[3].evidence_image = "frames/speech-00000009.jpg".into();
+        rows[3].start_image = Some(rows[3].evidence_image.clone());
+        let frames = speech::frames::sample(&video, vec![9, 10])?;
+        fs::write(dir.path().join(&rows[3].evidence_image), &frames[&9].jpeg)?;
+        crate::chapters::save_report_proofs(&mut rows, &video, dir.path())?;
+        assert_eq!((rows[3].start, rows[3].seen), (9, 10));
+        assert_eq!(
+            fs::read(dir.path().join(&rows[3].evidence_image))?,
+            frames[&10].jpeg
+        );
+        let cost: usize = [0, 1, 2, 3, 5].iter().map(|&i| line_cost(&rows[i])).sum();
+        rows[0].heading.push_str(&"a".repeat(LIMIT - cost));
+        write(dir.path(), rows)?;
+        let paste = fs::read_to_string(dir.path().join("timestamps.txt"))?;
+        let chapters: Vec<_> = paste.lines().skip(1).collect();
+        assert_eq!(
+            chapters,
+            [
+                "0:04 小道をたどる",
+                "0:08 丘から見渡す",
+                "0:09 水夫が修理の結果を確認",
+                "0:16 録画終了",
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn quoted_turns_require_the_line_and_its_speaker_in_the_recording() {
+        let mut row = event(80, "旅人が通行手形の使い方を尋ねる");
+        row.basis = "旅人の台詞「この通行手形はどう使うんだ？」が出る".into();
+        row.ocr = "80 この通行手形はどう使うんだ？\n81 旅人 この通行手形はどう使うんだ？".into();
+        assert!(witnessed_conversation(&row));
+        row.ocr = row.ocr.replace("81 旅人", "81 商人");
+        assert!(!witnessed_conversation(&row));
+        row.ocr = "80 旅人 登り坂はここからだよ。\n81 旅人 この通行手形はどう使うんだ？".into();
+        assert!(!witnessed_conversation(&row));
+        row.heading = "旅人との対話開始".into();
+        row.start = 71;
+        row.start_image = Some("frames/00000071.jpg".into());
+        row.ocr = "79 旅人\n80 また明日".into();
+        assert!(!witnessed_conversation(&row));
+    }
+
+    #[test]
+    fn learning_about_a_subject_requires_the_named_speakers_continuing_statement() {
+        let heading = "旅人と船長の会話で王女の情報が得られる";
+        let words = "王女は今夜北の塔にいるそうです";
+        let mut row = event(80, heading);
+        row.basis = format!("船長と会話し、「{words}」という台詞を聞く");
+        row.ocr = format!("78 船長\n79 \n80 えっと…{words}\n81 えっと...{words}");
+        assert!(witnessed_conversation(&row));
+        row.heading = "船長から王女の情報を得た".into();
+        assert!(witnessed_conversation(&row));
+        row.heading = "王女の情報を集めるよう依頼される".into();
+        assert!(!witnessed_conversation(&row));
+        row.heading = heading.into();
+        for ocr in [
+            format!("78 船長\n79 商人\n80 {words}\n81 {words}"),
+            format!("78 船長\n80 商人 えっと…{words}\n81 商人 えっと…{words}"),
+            format!("78 船長\n80 {words}\n81 鍵はどこかな"),
+            format!("80 {words}\n81 {words}"),
+        ] {
+            row.ocr = ocr;
+            assert!(!witnessed_conversation(&row));
+        }
+        row.ocr = format!("80 船長 {words}\n81 船長 {words}");
+        row.basis = format!("船長と会話し、商人が「{words}」と説明する台詞が出る");
+        assert!(!witnessed_conversation(&row));
+        row.basis = "船長の台詞が出る".into();
+        assert!(!witnessed_conversation(&row));
+        for request in [
+            "王女の情報を明日までに集めてください",
+            "王女はどこにいるか教えて",
+            "王女はどこにいるか教えていただきたいです",
+            "王女は今どこにいるか知りたいです",
+            "王女はどこにいるか知りたいそうです",
+            "王女はどうしたのでしょう。私は今も北の塔にいる",
+        ] {
+            row.ocr = format!("80 船長 {request}\n81 船長 {request}");
+            row.basis = format!("船長の台詞「{request}」が出る");
+            assert!(!witnessed_conversation(&row));
+        }
+        for info in [
+            "王女は北の塔にいます",
+            "王女は古い地図を探してるって言ってましたそれも渡し守のものです",
+        ] {
+            row.ocr = format!("80 船長 {info}\n81 船長 {info}");
+            row.basis = format!("船長の台詞「{info}」が出る");
+            assert!(witnessed_conversation(&row));
+        }
+    }
+
+    #[test]
+    fn a_journal_entry_at_the_end_does_not_reserve_space_for_an_unseen_action() {
+        let mut rows = vec![
+            event(0, "録画開始"),
+            event(30, "港で乗船する"),
+            event(60, "船員に渡す鍵を探す"),
+        ];
+        let tabs = "装備 ミッション マップ スキル 設定";
+        rows[2].basis = "画面に鍵の依頼が選択されていると表示".into();
+        rows[2].ocr = format!("59 {tabs} 追跡開始\n60 {tabs} 港で鍵を探す 追跡開始");
+        let space = line_cost(&rows[0]) + line_cost(&rows[2]);
+        rows[0].heading.push_str(&"x".repeat(LIMIT - space));
+        assert_eq!(select(&mut rows), [true, true, false]);
+        rows[1].heading.push_str(&"長".repeat(1500));
+        let keep = select(&mut rows);
+        assert!(keep[0] && keep[1]);
+        assert!(
+            rows.iter()
+                .zip(keep)
+                .filter(|(_, include)| *include)
+                .map(|(e, _)| line_cost(e))
+                .sum::<usize>()
+                <= LIMIT
+        );
+
+        rows[2].heading = "ミッション一覧を開く".into();
+        assert!(!journal_claim(&rows[2]));
+        rows[2].heading = "鍵の回収を依頼された".into();
+        rows[2].ocr.push_str("\n60 依頼を受けました");
+        assert!(!journal_claim(&rows[2]));
+        rows[2].heading = "船長に回収を報告する".into();
+        assert!(!journal_claim(&rows[2]));
+    }
+
+    #[test]
+    fn a_confirmed_quest_receipt_is_the_last_chapter_even_with_spare_space() -> Result<()> {
+        let dir = tempdir()?;
+        let tabs = "装備 ミッション マップ 設定";
+        for (heading, receipt) in [
+            ("灯台の依頼を受注", "灯台の依頼を受けました"),
+            ("灯台の調査を報告", "灯台の調査を報告しました"),
+        ] {
+            let mut rows = vec![
+                event(0, "動画開始"),
+                event(80, &"長".repeat(LIMIT)),
+                event(160, heading),
+                event(161, "鍵を探す"),
+            ];
+            rows[2].basis = format!("画面に「{receipt}」と表示");
+            rows[2].ocr = format!("160 {tabs} {receipt}");
+            rows[3].basis = "画面に鍵の詳細が選択されたと表示".into();
+            rows[3].ocr =
+                format!("160 {tabs} {receipt}\n161 {tabs} 鍵を探す 追跡開始\n162 {tabs} 追跡開始");
+            write(dir.path(), rows)?;
+            let paste = fs::read_to_string(dir.path().join("timestamps.txt"))?;
+            assert!(text_cost(&paste) < LIMIT - 100);
+            assert!(paste.ends_with(&format!("2:40 {heading}\n")));
+            assert!(
+                fs::read_to_string(dir.path().join("timestamps-full.txt"))?
+                    .ends_with("2:41 鍵を探す\n")
+            );
+        }
+        Ok(())
     }
 
     #[test]
@@ -678,8 +1201,8 @@ mod tests {
         let cost = events.iter().map(line_cost).sum::<usize>();
         let padding = LIMIT - cost + line_cost(&events[2]).min(line_cost(&events[3]));
         events[1].heading.push_str(&"a".repeat(padding));
-        assert_eq!(select(&events), [true, true, true, false, true]);
+        assert_eq!(select(&mut events), [true, true, true, false, true]);
         events[2].start_image = None;
-        assert_eq!(select(&events), [true, true, false, true, true]);
+        assert_eq!(select(&mut events), [true, true, false, true, true]);
     }
 }

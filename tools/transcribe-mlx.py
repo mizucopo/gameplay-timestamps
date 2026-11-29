@@ -18,7 +18,7 @@ CONTEXT_SAMPLES = 2 * SAMPLE_RATE
 
 
 def windows(stream):
-    """Yield the central sample range plus up to two seconds of audio on either side."""
+    """Yield non-silent central sample ranges with up to two seconds of context on either side."""
     chunk_bytes = 2 * CHUNK_SAMPLES
     context_bytes = 2 * CONTEXT_SAMPLES
     size = chunk_bytes + context_bytes
@@ -30,7 +30,10 @@ def windows(stream):
             raise ValueError("FFmpeg の PCM が途中で終了しました")
         middle = min(chunk_bytes, len(upcoming))
         end = start + middle // 2
-        yield start, end, start - len(left) // 2, left + upcoming
+        # Surrounding speech belongs to its own window. Exact PCM silence in
+        # the central range cannot support a transcript, even at a boundary.
+        if upcoming.count(b"\0", 0, middle) != middle:
+            yield start, end, start - len(left) // 2, left + upcoming
         left = upcoming[max(0, middle - context_bytes):middle]
         ahead = upcoming[middle:]
         if not ahead:

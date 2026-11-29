@@ -10,6 +10,7 @@ mod evidence;
 mod location;
 mod map;
 mod media;
+mod meetings;
 mod model;
 mod notice;
 mod objective;
@@ -21,6 +22,7 @@ mod quest;
 mod scene;
 mod sheet;
 mod speech;
+mod spelling;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -155,6 +157,7 @@ fn generate(args: Args) -> Result<PathBuf> {
     notice::supplement(&analyzer, &video, args.step, &mut scan)?;
     speech::supplement(&analyzer, &video, &subtitles, &mut scan)?;
     let mut events = scan.events;
+    meetings::qualify(&mut events, &analyzer, &video)?;
     editor::refine(&mut events, &model, &args.game);
     let opponent_claims: Vec<_> = events.iter().map(opponent::needs_check).collect();
     captions::enrich(&mut events, &subtitles, &dictionary, &model, &args.game)?;
@@ -170,6 +173,7 @@ fn generate(args: Args) -> Result<PathBuf> {
     appearance::verify(&mut events, &analyzer, &video)?;
     chapters::consolidate(&mut events);
     chapters::save_report_proofs(&mut events, &video, work.path())?;
+    spelling::refine(&mut events, &dictionary, &analyzer, &video)?;
     // Keep the source opening until every later proof has had a chance to move
     // a provisional event away from zero. A meaningful zero-second event can
     // now stand in for the generic opening.
