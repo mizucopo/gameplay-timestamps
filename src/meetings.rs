@@ -24,6 +24,12 @@ fn named_line<'a>(line: &'a str, name: &str) -> Option<&'a str> {
         .then(|| rest.trim().trim_start_matches(['：', ':']).trim_start())
 }
 
+fn adjacent_seconds(second: u64) -> impl Iterator<Item = u64> {
+    [second.checked_sub(1), second.checked_add(1)]
+        .into_iter()
+        .flatten()
+}
+
 // Two consecutive speaker captions distinguish an actual conversation from
 // an instruction to talk to somebody or a mention in somebody else's speech.
 fn named_pair(e: &Event, name: &str) -> Option<u64> {
@@ -34,10 +40,7 @@ fn named_pair(e: &Event, name: &str) -> Option<u64> {
     if name.is_empty() || !editor::conversation(e) || !e.basis.contains(name) || !labeled(e.seen) {
         return None;
     }
-    [e.seen.checked_sub(1), e.seen.checked_add(1)]
-        .into_iter()
-        .flatten()
-        .find(|&t| labeled(t))
+    adjacent_seconds(e.seen).find(|&t| labeled(t))
 }
 
 fn collection(heading: &str) -> Option<(&str, &str)> {
@@ -125,24 +128,49 @@ fn separate_item_evidence(e: &Event, item: &str) -> bool {
         })
 }
 
-fn self_introduction(e: &Event) -> Option<(&str, &str)> {
+fn introduction_subject(words: &str) -> Option<&str> {
+    let words = words.trim_matches(['「', '」', '『', '』', '。', '！', '!']);
+    ["です", "だ", "と申します", "といいます"]
+        .iter()
+        .find_map(|end| words.strip_suffix(end))
+}
+
+fn first_person_name(subject: &str, name: &str) -> bool {
+    subject
+        .strip_suffix(name)
+        .is_some_and(|prefix| SELF_REFERENCE.contains(&prefix.trim()))
+}
+
+enum Support {
+    SelfIntroduction,
+    RepeatedDialogue(u64),
+}
+
+fn confirmed_dialogue(e: &Event) -> Option<(&str, &str, Support)> {
     let (name, _) = e
         .heading
         .split_once("との対話")
         .or_else(|| e.heading.split_once("との会話"))?;
     named_pair(e, name)?;
-    let words = subtitle(proof_lines(e, e.seen), name)?
-        .trim_matches(['「', '」', '『', '』', '。', '！', '!']);
-    let before = ["です", "だ", "と申します", "といいます"]
-        .iter()
-        .find_map(|end| words.strip_suffix(end))?
-        .strip_suffix(name)?;
-    let first_person = SELF_REFERENCE.contains(&before.trim());
+    let words = subtitle(proof_lines(e, e.seen), name)?;
+    let subject = introduction_subject(words)?;
+    if first_person_name(subject, name) {
+        return Some((name, words, Support::SelfIntroduction));
+    }
+    let before = subject.strip_suffix(name)?;
     let role = before.ends_with('の')
         && ["を任され", "を務め", "を預か", "に仕え", "に所属"]
             .iter()
             .any(|s| before.contains(s));
-    (first_person || role).then_some((name, words))
+    if !role {
+        return None;
+    }
+    // A description of a role can refer to someone else. Repeated, matching
+    // labels and lines confirm the conversation, without claiming who is
+    // being introduced.
+    let second =
+        adjacent_seconds(e.seen).find(|&t| subtitle(proof_lines(e, t), name) == Some(words))?;
+    Some((name, words, Support::RepeatedDialogue(second)))
 }
 
 fn possible_label(s: &str) -> bool {
@@ -151,18 +179,20 @@ fn possible_label(s: &str) -> bool {
             .all(|c| matches!(c,'ァ'..='ヺ'|'ー'|'一'..='龯') || c.is_ascii_alphabetic())
 }
 
-// A line following a bare speaker name must not introduce another speaker.
-// A colon or opening quote is explicit regardless of the characters in the
-// preceding name. A word and a space can also be a name in the OCR output.
-fn begins_with_label(line: &str) -> bool {
+// After a bare label, a colon or quote explicitly identifies a new speaker.
+// OCR also inserts spaces within a sentence. A space alone cannot detach it
+// from its label, but a separate first-person introduction can.
+fn begins_with_label(line: &str, name: &str) -> bool {
     let Some(at) = line.find(label_separator) else {
         return false;
     };
     let (prefix, rest) = line.split_at(at);
+    let rest = rest.trim_start();
     !prefix.is_empty()
-        && (rest.trim_start().starts_with(LABEL_MARKS)
-            || (!SELF_REFERENCE.contains(&prefix)
-                && prefix.chars().all(|c| c.is_alphanumeric() || c == '・')))
+        && (rest.starts_with(LABEL_MARKS)
+            || introduction_subject(rest).is_some_and(|subject| {
+                first_person_name(subject, name) || first_person_name(subject, prefix)
+            }))
 }
 
 fn subtitle<'a>(lines: impl Iterator<Item = &'a str>, name: &str) -> Option<&'a str> {
@@ -173,7 +203,7 @@ fn subtitle<'a>(lines: impl Iterator<Item = &'a str>, name: &str) -> Option<&'a 
         };
         let words = if rest.is_empty() {
             let next = lines.peek().copied().unwrap_or_default();
-            if begins_with_label(next) {
+            if begins_with_label(next, name) {
                 continue;
             }
             next
@@ -245,17 +275,24 @@ fn qualify_with(
         if e.screen_label.is_some() {
             continue;
         }
-        if let Some((name, words)) = self_introduction(e) {
+        if let Some((name, words, support)) = confirmed_dialogue(e) {
             // Naming oneself corroborates the conversation, not the outcome of
             // another action in the same heading (for example receiving a gift).
-            let heading = ["との会話", "との対話"]
+            let plain_meeting = ["との会話", "との対話"]
                 .iter()
-                .any(|suffix| e.heading.strip_suffix(suffix) == Some(name))
+                .any(|suffix| e.heading.strip_suffix(suffix) == Some(name));
+            let heading = (matches!(support, Support::SelfIntroduction) && plain_meeting)
                 .then(|| format!("{name}が名乗る"));
-            let basis = format!(
-                "{}秒の話者欄「{name}」と本人の台詞「{words}」を確認",
-                e.seen
-            );
+            let basis = match support {
+                Support::SelfIntroduction => format!(
+                    "{}秒の話者欄「{name}」と本人の台詞「{words}」を確認",
+                    e.seen
+                ),
+                Support::RepeatedDialogue(t) => format!(
+                    "{}秒と{t}秒の両方で同じ話者欄「{name}」と台詞「{words}」を確認",
+                    e.seen
+                ),
+            };
             e.screen_label = Some(name.to_owned());
             if let Some(heading) = heading {
                 e.heading = heading;
@@ -339,9 +376,7 @@ fn qualify_with(
             return true;
         };
         !(speech::supplied_proof(e)
-            && [e.seen.checked_sub(1), e.seen.checked_add(1)]
-                .into_iter()
-                .flatten()
+            && adjacent_seconds(e.seen)
                 .any(|t| other_label(proof_lines(e, t), name) == Some(other)))
     });
     Ok(())
@@ -444,7 +479,8 @@ mod tests {
         ];
         qualify_with(&mut rows, |_, _| Ok(None)).unwrap();
         assert_eq!(rows[0].heading, "ハルとの対話と港の説明");
-        assert!(rows[0].basis.contains("本人の台詞"));
+        assert!(rows[0].basis.contains("10秒と11秒の両方"));
+        assert_eq!(rows[0].screen_label.as_deref(), Some("ハル"));
         assert_eq!(rows[1].heading, "ハルとの会話");
         assert_eq!(rows[1].screen_label, None);
     }
@@ -578,5 +614,54 @@ mod tests {
             qualify_with(&mut rows, |_, _| Ok(None)).unwrap();
             assert_eq!(rows[0].heading, "ハルが名乗る", "{words}");
         }
+    }
+
+    #[test]
+    fn spaces_between_ocr_words_preserve_the_named_caption() {
+        assert_eq!(
+            subtitle(["ハル", "よく 戻ってきたな"].into_iter(), "ハル"),
+            Some("よく 戻ってきたな")
+        );
+        assert_eq!(
+            subtitle(["ハル", "でも 私は心配です。"].into_iter(), "ハル"),
+            Some("でも 私は心配です。")
+        );
+        let words = "港を任された 船長のハルです。";
+        assert_eq!(subtitle(["ハル", words].into_iter(), "ハル"), Some(words));
+    }
+
+    #[test]
+    fn a_role_needs_the_same_named_dialogue_on_consecutive_frames() {
+        let words = "港を任された 船長のハルです。";
+        let mut rows = vec![
+            row(
+                10,
+                "ハルとの会話",
+                "ハルの台詞",
+                "9 ハル おいで\n10 ハル\n10 ミオ あの人が港を任された船長のハルです。\n11 ミオ あの人が港を任された船長のハルです。",
+            ),
+            row(
+                20,
+                "ハルとの会話",
+                "ハルの台詞",
+                &format!("20 ハル\n20 {words}\n21 ハル"),
+            ),
+            row(
+                30,
+                "ハルとの会話",
+                "ハルの台詞",
+                &format!("30 ハル\n30 {words}\n31 ハル\n31 {words}"),
+            ),
+        ];
+        qualify_with(&mut rows, |_, _| Ok(None)).unwrap();
+        for event in &rows[..2] {
+            assert_eq!(event.heading, "ハルとの会話");
+            assert_eq!(event.screen_label, None);
+            assert_eq!(event.basis, "ハルの台詞");
+        }
+        assert_eq!(rows[2].heading, "ハルとの会話");
+        assert_eq!(rows[2].screen_label.as_deref(), Some("ハル"));
+        assert!(rows[2].basis.contains("30秒と31秒の両方"));
+        assert!(rows[2].basis.contains(words));
     }
 }
