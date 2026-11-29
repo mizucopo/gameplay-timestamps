@@ -1,5 +1,8 @@
 //! Recheck a destination selected on a map and a spoken request followed by a start banner.
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
 use anyhow::Result;
 
@@ -7,43 +10,55 @@ use crate::{
     analyze::{Analyzer, Event, japanese, save},
     evidence::timed_lines,
     map,
-    media::{Cue, Frame},
+    media::Frame,
     ocr, onset, scene,
     speech::frames::sample,
 };
 
 fn picker(text: &str) -> bool {
     map::cursor_control(text)
-        || ["を選択", "ファストトラベル", "ワープ先"]
-            .iter()
-            .any(|s| text.contains(s))
+        || text.split_whitespace().any(|word| {
+            matches!(
+                word.trim_start_matches(['●', '○', '◎']),
+                "ファストトラベル" | "ワープ先"
+            )
+        })
+        || text.split_whitespace().any(|word| word.ends_with("を選択"))
+            && text
+                .split_whitespace()
+                .any(|word| word.ends_with("地方") || word.ends_with("地方地図"))
 }
 
 pub(super) fn arrival_claim(event: &Event) -> Option<&str> {
     let place = map::movement_destination(&event.heading)?;
     let goal = format!("{place}に向かう");
-    let mut selected = false;
-    let mut objective = false;
-    for (t, line) in timed_lines(event.seen, &event.ocr) {
-        selected |= t == event.seen && picker(line);
-        objective |= t <= event.seen && event.seen - t <= 6 && line.contains(&goal);
+    let proof = crate::dictionary::Evidence::new(event.seen, &event.ocr, "").ocr;
+    if event.screen_label.is_some()
+        || !picker(&proof)
+        || on_location_card(&proof, place)
+        || super::browsing::registration(&proof)
+    {
+        return None;
     }
-    (selected && objective && event.screen_label.is_none()).then_some(place)
+    timed_lines(event.seen, &event.ocr)
+        .any(|(t, line)| t <= event.seen && event.seen - t <= 6 && line.contains(&goal))
+        .then_some(place)
 }
 
 fn on_location_card(text: &str, place: &str) -> bool {
-    if picker(text) {
-        return false;
-    }
-    let mut lines = text.lines().map(str::trim);
-    let named = lines.clone().any(|s| s == place);
-    lines.any(|s| {
-        crate::location::explicit_place(s) == Some(place)
-            || named
+    let mut previous: &str = "";
+    for word in text.split_whitespace() {
+        if crate::location::explicit_place(word) == Some(place)
+            || word == place
                 && ["Settlement", "Area", "Location", "現在地", "エリア", "地名"]
                     .iter()
-                    .any(|label| s.eq_ignore_ascii_case(label))
-    })
+                    .any(|v| previous.eq_ignore_ascii_case(v))
+        {
+            return true;
+        }
+        previous = word;
+    }
+    false
 }
 
 fn dialogue(text: &str) -> bool {
@@ -57,10 +72,11 @@ fn dialogue(text: &str) -> bool {
 // into dialogue, the last field frame is the entrance to that quest scene.
 fn arrival_times(words: &BTreeMap<u64, String>, place: &str) -> Option<(u64, u64, u64, u64)> {
     let (&first, _) = words.iter().find(|(t, s)| {
-        on_location_card(s, place)
+        !picker(s)
+            && on_location_card(s, place)
             && words
                 .get(&(*t + 1))
-                .is_some_and(|s| on_location_card(s, place))
+                .is_some_and(|s| !picker(s) && on_location_card(s, place))
     })?;
     let goal = format!("{place}に向かう");
     for (&t, screen) in words.range(first + 1..) {
@@ -265,7 +281,6 @@ fn independent_frames(receipt: &Receipt<'_>, video: &Path) -> Result<bool> {
 fn dialogue_opening(
     a: &Analyzer<'_>,
     video: &Path,
-    cues: &[Cue],
     floor: u64,
     seen: u64,
     speaker: &str,
@@ -288,7 +303,7 @@ fn dialogue_opening(
             continue;
         };
         if picker(&ocr::read(&before.jpeg, a.ocr_command)?)
-            && onset::corroborated(&frames, start, seen, speaker, cues, a)?.0
+            && onset::same_request_dialogue(&frames, start, seen, speaker, a)?
         {
             return Ok(frames.remove(&start));
         }
@@ -318,15 +333,27 @@ fn accepted_request(
     }
 }
 
-pub(crate) fn confirm(
-    events: &mut [Event],
-    a: &Analyzer<'_>,
-    video: &Path,
-    cues: &[Cue],
-) -> Result<()> {
+fn proof_key(e: &Event) -> (u64, String, String) {
+    (e.seen, e.heading.clone(), e.evidence_image.clone())
+}
+
+fn coalesce_confirmed(events: &mut Vec<Event>, confirmed: &BTreeSet<(u64, String, String)>) {
+    events.sort_by_key(|e| e.start);
+    if confirmed.is_empty() {
+        return;
+    }
+    let mut kept = BTreeSet::new();
+    events.retain(|e| {
+        let k = proof_key(e);
+        !confirmed.contains(&k) || (e.screen_label.is_some() && kept.insert(k))
+    });
+}
+
+pub(crate) fn confirm(events: &mut Vec<Event>, a: &Analyzer<'_>, video: &Path) -> Result<()> {
     if !a.use_ocr {
         return Ok(());
     }
+    let mut confirmed = BTreeSet::new();
     for i in 0..events.len() {
         let e = &events[i];
         let checked = if let Some(place) = arrival_claim(e) {
@@ -356,7 +383,7 @@ pub(crate) fn confirm(
                 .unwrap_or(0)
                 .max(e.seen.saturating_sub(240));
             let mut event = accepted_request(e, notice.event, item, speaker, notice.title);
-            if let Ok(Some(frame)) = dialogue_opening(a, video, cues, floor, e.seen, speaker) {
+            if let Ok(Some(frame)) = dialogue_opening(a, video, floor, e.seen, speaker) {
                 event.start = frame.second;
                 event.start_image = Some(save(a.dir, &frame)?);
                 event.basis.push_str(&format!(
@@ -369,12 +396,15 @@ pub(crate) fn confirm(
             continue;
         };
         match checked {
-            Ok(Some(revised)) => events[i] = revised,
+            Ok(Some(revised)) => {
+                confirmed.insert(proof_key(&revised));
+                events[i] = revised;
+            }
             Ok(None) => (),
             Err(err) => eprintln!("{}秒の進行を再確認できません ({err})", e.seen),
         }
     }
-    events.sort_by_key(|e| e.start);
+    coalesce_confirmed(events, &confirmed);
     Ok(())
 }
 
@@ -418,6 +448,41 @@ mod tests {
         assert_eq!(arrival_times(&words, "水鳥の森"), Some((20, 21, 20, 21)));
         words.remove(&21);
         assert!(arrival_times(&words, "水鳥の森").is_none());
+    }
+
+    #[test]
+    fn a_travel_unlock_or_unrelated_choice_does_not_hide_a_real_arrival() {
+        for screen in [
+            "北の谷に向かう ファストトラベル先が追加されました",
+            "北の谷に向かう 武器を選択",
+            "北地方 装備を選択 現在地：北の谷 北の谷に向かう",
+        ] {
+            let reached = event(8, "北の谷に到着", "現地に到着", screen);
+            assert!(arrival_claim(&reached).is_none());
+            assert!(!super::super::browsing::browsing_only(&reached));
+        }
+    }
+
+    #[test]
+    fn only_alternative_candidates_for_the_same_confirmed_frame_are_combined() {
+        let reached = |start, seen| {
+            let mut e = event(seen, "水鳥の森に到着", "現地のカード", "現在地：水鳥の森");
+            e.start = start;
+            e.screen_label = Some("水鳥の森".into());
+            e
+        };
+        let papers = BTreeSet::from([proof_key(&reached(10, 12))]);
+        let mut rows = vec![
+            reached(11, 12),
+            reached(10, 12),
+            reached(15, 16),
+            event(12, "門番と話す", "門番が話す", "門番"),
+        ];
+        coalesce_confirmed(&mut rows, &papers);
+        assert_eq!(
+            rows.iter().map(|e| e.start).collect::<Vec<_>>(),
+            [10, 12, 15]
+        );
     }
 
     #[test]

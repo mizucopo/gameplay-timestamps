@@ -248,11 +248,11 @@ fn near_captions(
     interaction(frames, seconds, a)
 }
 
-pub(crate) fn corroborated(
+fn corroborated(
     frames: &BTreeMap<u64, Frame>,
     start: u64,
     seen: u64,
-    heading: &str,
+    matches_topic: impl Fn(&str) -> bool,
     cues: &[Cue],
     a: &Analyzer<'_>,
 ) -> Result<(bool, bool)> {
@@ -271,7 +271,7 @@ pub(crate) fn corroborated(
         if crate::map::cursor_control(&text) || crate::quest::is_offer_screen(&text) {
             return Ok((false, false));
         }
-        if t - start <= 22 && topic(&text, heading) {
+        if t - start <= 22 && matches_topic(&text) {
             early_topic = true;
         }
         if text.lines().any(spoken) {
@@ -292,6 +292,20 @@ pub(crate) fn corroborated(
     }
     let continuous = first.is_some_and(|t| t - start <= 13) && last + 6 >= seen && lines.len() >= 3;
     Ok((continuous && (early_topic || echo), echo))
+}
+
+/// A receipt can identify a quest several minutes into a conversation. Keep
+/// the earlier fade only when the requester is named near it and no second
+/// interaction starts between that introduction and the spoken request.
+pub(crate) fn same_request_dialogue(
+    frames: &BTreeMap<u64, Frame>,
+    start: u64,
+    seen: u64,
+    speaker: &str,
+    a: &Analyzer<'_>,
+) -> Result<bool> {
+    let (connected, _) = corroborated(frames, start, seen, |text| text.contains(speaker), &[], a)?;
+    Ok(connected && interaction(frames, start + 1..=seen, a)?.is_none())
 }
 
 fn revise(e: &mut Event, a: &Analyzer<'_>, video: &Path, cues: &[Cue], floor: u64) -> Result<()> {
@@ -368,7 +382,14 @@ fn revise(e: &mut Event, a: &Analyzer<'_>, video: &Path, cues: &[Cue], floor: u6
     if start >= e.start || e.seen.saturating_sub(start) < MIN_LEAD {
         return Ok(());
     }
-    let (connected, echo) = corroborated(&frames, start, e.seen, &e.heading, cues, a)?;
+    let (connected, echo) = corroborated(
+        &frames,
+        start,
+        e.seen,
+        |text| topic(text, &e.heading),
+        cues,
+        a,
+    )?;
     if !connected || (action.is_none() && audio == Some(start) && !echo) {
         return Ok(());
     }
@@ -553,6 +574,10 @@ if r<80 and b>125:
         let mut last_speaker = event("セナとの感謝の会話");
         revise(&mut last_speaker, &analyzer, &second, &[], 0)?;
         assert_eq!((last_speaker.start, last_speaker.seen), (22, 34));
+        let scenes = sample(&second, (10..=34).collect())?;
+        assert!(!same_request_dialogue(&scenes, 10, 34, "リオ", &analyzer)?);
+        assert!(!same_request_dialogue(&scenes, 22, 34, "リオ", &analyzer)?);
+        assert!(same_request_dialogue(&scenes, 22, 34, "セナ", &analyzer)?);
         Ok(())
     }
 }

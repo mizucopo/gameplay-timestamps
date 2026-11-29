@@ -83,6 +83,18 @@ fn service_question(event: &Event, proof: &str) -> bool {
         })
 }
 
+pub(super) fn registration(proof: &str) -> bool {
+    mentions(
+        proof,
+        &[
+            "登録されました",
+            "追加されました",
+            "解放されました",
+            "開放されました",
+        ],
+    )
+}
+
 pub(super) fn browsing_only(event: &Event) -> bool {
     if event.screen_label.is_some() {
         return false;
@@ -94,18 +106,7 @@ pub(super) fn browsing_only(event: &Event) -> bool {
         return false;
     }
     let proof = Evidence::new(event.seen, &event.ocr, "").ocr;
-    if proof.is_empty()
-        || super::quest_change(&proof)
-        || mentions(
-            &proof,
-            &[
-                "登録されました",
-                "追加されました",
-                "解放されました",
-                "開放されました",
-            ],
-        )
-    {
+    if proof.is_empty() || super::quest_change(&proof) || registration(&proof) {
         return false;
     }
     let guide = ["手引き", "マニュアル", "操作ガイド", "操作説明", "ヘルプ"]

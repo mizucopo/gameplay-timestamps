@@ -174,7 +174,7 @@ fn generate(args: Args) -> Result<PathBuf> {
     chapters::consolidate(&mut events);
     chapters::save_report_proofs(&mut events, &video, work.path())?;
     spelling::refine(&mut events, &dictionary, &analyzer, &video)?;
-    description::confirm_progress(&mut events, &analyzer, &video, &subtitles)?;
+    description::confirm_progress(&mut events, &analyzer, &video)?;
     description::write(work.path(), events)?;
     fs::rename(work.path(), &output).context("結果の出力先を確定できません")?;
     Ok(output)
