@@ -196,15 +196,13 @@ pub(crate) fn recognize(img: &DynamicImage, command: Option<&Path>) -> Result<St
 
 // The sheet only nominates source seconds. Its text can never supply a name
 // or a phase in an event; those must be read from individual source images.
-pub(crate) fn nominate_group(
+pub(crate) fn read_group(
     group: &[(u64, DynamicImage)],
     columns: usize,
     command: Option<&Path>,
-    clue: impl Fn(&str) -> bool,
-    seeds: &mut BTreeSet<u64>,
-) -> Result<()> {
+) -> Result<String> {
     if group.is_empty() {
-        return Ok(());
+        return Ok(String::new());
     }
     let w = group.iter().map(|(_, img)| img.width()).max().unwrap();
     let h = group.iter().map(|(_, img)| img.height()).max().unwrap();
@@ -214,7 +212,15 @@ pub(crate) fn nominate_group(
     for (i, (_, region)) in group.iter().enumerate() {
         sheet.copy_from(&region.to_rgb8(), i as u32 % cols * w, i as u32 / cols * h)?;
     }
-    if clue(&recognize(&DynamicImage::ImageRgb8(sheet), command)?) {
+    recognize(&DynamicImage::ImageRgb8(sheet), command)
+}
+
+fn nominate_group(
+    group: &[(u64, DynamicImage)],
+    command: Option<&Path>,
+    seeds: &mut BTreeSet<u64>,
+) -> Result<()> {
+    if clue(&read_group(group, 2, command)?) {
         seeds.extend(group.iter().map(|(sec, _)| *sec));
     }
     Ok(())
@@ -440,7 +446,7 @@ pub fn supplement(
         // cannot change how later, unrelated frames are presented to OCR.
         let block = frame.second / (4 * u64::from(step));
         if previous.replace(block).is_some_and(|prev| prev != block) {
-            nominate_group(&group, 2, a.ocr_command, clue, &mut seeds)?;
+            nominate_group(&group, a.ocr_command, &mut seeds)?;
             group.clear();
         }
         let img = image::load_from_memory_with_format(&frame.jpeg, ImageFormat::Jpeg)?;
@@ -453,7 +459,7 @@ pub fn supplement(
         }
         Ok(())
     })
-    .and_then(|()| nominate_group(&group, 2, a.ocr_command, clue, &mut seeds));
+    .and_then(|()| nominate_group(&group, a.ocr_command, &mut seeds));
     phases.flush(a.ocr_command);
     if let Err(error) = sweep {
         eprintln!("依頼通知の追加走査を続けられません ({error})");

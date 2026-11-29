@@ -17,6 +17,9 @@ use tempfile::NamedTempFile;
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
 struct Term {
     name: String,
+    /// Confirmed by the source as the title of this numbered chapter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    chapter: Option<String>,
     #[serde(default)]
     aliases: Vec<String>,
     /// A short form requires one of these cues in the same scene.
@@ -75,7 +78,7 @@ impl Evidence {
 
 const TOPICS: [(&str, &str); 2] = [
     ("official", "公式サイト 登場人物 ワールド 地名 施設"),
-    ("guide", "攻略 クエスト 依頼 ボス 形態 名前"),
+    ("guide", "攻略 クエスト 依頼 ボス 形態 名前 章名"),
 ];
 const PROVIDERS: [&str; 3] = ["brave", "tavily", "command"];
 const VIDEO_HOSTS: [&str; 7] = [
@@ -391,6 +394,29 @@ fn extract(response: &Value, source: &str, game: &str, edition: &str) -> BTreeSe
         }
         let mut names: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         for hit in NAMES.captures_iter(&text) {
+            // Require the source to identify this quote as a chapter title.
+            // Guides also quote objectives or phase labels with chapter numbers.
+            let before = text[..hit.get(0).unwrap().start()]
+                .trim_end_matches(|c: char| c.is_whitespace() || "は：:".contains(c));
+            if ["章名", "章タイトル", "章のタイトル", "チャプター名"]
+                .iter()
+                .any(|label| before.ends_with(label))
+                && let Some(quoted) = hit.get(1)
+                && let Some((shown, rest)) =
+                    crate::chapter_opening::chapter_heading(quoted.as_str())
+                && rest.starts_with(char::is_whitespace)
+                && valid_name(rest.trim())
+                && let Some(number) = crate::chapter_opening::normalized_number(shown)
+            {
+                terms.insert(Term {
+                    name: rest.trim().to_owned(),
+                    chapter: Some(number),
+                    aliases: Vec::new(),
+                    context: Vec::new(),
+                    url: url.into(),
+                });
+                continue;
+            }
             if let Some(name) = hit.iter().skip(1).flatten().next() {
                 names.entry(name.as_str().trim().to_owned()).or_default();
             }
@@ -428,6 +454,7 @@ fn extract(response: &Value, source: &str, game: &str, edition: &str) -> BTreeSe
             }
             terms.insert(Term {
                 name,
+                chapter: None,
                 aliases: aliases.into_iter().collect(),
                 context,
                 url: url.into(),
@@ -453,6 +480,22 @@ impl Term {
 }
 
 impl Dictionary {
+    pub(crate) fn chapter_title(&self, number: &str) -> Option<(&str, &str)> {
+        let mut titles = self.entries.iter().filter(|term| {
+            term.context.is_empty()
+                && term
+                    .chapter
+                    .as_deref()
+                    .and_then(crate::chapter_opening::normalized_number)
+                    .as_deref()
+                    == Some(number)
+        });
+        let first = titles.next()?;
+        titles
+            .all(|other| other.name == first.name)
+            .then_some((&first.name, &first.url))
+    }
+
     /// A tie between two independently read place labels can use a documented spelling.
     pub(crate) fn contains_spelling(&self, spelling: &str) -> bool {
         let name = compact(spelling);
@@ -780,6 +823,7 @@ mod tests {
         let dictionary = Dictionary {
             entries: [Term {
                 name: "北の案内人".into(),
+                chapter: None,
                 aliases: vec!["案内人".into()],
                 context: vec!["北".into()],
                 url: "https://game.example.jp/guide".into(),
@@ -831,6 +875,7 @@ mod tests {
             edition: "移植版".into(),
             entries: [Term {
                 name: "夜明けの塔".into(),
+                chapter: None,
                 aliases: vec!["暁塔".into()],
                 context: vec![],
                 url: "https://game.example.jp/area".into(),
@@ -859,5 +904,45 @@ mod tests {
         assert_eq!(load_for("移植版", "cache"), "夜明けの塔で探索");
         assert_eq!(load_for("原作", "cache"), "暁塔で探索");
         assert_eq!(load_for("移植版", "off"), "暁塔で探索");
+    }
+
+    #[test]
+    fn chapter_titles_require_an_unambiguous_number_in_a_source_for_this_edition() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let source = "https://game.example.jp/chapters";
+        let path = dir.path().join("local.json");
+        let mut entries = vec![
+            json!({"name": "海の朝", "chapter": "〇三", "url": source}),
+            json!({"name": "秘密の道", "chapter": "3", "context": ["裏編"], "url": source}),
+            json!({"name": "夜の塔", "url": source}),
+        ];
+        let save_entries = |entries: &[Value]| {
+            fs::write(
+                &path,
+                json!([{"game":"物語","edition":"原作","entries":entries}]).to_string(),
+            )
+        };
+        save_entries(&entries)?;
+        let load_for = |edition| load("物語", edition, dir.path(), "cache");
+        let book = load_for("原作")?;
+        assert_eq!(book.chapter_title("3"), Some(("海の朝", source)));
+        assert_eq!(book.chapter_title("2"), None);
+        assert_eq!(load_for("新版")?.chapter_title("3"), None);
+        entries.push(json!({"name": "別の章名", "chapter": "３", "url": source}));
+        save_entries(&entries)?;
+        assert_eq!(load_for("原作")?.chapter_title("3"), None);
+        Ok(())
+    }
+
+    #[test]
+    fn search_keeps_chapter_names_paired_with_their_printed_number() {
+        let url = "https://game.example.jp/guide";
+        let response = json!({"results":[{"url":url,"title":"物語 原作・章の紹介",
+            "content":"章名は「CHAPTER ０２　海の朝」。選択肢「CHAPTER 3 北の港」や第三章の地名「北の港」もある。"}]});
+        let dictionary = Dictionary {
+            entries: extract(&response, "command", "物語", "原作"),
+        };
+        assert_eq!(dictionary.chapter_title("2"), Some(("海の朝", url)));
+        assert_eq!(dictionary.chapter_title("3"), None);
     }
 }

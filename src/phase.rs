@@ -12,7 +12,7 @@ use crate::{
     analyze::{Analyzer, Event, save},
     evidence::timed_lines,
     media::Frame,
-    notice::{nominate_group, recognize},
+    notice::{read_group, recognize},
     ocr,
     speech::frames::sample,
 };
@@ -124,15 +124,22 @@ fn reading(text: &str) -> Option<Reading> {
 
 /// Publication requires the complete card in the proof second itself. A
 /// nearby OCR line describing the next phase cannot supply the missing state.
-pub(crate) fn confirmed(event: &Event) -> bool {
-    let Some(label) = event.screen_label.as_ref().filter(|l| **l == event.heading) else {
-        return false;
-    };
+pub(crate) fn confirmed_label(event: &Event) -> Option<&str> {
+    let label = event.screen_label.as_deref()?;
+    // The OCR records the phase's own label. Its chapter number can come
+    // from a separately verified load or title card earlier in the recording.
+    if event.heading != label
+        && !crate::chapter_opening::chapter_heading(&event.heading)
+            .is_some_and(|(_, rest)| rest.strip_prefix(' ') == Some(label))
+    {
+        return None;
+    }
     let text = timed_lines(event.seen, &event.ocr)
         .filter_map(|(second, line)| (second == event.seen).then_some(line))
         .collect::<Vec<_>>()
         .join("\n");
-    reading(&text).is_some_and(|r| r.complete && r.label() == *label)
+    let display = reading(&text)?;
+    (display.complete && display.label() == label).then_some(label)
 }
 
 fn center(image: &DynamicImage, command: Option<&Path>) -> DynamicImage {
@@ -149,6 +156,7 @@ fn center(image: &DynamicImage, command: Option<&Path>) -> DynamicImage {
 pub(crate) struct Candidates {
     group: Vec<(u64, DynamicImage)>,
     seconds: BTreeSet<u64>,
+    pub(crate) chapters: BTreeSet<u64>,
     failed: bool,
 }
 
@@ -158,6 +166,9 @@ impl Candidates {
     pub(crate) fn observe(&mut self, second: u64, image: &DynamicImage, command: Option<&Path>) {
         if self.failed {
             return;
+        }
+        if crate::chapter_opening::color_clue(image) {
+            self.chapters.insert(second);
         }
         self.group.push((second, center(image, command)));
         if self.group.len() == 12 {
@@ -174,9 +185,20 @@ impl Candidates {
                     .lines()
                     .any(|line| matches!(compact(line).as_str(), "開始" | "確定"))
         };
-        if let Err(error) = nominate_group(&self.group, 3, command, hint, &mut self.seconds) {
-            self.failed = true;
-            eprintln!("フェーズ表示の追加走査を続けられません ({error})");
+        match read_group(&self.group, 3, command) {
+            Ok(text) => {
+                let seconds = self.group.iter().map(|(second, _)| *second);
+                if hint(&text) {
+                    self.seconds.extend(seconds.clone());
+                }
+                if crate::chapter_opening::clue(&text) {
+                    self.chapters.extend(seconds);
+                }
+            }
+            Err(error) => {
+                self.failed = true;
+                eprintln!("フェーズ表示の追加走査を続けられません ({error})");
+            }
         }
         self.group.clear();
     }
