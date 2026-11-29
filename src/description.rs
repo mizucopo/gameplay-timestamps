@@ -828,16 +828,16 @@ mod tests {
         let dir = tempdir()?;
         let mut opening = event(0, "動画開始");
         opening.basis = "録画の先頭".into();
-        let mut first = event(0, "第2章「霧の港」");
-        first.ocr = "0 CHAPTER 2\n0 霧の港".into();
-        let mut held = event(1, "第2章「霧の港」");
-        held.ocr = "1 CHAPTER 2 霧の港".into();
+        let mut first = event(0, "第三章「霧の港」");
+        first.ocr = "0 CHAPTER 3\n0 霧の港".into();
+        let mut held = event(1, "第０３章「霧の港」");
+        held.ocr = "1 第三章 霧の港".into();
         let mut menu = event(14, "第3章");
         menu.ocr = "14 CHAPTER 3\n14 CHAPTER 4\n14 決定".into();
         let mut wrong = event(18, "第3章「渡り鳥」");
         wrong.ocr = "18 CHAPTER 3 灯台\n19 CHAPTER 3 渡り鳥".into();
-        let mut next = event(80, "第3章「渡り鳥」");
-        next.ocr = "80 CHAPTER 3 渡り鳥".into();
+        let mut next = event(80, "第百二十三章「渡り鳥」");
+        next.ocr = "80 CHAPTER １２３ 渡り鳥".into();
         write(
             dir.path(),
             vec![
@@ -853,8 +853,24 @@ mod tests {
         )?;
         assert_eq!(
             fs::read_to_string(dir.path().join("timestamps.txt"))?,
-            "0:00 第2章「霧の港」\n1:20 第3章「渡り鳥」\n"
+            "0:00 第三章「霧の港」\n1:20 第百二十三章「渡り鳥」\n"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn the_same_chapter_in_different_numerals_does_not_hide_ordinary_scenes() -> Result<()> {
+        let dir = tempdir()?;
+        let mut first = event(0, "第二十章");
+        first.ocr = "0 第二十章".into();
+        let mut again = event(80, "第２０章");
+        again.ocr = "80 第２０章".into();
+        write(
+            dir.path(),
+            vec![first, event(45, "船に乗る"), again],
+            Some(90),
+        )?;
+        assert!(fs::read_to_string(dir.path().join("timestamps.txt"))?.contains("0:45 船に乗る\n"));
         Ok(())
     }
 

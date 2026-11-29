@@ -24,17 +24,72 @@ fn title(text: &str) -> &str {
     text.trim_matches(|c: char| c.is_whitespace() || "「」『』：:".contains(c))
 }
 
+fn digit(c: char) -> Option<u8> {
+    match c {
+        '0'..='9' => Some(c as u8 - b'0'),
+        '０'..='９' => Some((c as u32 - '０' as u32) as u8),
+        '零' => Some(0),
+        _ => "〇一二三四五六七八九"
+            .chars()
+            .position(|d| d == c)
+            .map(|i| i as u8),
+    }
+}
+
+// Preserve the printed heading. Use a decimal identity to compare the number
+// on a chapter card, whether written as 20, ０２０, 二〇 or 二十.
+fn normalized_number(text: &str) -> Option<String> {
+    if !text.contains(['十', '百']) {
+        let digits: String = text
+            .chars()
+            .map(|c| digit(c).map(|n| char::from(b'0' + n)))
+            .collect::<Option<_>>()?;
+        let significant = digits.trim_start_matches('0');
+        return Some(
+            if significant.is_empty() {
+                "0"
+            } else {
+                significant
+            }
+            .to_owned(),
+        );
+    }
+    let mut value = 0_u16;
+    let mut previous_unit = 1000;
+    let mut coefficient = None;
+    for c in text.chars() {
+        if let Some(n) = digit(c) {
+            if coefficient.replace(n).is_some_and(|old| old != 0) {
+                return None;
+            }
+            continue;
+        }
+        let unit = match c {
+            '百' => 100,
+            '十' => 10,
+            _ => return None,
+        };
+        if unit >= previous_unit || coefficient == Some(0) {
+            return None;
+        }
+        value += u16::from(coefficient.take().unwrap_or(1)) * unit;
+        previous_unit = unit;
+    }
+    Some((value + u16::from(coefficient.unwrap_or(0))).to_string())
+}
+
 // Admit an existing chapter observation only when the proof frame itself is a
 // title card for that chapter. A number mentioned in dialogue or a chapter
 // selector cannot establish that play has entered it.
-fn chapter_number(event: &Event) -> Option<&str> {
+fn chapter_number(event: &Event) -> Option<String> {
     let (number, claim) = chapter_heading(&event.heading)?;
     let proof = timed_lines(event.seen, &event.ocr)
         .filter_map(|(t, text)| (t == event.seen).then_some(text.trim()))
         .collect::<Vec<_>>()
         .join(" ");
     let (shown, after) = chapter_heading(&proof)?;
-    if shown != number
+    let number = normalized_number(number)?;
+    if normalized_number(shown)? != number
         || (!after.is_empty()
             && !after.starts_with(|c: char| c.is_whitespace() || "「『：:".contains(c)))
         || CHAPTER.is_match(after)
@@ -55,10 +110,10 @@ fn chapter_number(event: &Event) -> Option<&str> {
     .then_some(number)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(PartialEq, Eq)]
 pub(super) enum Boundary<'a> {
     Phase(&'a str),
-    Chapter(&'a str),
+    Chapter(String),
 }
 
 pub(super) fn boundary(event: &Event) -> Option<Boundary<'_>> {
@@ -110,10 +165,10 @@ pub(super) fn milestones(events: &[Event], last_sample: u64) -> Option<Vec<bool>
         .iter()
         .map(|e| {
             let card = boundary(e)?;
-            if let Boundary::Chapter(number) = card
+            if let Boundary::Chapter(number) = &card
                 && last_chapter
-                    .replace((number, e.seen))
-                    .is_some_and(|(old, t)| old == number && e.seen.abs_diff(t) <= 1)
+                    .replace((number.clone(), e.seen))
+                    .is_some_and(|(old, t)| old == *number && e.seen.abs_diff(t) <= 1)
             {
                 return None;
             }
@@ -128,7 +183,7 @@ pub(super) fn milestones(events: &[Event], last_sample: u64) -> Option<Vec<bool>
     let proofs = events
         .iter()
         .zip(&cards)
-        .filter_map(|(e, card)| card.map(|_| e.seen));
+        .filter_map(|(e, card)| card.as_ref().map(|_| e.seen));
     let first = proofs.clone().min()?;
     let span = proofs.max()? - first;
     if span == 0 || last_sample == 0 || span < last_sample.div_ceil(2) {
