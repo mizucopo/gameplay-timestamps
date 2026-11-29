@@ -28,31 +28,41 @@ fn chapter_on_save(screen: &str) -> Option<String> {
 // Some dialogs visibly have cancel selected. Keep this explicit rejection
 // distinct from an unreadable choice when trying a higher-contrast OCR pass.
 fn load_decision(screen: &str) -> Option<bool> {
+    const NEGATIVE: &[&str] = &[
+        "キャンセル",
+        "いいえ",
+        "ロードしない",
+        "読み込まない",
+        "やめる",
+        "戻る",
+        "no",
+        "cancel",
+        "back",
+    ];
     let mut question = false;
     let mut load = false;
     let mut cancel = false;
     for line in screen.lines() {
         let line: String = line.split_whitespace().collect::<String>().to_lowercase();
         let label = line.trim_start_matches(|c: char| !c.is_alphanumeric());
-        if matches!(
-            label,
-            "キャンセル"
-                | "いいえ"
-                | "ロードしない"
-                | "読み込まない"
-                | "やめる"
-                | "戻る"
-                | "no"
-                | "cancel"
-                | "back"
-        ) {
-            let marker = &line[..line.len() - label.len()];
-            if marker.contains(['✓', '✔', '☑', '▶', '▷', '►', '▸', '→', '>', '＞'])
-            {
+        // The buttons can be side by side in the same OCR line. Read the
+        // option immediately following the cursor, wherever the cursor occurs.
+        for (offset, cursor) in
+            line.match_indices(['✓', '✔', '☑', '▶', '▷', '►', '▸', '→', '>', '＞'])
+        {
+            let marked =
+                line[offset + cursor.len()..].trim_start_matches(|c: char| !c.is_alphanumeric());
+            if NEGATIVE.iter().any(|word| {
+                marked.strip_prefix(word).is_some_and(|tail| {
+                    tail.is_empty()
+                        || tail.starts_with(|c: char| !c.is_alphanumeric())
+                        || matches!(tail, "はい" | "ロードする" | "yes" | "load")
+                })
+            }) {
                 return Some(false);
             }
-            cancel = true;
         }
+        cancel |= NEGATIVE.contains(&label);
         let prompt = label.trim_end_matches(['?', '？']);
         let target = prompt
             .strip_suffix("をロードしますか")
@@ -196,6 +206,9 @@ mod tests {
         for screen in [
             "このセーブデータをロードしますか？\nCHAPTER 5\nはい\n▶ いいえ",
             "Load this save?\nYes\n> No",
+            "このセーブデータをロードしますか？\nはい ▶ いいえ",
+            "このセーブデータをロードしますか？\n▷ いいえ　はい",
+            "Load this save?\nYes  > No",
         ] {
             assert_eq!(load_decision(screen), Some(false), "{screen}");
         }

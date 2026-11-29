@@ -24,6 +24,18 @@ const INTRO_SECONDS: u64 = 30;
 static DATE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"[0-9]{4}[-/.年](?:0?[1-9]|1[0-2])[-/.月](?:[12][0-9]|3[01]|0?[1-9])日?").unwrap()
 });
+static ENGLISH_CONTROL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?x)^(
+        (?:save|load)(?:\s+(?:game|data))?$ | (?:download|select|cancel|chapter\s+select)$ |
+        slot(?:\s+[0-9]+)?$ |
+        (?:please\s+)?(?:select|choose)\s+(?:(?:a|the|your)\s+)?(?:chapter|slot|file|save)\b |
+        (?:do\s+you\s+want\s+to\s+|would\s+you\s+like\s+to\s+)?(?:load|save)\s+
+            (?:this|the|a|your)\s+(?:save|data|file|game|slot)\b
+    )",
+    )
+    .unwrap()
+});
 
 pub(crate) fn clue(text: &str) -> bool {
     text.lines().any(|line| {
@@ -81,28 +93,10 @@ pub(super) fn controls(text: &str) -> bool {
             let row = chapter_heading(line).map_or(line, |(_, suffix)| suffix);
             row.split(['|', '｜', '/', '／']).any(|part| {
                 let label = part.trim_matches(|c: char| !c.is_alphanumeric());
-                matches!(
-                    label,
-                    "save"
-                        | "save game"
-                        | "save data"
-                        | "load"
-                        | "load game"
-                        | "load data"
-                        | "download"
-                        | "select"
-                        | "cancel"
-                        | "slot"
-                        | "chapter select"
-                        | "select chapter"
-                        | "select a chapter"
-                        | "select a slot"
-                ) || label
-                    .strip_prefix("slot ")
-                    .is_some_and(|n| n.parse::<u32>().is_ok())
+                ENGLISH_CONTROL.is_match(label)
             })
         })
-        || text.contains(['。', '？', '?'])
+        || text.contains('。')
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -410,6 +404,10 @@ mod tests {
             reading("CHAPTER 3\nSave the Queen").unwrap().title,
             "Save the Queen"
         );
+        assert_eq!(
+            reading("CHAPTER 3\nWho Are You?").unwrap().title,
+            "Who Are You?"
+        );
         for other in [
             "CHAPTER3abc",
             "第2章へ",
@@ -418,6 +416,8 @@ mod tests {
             "目次\n第3章 霧の港",
             "CHAPTER 3 Select",
             "CHAPTER 3\nSelect a chapter",
+            "CHAPTER 3\nSelect a chapter to play.",
+            "CHAPTER 3\nLoad this save?",
             "CHAPTER 3\nSave game",
             "CHAPTER 1\nCHAPTER 2",
             "Download",

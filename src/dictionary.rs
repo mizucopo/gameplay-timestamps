@@ -370,15 +370,26 @@ fn chapter_attribution(before: &str, after: &str, game: &str, edition: &str) -> 
     if edition.is_empty() {
         return false;
     }
-    let end_sentence = ['。', '！', '？', '\n'];
-    let ending = after.split(end_sentence).next().unwrap_or_default().trim();
-    if !matches!(
-        ending,
-        "" | "です" | "である" | "となります" | "と表示されます"
-    ) {
+    // A question is not an attribution. A wrapped line can continue with a
+    // negation, so only punctuation or the end of the snippet ends the claim.
+    let terminator = after
+        .find(['。', '！', '？', '.', '!', '?'])
+        .unwrap_or(after.len());
+    let (ending, remainder) = after.split_at(terminator);
+    if remainder.starts_with(['？', '?'])
+        || !matches!(
+            ending.trim(),
+            "" | "です" | "である" | "となります" | "と表示されます"
+        )
+    {
         return false;
     }
-    let clause = compact(before.rsplit(end_sentence).next().unwrap_or_default());
+    let clause = compact(
+        before
+            .rsplit(['。', '！', '？', '.', '!', '?', '\n'])
+            .next()
+            .unwrap_or_default(),
+    );
     let prefix = clause.trim_end_matches(['は', '：', ':']);
     let Some(subject) = ["章名", "章タイトル", "章のタイトル", "チャプター名"]
         .iter()
@@ -982,6 +993,9 @@ mod tests {
         for source in [
             "Switch版限定の章名は「CHAPTER 3 北の港」。Steam版にはこの章名はありません。",
             "Steam版の章名は「CHAPTER 3 北の港」ではありません。",
+            "Steam版の章名は「CHAPTER 3 北の港」？これはSwitch版だけの章名です。",
+            "Steam版の章名は「CHAPTER 3 北の港」です？",
+            "Steam版の章名は「CHAPTER 3 北の港」\nではありません。",
             "章名は「CHAPTER 3 北の港」。",
         ] {
             let d = Dictionary {
