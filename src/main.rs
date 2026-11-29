@@ -20,6 +20,7 @@ mod observations;
 mod ocr;
 mod onset;
 mod opponent;
+mod phase;
 mod quest;
 mod scene;
 mod sheet;
@@ -157,7 +158,8 @@ fn generate(args: Args) -> Result<PathBuf> {
         args.inference_cache.as_deref(),
     )?;
     let mut drops = item::Drops::default();
-    notice::supplement(&analyzer, &video, args.step, &mut scan, &mut drops)?;
+    let (phases, last_sample) =
+        notice::supplement(&analyzer, &video, args.step, &mut scan, &mut drops)?;
     speech::supplement(&analyzer, &video, &subtitles, &mut scan)?;
     let mut events = scan.events;
     meetings::qualify(&mut events, &analyzer, &video)?;
@@ -180,7 +182,9 @@ fn generate(args: Args) -> Result<PathBuf> {
     description::confirm_progress(&mut events, &analyzer, &video)?;
     item::supplement(&mut events, &analyzer, &video, drops)?;
     completion::reconcile(&mut events, &analyzer, &video)?;
-    description::write(work.path(), events)?;
+    let phases_complete = phase::supplement(&mut events, &analyzer, &video, args.step, phases)?;
+    let coverage = last_sample.filter(|_| scan.complete && phases_complete);
+    description::write(work.path(), events, coverage)?;
     fs::rename(work.path(), &output).context("結果の出力先を確定できません")?;
     Ok(output)
 }

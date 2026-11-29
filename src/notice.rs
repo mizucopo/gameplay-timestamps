@@ -188,7 +188,7 @@ fn crop(img: &DynamicImage, zoom: bool) -> DynamicImage {
     region
 }
 
-fn recognize(img: &DynamicImage, command: Option<&Path>) -> Result<String> {
+pub(crate) fn recognize(img: &DynamicImage, command: Option<&Path>) -> Result<String> {
     let mut bytes = Vec::new();
     JpegEncoder::new_with_quality(&mut bytes, 92).encode_image(img)?;
     ocr::read(&bytes, command)
@@ -196,9 +196,11 @@ fn recognize(img: &DynamicImage, command: Option<&Path>) -> Result<String> {
 
 // The sheet only nominates source seconds. Its text can never supply a name
 // or a phase in an event; those must be read from individual source images.
-fn screen_group(
+pub(crate) fn nominate_group(
     group: &[(u64, DynamicImage)],
+    columns: usize,
     command: Option<&Path>,
+    clue: impl Fn(&str) -> bool,
     seeds: &mut BTreeSet<u64>,
 ) -> Result<()> {
     if group.is_empty() {
@@ -206,7 +208,7 @@ fn screen_group(
     }
     let w = group.iter().map(|(_, img)| img.width()).max().unwrap();
     let h = group.iter().map(|(_, img)| img.height()).max().unwrap();
-    let cols = group.len().min(2) as u32;
+    let cols = group.len().min(columns) as u32;
     let rows = (group.len() as u32).div_ceil(cols);
     let mut sheet = RgbImage::new(w * cols, h * rows);
     for (i, (_, region)) in group.iter().enumerate() {
@@ -423,23 +425,27 @@ pub fn supplement(
     step: u32,
     scan: &mut Scan,
     drops: &mut crate::item::Drops,
-) -> Result<()> {
+) -> Result<(crate::phase::Candidates, Option<u64>)> {
+    let mut phases = crate::phase::Candidates::default();
     if !a.use_ocr {
-        return Ok(());
+        return Ok((phases, None));
     }
     let mut seeds = seed_seconds(&scan.events);
     let mut group = Vec::with_capacity(4);
     let mut previous = None;
+    let mut last_sample = None;
     let sweep = media::scan(video, step, |frame| {
+        last_sample = Some(frame.second);
         // Anchor the groups on the playback grid so nominations elsewhere
         // cannot change how later, unrelated frames are presented to OCR.
         let block = frame.second / (4 * u64::from(step));
         if previous.replace(block).is_some_and(|prev| prev != block) {
-            screen_group(&group, a.ocr_command, &mut seeds)?;
+            nominate_group(&group, 2, a.ocr_command, clue, &mut seeds)?;
             group.clear();
         }
+        let img = image::load_from_memory_with_format(&frame.jpeg, ImageFormat::Jpeg)?;
+        phases.observe(frame.second, &img, a.ocr_command);
         if !scan.cursor_seconds.contains(&frame.second) {
-            let img = image::load_from_memory_with_format(&frame.jpeg, ImageFormat::Jpeg)?;
             drops.observe(&frame, &img);
             if !seeds.contains(&frame.second) {
                 group.push((frame.second, crop(&img, false)));
@@ -447,10 +453,11 @@ pub fn supplement(
         }
         Ok(())
     })
-    .and_then(|()| screen_group(&group, a.ocr_command, &mut seeds));
+    .and_then(|()| nominate_group(&group, 2, a.ocr_command, clue, &mut seeds));
+    phases.flush(a.ocr_command);
     if let Err(error) = sweep {
         eprintln!("依頼通知の追加走査を続けられません ({error})");
-        return Ok(());
+        return Ok((phases, None));
     }
     let seconds: Vec<_> = seeds
         .iter()
@@ -470,7 +477,7 @@ pub fn supplement(
                 }
                 Err(error) => {
                     eprintln!("依頼通知を再読できません ({error})");
-                    return Ok(());
+                    return Ok((phases, last_sample));
                 }
             }
         }
@@ -508,7 +515,7 @@ pub fn supplement(
     }
     merge(&mut scan.events, notices);
     scan.events.sort_by_key(|e| e.start);
-    Ok(())
+    Ok((phases, last_sample))
 }
 
 #[cfg(test)]

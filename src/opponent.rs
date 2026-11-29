@@ -1157,7 +1157,7 @@ mod tests {
         }
         let output = tempfile::tempdir()?;
         let count = events.len();
-        crate::description::write(output.path(), events)?;
+        crate::description::write(output.path(), events, None)?;
         for filename in ["timestamps.txt", "evidence.jsonl"] {
             assert_eq!(
                 fs::read_to_string(output.path().join(filename))?
