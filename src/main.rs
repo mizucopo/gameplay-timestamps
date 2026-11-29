@@ -174,15 +174,7 @@ fn generate(args: Args) -> Result<PathBuf> {
     chapters::consolidate(&mut events);
     chapters::save_report_proofs(&mut events, &video, work.path())?;
     spelling::refine(&mut events, &dictionary, &analyzer, &video)?;
-    // Keep the source opening until every later proof has had a chance to move
-    // a provisional event away from zero. A meaningful zero-second event can
-    // now stand in for the generic opening.
-    if events
-        .iter()
-        .any(|e| e.start == 0 && e.heading != "動画開始")
-    {
-        events.retain(|e| !(e.start == 0 && e.heading == "動画開始" && e.basis == "録画の先頭"));
-    }
+    description::confirm_progress(&mut events, &analyzer, &video)?;
     description::write(work.path(), events)?;
     fs::rename(work.path(), &output).context("結果の出力先を確定できません")?;
     Ok(output)
