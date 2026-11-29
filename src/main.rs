@@ -21,6 +21,7 @@ mod quest;
 mod scene;
 mod sheet;
 mod speech;
+mod spelling;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -170,6 +171,7 @@ fn generate(args: Args) -> Result<PathBuf> {
     appearance::verify(&mut events, &analyzer, &video)?;
     chapters::consolidate(&mut events);
     chapters::save_report_proofs(&mut events, &video, work.path())?;
+    spelling::refine(&mut events, &dictionary, &analyzer, &video)?;
     // Keep the source opening until every later proof has had a chance to move
     // a provisional event away from zero. A meaningful zero-second event can
     // now stand in for the generic opening.

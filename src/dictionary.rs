@@ -453,6 +453,12 @@ impl Term {
 }
 
 impl Dictionary {
+    /// A tie between two independently read place labels can use a documented spelling.
+    pub(crate) fn contains_spelling(&self, spelling: &str) -> bool {
+        let name = compact(spelling);
+        self.entries.iter().any(|term| compact(&term.name) == name)
+    }
+
     fn grounded<'a>(&'a self, evidence: &str) -> (BTreeSet<&'a str>, Spellings<'a>) {
         let mut exact = BTreeSet::new();
         let mut aliases: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
