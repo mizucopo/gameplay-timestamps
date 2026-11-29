@@ -1,4 +1,9 @@
 //! Write a pasteable description and keep every confirmed item when it overflows.
+mod browsing;
+mod progress;
+
+pub(crate) use progress::confirm as confirm_progress;
+
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
@@ -630,14 +635,36 @@ fn select(events: &mut [Event]) -> Vec<bool> {
 }
 
 pub fn write(dir: &Path, mut events: Vec<Event>) -> Result<()> {
-    let overflow = events.iter().map(line_cost).sum::<usize>() > LIMIT;
-    if overflow
+    // A heading at zero can replace the generic opening only if it will
+    // actually be published. Its later proof may have moved it away from zero.
+    if events
+        .iter()
+        .any(|e| e.start == 0 && e.heading != "動画開始" && !browsing::browsing_only(e))
+    {
+        events.retain(|e| !(e.start == 0 && e.heading == "動画開始" && e.basis == "録画の先頭"));
+    }
+    let full_count = events.len();
+    let publish: Vec<_> = events.iter().map(|e| !browsing::browsing_only(e)).collect();
+    let overflow = events
+        .iter()
+        .zip(&publish)
+        .filter(|(_, keep)| **keep)
+        .map(|(e, _)| line_cost(e))
+        .sum::<usize>()
+        > LIMIT;
+    if publish.contains(&false)
+        || overflow
         || events
             .iter()
             .any(|event| event.heading.contains(['<', '>']))
     {
         write_pair(dir, "-full", &events)?;
     }
+    let mut events: Vec<_> = events
+        .into_iter()
+        .zip(publish)
+        .filter_map(|(e, keep)| keep.then_some(e))
+        .collect();
     for event in &mut events {
         // The ASCII angle brackets are reserved in video descriptions.
         if event.heading.contains(['<', '>']) {
@@ -654,8 +681,7 @@ pub fn write(dir: &Path, mut events: Vec<Event>) -> Result<()> {
     let keep = select(&mut events);
     let count = keep.iter().filter(|&&item| item).count();
     eprintln!(
-        "概要欄に収まる {count} 行を出力します。全 {} 行は timestamps-full.txt に保存します",
-        events.len()
+        "概要欄に収まる {count} 行を出力します。全 {full_count} 行は timestamps-full.txt に保存します"
     );
     write_pair(
         dir,
@@ -684,6 +710,45 @@ mod tests {
             screen_label: None,
             ocr: String::new(),
         }
+    }
+
+    #[test]
+    fn a_short_recording_keeps_the_opening_and_archives_passive_pages() -> Result<()> {
+        let dir = tempdir()?;
+        let mut opening = event(0, "動画開始");
+        opening.basis = "録画の先頭".into();
+        let guide = |second| {
+            let mut e = event(second, "装備の説明");
+            e.basis = "手引きのページを表示".into();
+            e.ocr = "装備の手引き".into();
+            e
+        };
+        write(
+            dir.path(),
+            vec![
+                opening,
+                guide(0),
+                event(5, "守衛から鍵を受け取る"),
+                guide(9),
+            ],
+        )?;
+        assert_eq!(
+            fs::read_to_string(dir.path().join("timestamps.txt"))?,
+            "0:00 動画開始\n0:05 守衛から鍵を受け取る\n"
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join("timestamps-full.txt"))?
+                .lines()
+                .count(),
+            4
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join("evidence.jsonl"))?
+                .lines()
+                .count(),
+            2
+        );
+        Ok(())
     }
 
     #[test]

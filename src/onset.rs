@@ -248,7 +248,7 @@ fn near_captions(
     interaction(frames, seconds, a)
 }
 
-fn corroborated(
+pub(crate) fn corroborated(
     frames: &BTreeMap<u64, Frame>,
     start: u64,
     seen: u64,

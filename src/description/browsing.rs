@@ -1,0 +1,184 @@
+//! Discard passive reference pages from the pasteable list, keeping their evidence in full.
+use std::{collections::BTreeSet, sync::LazyLock};
+
+use regex::Regex;
+
+use crate::{analyze::Event, dictionary::Evidence, evidence::timed_lines, map};
+
+fn mentions(text: &str, terms: &[&str]) -> bool {
+    terms.iter().any(|term| text.contains(term))
+}
+
+fn describes_view(title: &str) -> bool {
+    let action = title.trim_end_matches("する").trim_end_matches("される");
+    [
+        "紹介",
+        "確認",
+        "案内",
+        "解説",
+        "説明",
+        "情報",
+        "概要",
+        "詳細",
+        "閲覧",
+        "選択",
+        "表示",
+        "を読む",
+        "を見る",
+        "を調べる",
+    ]
+    .iter()
+    .any(|word| action.ends_with(word))
+        || title
+            .split_once(['：', ':'])
+            .is_some_and(|(label, _)| ["場所の紹介", "地点情報", "施設案内"].contains(&label))
+}
+
+// When a map's title is lost to OCR, other named sites remain visible around
+// the selected site's description. A single place name is equally common in play.
+fn map_index(event: &Event, proof: &str) -> bool {
+    if map::cursor_control(proof)
+        || (mentions(&event.basis, &["地図", "マップ"])
+            && mentions(
+                proof,
+                &["拠点地図", "世界地図", "ワールドマップ", "エリアマップ"],
+            ))
+    {
+        return true;
+    }
+    let sites: BTreeSet<_> = proof
+        .split_whitespace()
+        .filter(|word| {
+            word.chars().count() >= 2
+                && word.chars().all(char::is_alphabetic)
+                && word.ends_with([
+                    '村', '町', '城', '駅', '橋', '門', '関', '峠', '丘', '森', '湖', '島', '山',
+                    '谷', '港', '原', '跡',
+                ])
+        })
+        .collect();
+    if sites.len() < 3 {
+        return false;
+    }
+    let navigation = |text: &str| mentions(text, &["メニュー", "全図", "目標ピン", "地図を閉じる"]);
+    navigation(proof)
+        || timed_lines(event.seen, &event.ocr).any(|(t, line)| {
+            t.abs_diff(event.seen) == 1
+                && navigation(line)
+                && line.split_whitespace().any(|word| sites.contains(word))
+        })
+}
+
+fn service_question(event: &Event, proof: &str) -> bool {
+    // The same invitation must be on the proof frame and in the observation.
+    // A service mentioned earlier in a conversation does not establish its subject.
+    static INVITATION: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?:利用|使用|使)(?:したい(?:の|ですか|か)?|しますか|されますか|しませんか|いたい(?:の|ですか|か)?|いますか)[？?]").unwrap()
+    });
+    mentions(&event.heading, &["利用", "使い方", "使用", "施設"])
+        && INVITATION.find_iter(proof).any(|q| {
+            event
+                .basis
+                .contains(q.as_str().trim_end_matches(['？', '?']))
+        })
+}
+
+pub(super) fn browsing_only(event: &Event) -> bool {
+    if event.screen_label.is_some() {
+        return false;
+    }
+    if super::progress::arrival_claim(event).is_some() {
+        return true;
+    }
+    if !describes_view(&event.heading) {
+        return false;
+    }
+    let proof = Evidence::new(event.seen, &event.ocr, "").ocr;
+    if proof.is_empty()
+        || super::quest_change(&proof)
+        || mentions(
+            &proof,
+            &[
+                "登録されました",
+                "追加されました",
+                "解放されました",
+                "開放されました",
+            ],
+        )
+    {
+        return false;
+    }
+    let guide = ["手引き", "マニュアル", "操作ガイド", "操作説明", "ヘルプ"]
+        .iter()
+        .any(|name| proof.contains(name) && event.basis.contains(name))
+        && mentions(
+            &event.basis,
+            &["画面", "メニュー", "ページ", "テキスト", "一覧"],
+        );
+    guide || map_index(event, &proof) || service_question(event, &proof)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(title: &str, observation: &str, ocr: &str) -> Event {
+        Event {
+            start: 9,
+            seen: 10,
+            heading: title.into(),
+            basis: observation.into(),
+            start_image: None,
+            evidence_image: "frames/10.jpg".into(),
+            ocr: ocr.into(),
+            screen_label: None,
+        }
+    }
+
+    #[test]
+    fn a_reference_page_or_map_index_needs_evidence_at_the_proof() {
+        let mut guide = row(
+            "旅支度のヒントを見る",
+            "手引きのページに旅支度の項目が表示される",
+            "9 旅の手引き\n10 旅の手引き 装備を整えよう",
+        );
+        assert!(browsing_only(&guide));
+        guide.ocr = "9 旅の手引き\n10 町の入口".into();
+        assert!(!browsing_only(&guide));
+
+        let mut map = row(
+            "港の概要",
+            "画面に地名と説明が表示される",
+            "10 青の森 西の港 石の橋 木の実が採れる森\n11 西の港 東の丘 大陸全図",
+        );
+        assert!(browsing_only(&map));
+        map.ocr = "9 青の森 西の港 石の橋 メニュー\n10 西の港".into();
+        assert!(!browsing_only(&map));
+        map.ocr = "10 青の森 青の森 青の森 メニュー".into();
+        assert!(!browsing_only(&map));
+    }
+
+    #[test]
+    fn an_invitation_to_use_a_service_is_distinct_from_using_it_or_receiving_a_lead() {
+        let mut inn = row(
+            "宿泊施設の案内",
+            "宿主が「客室を利用されますか？」と尋ねる",
+            "10 宿主 客室を利用されますか？",
+        );
+        assert!(browsing_only(&inn));
+        inn.heading = "宿で休息を取る".into();
+        assert!(!browsing_only(&inn));
+        inn.heading = "宿泊施設の情報".into();
+        inn.basis = "宿主から客の足取りを聞いた".into();
+        assert!(!browsing_only(&inn));
+        inn.ocr = "9 客室を利用されますか？\n10 船長は北の港にいました".into();
+        assert!(!browsing_only(&inn));
+
+        let unlock = row(
+            "移動先の登録を確認",
+            "地図で依頼と報酬を確認",
+            "10 ワールドマップ 依頼を受けました",
+        );
+        assert!(!browsing_only(&unlock));
+    }
+}
