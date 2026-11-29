@@ -277,19 +277,37 @@ pub(crate) fn supplement(
     if !a.use_ocr {
         return Ok(());
     }
-    let mut found = hud::confirm(drops.ribbons, events, a, video)?;
-    found.extend(gift::confirm(&drops.messages, &drops.speakers, a, video)?);
-    merge(events, found);
+    let ribbons = hud::confirm(drops.ribbons, events, a, video)?;
+    let gifts = gift::confirm(&drops.messages, &drops.speakers, a, video)?;
+    merge(events, ribbons, gifts);
     Ok(())
 }
 
-fn merge(events: &mut Vec<Event>, found: Vec<Sighting>) {
+fn merge(events: &mut Vec<Event>, mut ribbons: Vec<Sighting>, gifts: Vec<Sighting>) {
     events.retain(|old| {
-        !found
+        !ribbons
             .iter()
+            .chain(&gifts)
             .any(|s| s.displayed.contains(&old.seen) && same_receipt(&old.heading, &s.item))
     });
-    events.extend(found.into_iter().map(|s| s.event));
+    for gift in gifts {
+        // A receipt and a loot ribbon can describe the same pickup. Pair
+        // runs once so a held message cannot absorb a second, separate pickup.
+        let same = ribbons.iter().position(|r| {
+            r.item == gift.item
+                && r.displayed.start() <= gift.displayed.end()
+                && gift.displayed.start() <= r.displayed.end()
+        });
+        let mut event = gift.event;
+        if let Some(index) = same {
+            let ribbon = ribbons.remove(index);
+            if ribbon.event.start < event.start {
+                event = ribbon.event;
+            }
+        }
+        events.push(event);
+    }
+    events.extend(ribbons.into_iter().map(|s| s.event));
     events.sort_by_key(|e| e.start);
 }
 
@@ -430,7 +448,7 @@ mod tests {
             old(26, "月の石を獲得"),
             old(28, "月の石を獲得"),
         ];
-        merge(&mut rows, found);
+        merge(&mut rows, found, vec![]);
         assert_eq!(
             rows.iter()
                 .map(|e| (e.seen, e.heading.as_str()))
@@ -446,6 +464,43 @@ mod tests {
             ]
         );
         Ok(())
+    }
+
+    #[test]
+    fn simultaneous_receipt_and_ribbon_merge_once_and_preserve_the_earlier_opening() {
+        let sighting = |item: &str, from, through, start, seen| {
+            let mut event = claim(&format!("「{item}」を入手"), "");
+            event.start = start;
+            event.seen = seen;
+            Sighting {
+                item: item.to_owned(),
+                displayed: from..=through,
+                event,
+            }
+        };
+        let ribbons = vec![
+            sighting("月の石", 3, 4, 3, 4),
+            sighting("星の石", 3, 5, 3, 5),
+            sighting("月の石", 6, 8, 6, 8),
+            sighting("銀の輪", 12, 15, 12, 13),
+        ];
+        let gifts = vec![
+            sighting("月の石", 3, 7, 1, 5),
+            sighting("銀の輪", 14, 16, 14, 16),
+        ];
+        let mut rows = vec![];
+        merge(&mut rows, ribbons, gifts);
+        assert_eq!(
+            rows.iter()
+                .map(|e| (e.start, e.seen, e.heading.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                (1, 5, "「月の石」を入手"),
+                (3, 5, "「星の石」を入手"),
+                (6, 8, "「月の石」を入手"),
+                (12, 13, "「銀の輪」を入手"),
+            ]
+        );
     }
 
     #[test]
