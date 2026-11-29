@@ -10,7 +10,7 @@ use anyhow::Result;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthChar;
 
-use crate::{analyze::Event, clock, editor, notice, onset};
+use crate::{analyze::Event, clock, editor, notice, onset, speech};
 
 const LIMIT: usize = 5000;
 const REPORT_WINDOW: u64 = 180;
@@ -77,6 +77,30 @@ fn report_recipient(word: &str) -> Option<&str> {
     .then_some(name)
 }
 
+fn letters(s: &str) -> String {
+    s.chars().filter(|c| c.is_alphanumeric()).collect()
+}
+
+// The speaker label may share a line with the subtitle or occupy the
+// previous line of the same frame. A mention inside a subtitle is no label.
+fn speaker_lines<'a>(event: &'a Event, name: &'a str) -> impl Iterator<Item = (u64, &'a str)> {
+    let mut after_label = None;
+    crate::evidence::timed_lines(event.seen, &event.ocr).filter_map(move |(second, text)| {
+        let after = after_label.take() == Some(second);
+        let line = text.trim();
+        if let Some(rest) = line.strip_prefix(name) {
+            if rest.is_empty() {
+                after_label = Some(second);
+                return None;
+            }
+            if rest.starts_with(|c: char| c.is_whitespace() || "「『：:".contains(c)) {
+                return Some((second, rest));
+            }
+        }
+        after.then_some((second, line))
+    })
+}
+
 fn witnessed_reply(event: &Event, recipient: &str) -> Option<u64> {
     if !editor::conversation(event)
         || !event.basis.contains(recipient)
@@ -86,11 +110,6 @@ fn witnessed_reply(event: &Event, recipient: &str) -> Option<u64> {
     {
         return None;
     }
-    let letters = |s: &str| {
-        s.chars()
-            .filter(|c| c.is_alphanumeric())
-            .collect::<String>()
-    };
     let mut quotes = Vec::new();
     let mut attributed = false;
     let mut clauses = event.basis.split(['「', '」', '『', '』']);
@@ -119,35 +138,17 @@ fn witnessed_reply(event: &Event, recipient: &str) -> Option<u64> {
     .into_iter()
     .filter(|&second| second >= event.start)
     .find(|&second| {
-        let mut lines = crate::evidence::timed_lines(event.seen, &event.ocr)
-            .filter(|(t, _)| *t == second)
-            .map(|(_, text)| text.trim())
-            .peekable();
-        while let Some(line) = lines.next() {
-            let Some(after_name) = line.strip_prefix(recipient) else {
-                continue;
-            };
-            let words = if after_name.is_empty() {
-                lines.peek().copied().unwrap_or_default()
-            } else if after_name.starts_with(|c: char| c.is_whitespace() || "「『：:".contains(c))
-            {
-                after_name
-            } else {
-                continue;
-            };
+        speaker_lines(event, recipient).any(|(t, words)| {
             let reading = letters(words);
-            if reading.chars().count() >= if second == event.seen { 2 } else { 4 }
+            t == second
+                && reading.chars().count() >= if second == event.seen { 2 } else { 4 }
                 && (quotes
                     .iter()
                     .any(|q| q.contains(&reading) || reading.contains(q))
                     || second == event.seen
                         && quotes.is_empty()
                         && words.contains(['。', '？', '！', '?', '!']))
-            {
-                return true;
-            }
-        }
-        false
+        })
     })
 }
 
@@ -266,10 +267,72 @@ pub(crate) fn report_proof_updates(events: &[Event]) -> Vec<(usize, u64)> {
         .collect()
 }
 
+// A named speaker alone is not a chapter. Look for the introduction and a
+// spoken line, or for a turning point with a quoted line visible on screen.
+fn witnessed_conversation(event: &Event) -> bool {
+    if !editor::conversation(event) {
+        return false;
+    }
+    if let Some(name) = ["との会話開始", "との対話開始"]
+        .iter()
+        .find_map(|suffix| event.heading.strip_suffix(suffix))
+    {
+        return event.start < event.seen
+            && event
+                .start_image
+                .as_ref()
+                .is_some_and(|s| *s != event.evidence_image)
+            && !name.is_empty()
+            && speaker_lines(event, name).any(|(second, words)| {
+                second == event.seen && words.chars().any(|c| ('ぁ'..='ん').contains(&c))
+            });
+    }
+    let Some((speaker, action)) = event.heading.split_once(['が', 'と']) else {
+        return false;
+    };
+    if speaker.is_empty() || !event.basis.contains(speaker) {
+        return false;
+    }
+    let screen = crate::dictionary::Evidence::new(event.seen, &event.ocr, "").ocr;
+    // A question about a specifically named subject is independently useful
+    // even when a later chapter shows the formal offer. Require the subject
+    // in both the utterance on the proof frame and the quoted observation.
+    let question = action.contains("尋ね")
+        && action.split_once('の').is_some_and(|(topic, _)| {
+            topic.chars().count() >= 3 && screen.contains(topic) && event.basis.contains(topic)
+        });
+    if !question
+        && !["謝罪", "仲直り", "和解", "告白"]
+            .iter()
+            .any(|word| action.contains(word))
+    {
+        return false;
+    }
+    let screen = letters(&screen);
+    let lines: Vec<_> = speaker_lines(event, speaker)
+        .filter(|(second, _)| second.abs_diff(event.seen) <= 1)
+        .map(|(_, words)| letters(words))
+        .collect();
+    event
+        .basis
+        .split(['「', '」', '『', '』'])
+        .skip(1)
+        .step_by(2)
+        .any(|quote| {
+            let quote: Vec<_> = letters(quote).chars().collect();
+            quote.windows(5).any(|words| {
+                let part: String = words.iter().collect();
+                screen.contains(&part) && lines.iter().any(|line| line.contains(&part))
+            })
+        })
+}
+
 fn select(events: &[Event]) -> Vec<bool> {
     let mut keep = vec![false; events.len()];
     let costs: Vec<_> = events.iter().map(line_cost).collect();
+    let supplemental: Vec<_> = events.iter().map(speech::supplied_proof).collect();
     let mut resume = None;
+    let mut last_turn = None;
     let priorities: Vec<_> = events
         .iter()
         .zip(quest_chapter_proofs(events))
@@ -280,10 +343,18 @@ fn select(events: &[Event]) -> Vec<bool> {
             }
             // Keep an immediate, independently witnessed introduction after a
             // resume even when there are many later on-screen names.
+            let turn = witnessed_conversation(event)
+                && last_turn.is_none_or(|(heading, seen)| {
+                    heading != event.heading || event.seen.abs_diff(seen) > REPORT_WINDOW
+                });
+            if turn {
+                last_turn = Some((event.heading.as_str(), event.seen));
+            }
             let priority = if proof.is_some() {
                 3
             } else {
-                editor::chapter_priority(event).max(u8::from(onset::has_conversation_intro(event)))
+                editor::chapter_priority(event)
+                    .max(u8::from(turn || onset::has_conversation_intro(event)))
             };
             if priority > 0
                 && !event.basis.trim().is_empty()
@@ -302,15 +373,24 @@ fn select(events: &[Event]) -> Vec<bool> {
     loop {
         let fits = |&i: &usize| !keep[i] && costs[i] <= remaining;
         let next = ends.find(fits).or_else(|| {
-            (0..events.len())
-                .filter(fits)
-                .max_by_key(|&i| (priorities[i], distances[i], Reverse(i)))
+            (0..events.len()).filter(fits).max_by_key(|&i| {
+                (
+                    priorities[i],
+                    priorities[i] != 0 || !supplemental[i],
+                    distances[i],
+                    Reverse(i),
+                )
+            })
         });
         let Some(i) = next else { break };
         keep[i] = true;
         remaining -= costs[i];
-        for (distance, event) in distances.iter_mut().zip(events) {
-            *distance = (*distance).min(event.start.abs_diff(events[i].start));
+        for (j, distance) in distances.iter_mut().enumerate() {
+            // A speech-nominated chapter may fill a gap. Keep the spacing
+            // order among independently detected visual chapters stable.
+            if !supplemental[i] || supplemental[j] {
+                *distance = (*distance).min(events[j].start.abs_diff(events[i].start));
+            }
         }
     }
     keep
@@ -383,6 +463,56 @@ mod tests {
             screen_label: None,
             ocr: String::new(),
         }
+    }
+
+    #[test]
+    fn a_new_spoken_scene_leaves_the_visual_chapters_in_their_original_spacing_order() {
+        let mut rows = [
+            event(0, "録画開始"),
+            event(250, "小道をたどる"),
+            event(500, "丘から見渡す"),
+            event(510, "水夫との会話開始"),
+            event(750, "広場を横切る"),
+            event(1000, "録画終了"),
+        ];
+        // Only this existing chapter's opening was refined with speech.
+        rows[2].start_image = Some("frames/speech-00000500.jpg".into());
+        rows[2].seen = 503;
+        rows[2].evidence_image = "frames/00000503.jpg".into();
+        rows[3].seen = 521;
+        rows[3].basis = "水夫との会話。画面に本人の台詞が出る".into();
+        rows[3].start_image = Some("frames/speech-00000510.jpg".into());
+        rows[3].evidence_image = "frames/speech-00000521.jpg".into();
+        rows[3].ocr = "521 水夫\n521 来てくれてありがとう".into();
+
+        let cost: usize = [0, 1, 2, 3, 5].iter().map(|&i| line_cost(&rows[i])).sum();
+        rows[0].heading.push_str(&"a".repeat(LIMIT - cost));
+        // The genuinely new encounter fits. Its proximity to the hill does
+        // not make the hill disappear in favour of the distant square.
+        assert_eq!(select(&rows), [true, true, true, true, false, true]);
+        let without: Vec<_> = rows
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, e)| (i != 3).then_some(e))
+            .collect();
+        assert!(select(&without)[2]);
+    }
+
+    #[test]
+    fn quoted_turns_require_the_line_and_its_speaker_in_the_recording() {
+        let mut row = event(80, "旅人が通行手形の使い方を尋ねる");
+        row.basis = "旅人の台詞「この通行手形はどう使うんだ？」が出る".into();
+        row.ocr = "80 この通行手形はどう使うんだ？\n81 旅人 この通行手形はどう使うんだ？".into();
+        assert!(witnessed_conversation(&row));
+        row.ocr = row.ocr.replace("81 旅人", "81 商人");
+        assert!(!witnessed_conversation(&row));
+        row.ocr = "80 旅人 登り坂はここからだよ。\n81 旅人 この通行手形はどう使うんだ？".into();
+        assert!(!witnessed_conversation(&row));
+        row.heading = "旅人との対話開始".into();
+        row.start = 71;
+        row.start_image = Some("frames/00000071.jpg".into());
+        row.ocr = "79 旅人\n80 また明日".into();
+        assert!(!witnessed_conversation(&row));
     }
 
     #[test]

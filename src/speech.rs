@@ -353,8 +353,17 @@ fn verify(
     Ok(())
 }
 
+fn proof_path(second: u64) -> String {
+    format!("frames/speech-{second:08}.jpg")
+}
+
+/// Moving the start of an existing visual observation keeps its original proof.
+pub(crate) fn supplied_proof(event: &Event) -> bool {
+    event.evidence_image == proof_path(event.seen)
+}
+
 fn save(dir: &Path, frame: &Frame) -> Result<String> {
-    let relative = format!("frames/speech-{:08}.jpg", frame.second);
+    let relative = proof_path(frame.second);
     let file = dir.join(&relative);
     if !file.try_exists()? {
         fs::write(file, &frame.jpeg)?;
