@@ -58,6 +58,23 @@ fn status(text: &str) -> Option<Status> {
         .find_map(|&(header, noun, phase)| (key == header).then_some(Status { noun, phase }))
 }
 
+/// A second status header may describe a real simultaneous quest change.
+pub(crate) fn only_completion(screen: &str, title: &str) -> bool {
+    let lines: Vec<_> = screen
+        .lines()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    let mut headers = lines
+        .iter()
+        .enumerate()
+        .filter_map(|(i, line)| Some((i, status(line)?)));
+    let Some((i, header)) = headers.next() else {
+        return false;
+    };
+    header.phase == "完了" && lines.get(i + 1) == Some(&title) && headers.next().is_none()
+}
+
 /// Read the title and phase back from a named notification's sighting and
 /// corroborating source second. A quest name in a persistent HUD is insufficient.
 pub(crate) fn confirmed_notice(event: &Event) -> Option<(&str, &str)> {
@@ -400,7 +417,13 @@ fn merge(events: &mut Vec<Event>, mut notices: Vec<(Card, Event)>) {
     events.extend(notices.into_iter().map(|(_, e)| e));
 }
 
-pub fn supplement(a: &Analyzer<'_>, video: &Path, step: u32, scan: &mut Scan) -> Result<()> {
+pub fn supplement(
+    a: &Analyzer<'_>,
+    video: &Path,
+    step: u32,
+    scan: &mut Scan,
+    drops: &mut crate::item::Drops,
+) -> Result<()> {
     if !a.use_ocr {
         return Ok(());
     }
@@ -415,9 +438,12 @@ pub fn supplement(a: &Analyzer<'_>, video: &Path, step: u32, scan: &mut Scan) ->
             screen_group(&group, a.ocr_command, &mut seeds)?;
             group.clear();
         }
-        if !seeds.contains(&frame.second) && !scan.cursor_seconds.contains(&frame.second) {
+        if !scan.cursor_seconds.contains(&frame.second) {
             let img = image::load_from_memory_with_format(&frame.jpeg, ImageFormat::Jpeg)?;
-            group.push((frame.second, crop(&img, false)));
+            drops.observe(&frame, &img);
+            if !seeds.contains(&frame.second) {
+                group.push((frame.second, crop(&img, false)));
+            }
         }
         Ok(())
     })
@@ -573,7 +599,13 @@ if any(b > 150 and b > r + 60 for r, g, b in zip(pixels[::3], pixels[1::3], pixe
             cursor_seconds: BTreeSet::new(),
             complete: true,
         };
-        supplement(&analyzer, &video, 1, &mut scan)?;
+        supplement(
+            &analyzer,
+            &video,
+            1,
+            &mut scan,
+            &mut crate::item::Drops::default(),
+        )?;
         let card = scan.events.last().unwrap();
         assert_eq!(
             (card.start, card.seen, card.heading.as_str()),

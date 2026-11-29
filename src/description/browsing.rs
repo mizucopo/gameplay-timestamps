@@ -3,7 +3,7 @@ use std::{collections::BTreeSet, sync::LazyLock};
 
 use regex::Regex;
 
-use crate::{analyze::Event, dictionary::Evidence, evidence::timed_lines, map};
+use crate::{analyze::Event, dictionary::Evidence, evidence::timed_lines, item, map};
 
 fn mentions(text: &str, terms: &[&str]) -> bool {
     terms.iter().any(|term| text.contains(term))
@@ -96,6 +96,9 @@ pub(super) fn registration(proof: &str) -> bool {
 }
 
 pub(super) fn browsing_only(event: &Event) -> bool {
+    if item::requirements_only(event) {
+        return true;
+    }
     if event.screen_label.is_some() {
         return false;
     }

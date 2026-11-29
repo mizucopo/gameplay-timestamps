@@ -74,7 +74,7 @@ fn write_pair<'a>(
 
 // A return objective can be visible during travel or while talking to another
 // character. Give the chapter to the ensuing exchange with the named recipient.
-fn report_recipient(word: &str) -> Option<&str> {
+pub(crate) fn report_recipient(word: &str) -> Option<&str> {
     let (name, command) = word
         .split_once("に報告")
         .or_else(|| word.split_once("へ報告"))?;
@@ -108,7 +108,7 @@ fn speaker_lines<'a>(event: &'a Event, name: &'a str) -> impl Iterator<Item = (u
     })
 }
 
-fn witnessed_reply(event: &Event, recipient: &str) -> Option<u64> {
+pub(crate) fn witnessed_reply(event: &Event, recipient: &str) -> Option<u64> {
     if !editor::conversation(event)
         || !event.basis.contains(recipient)
         || !["報告", "確認", "感謝", "礼を", "お礼", "渡す", "受け取"]
