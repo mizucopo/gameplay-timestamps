@@ -61,7 +61,7 @@ fn repeats_card(earlier: &Event, later: &Event) -> bool {
             .all(|sec| shows_card(earlier, sec, place) || shows_card(later, sec, place))
 }
 
-fn menu_tabs(screen: &str) -> bool {
+pub(crate) fn menu_tabs(screen: &str) -> bool {
     let tabs = [
         "装備",
         "マップ",
