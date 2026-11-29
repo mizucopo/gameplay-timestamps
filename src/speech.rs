@@ -362,6 +362,17 @@ pub(crate) fn supplied_proof(event: &Event) -> bool {
     event.evidence_image == proof_path(event.seen)
 }
 
+/// A later check can replace the picture and its timestamp without changing
+/// how the event was first detected. Preserve that distinction in the saved
+/// proof, including when a visual and a speech event use the same second.
+pub(crate) fn save_replacement(dir: &Path, event: &Event, frame: &Frame) -> Result<String> {
+    if supplied_proof(event) {
+        save(dir, frame)
+    } else {
+        crate::analyze::save(dir, frame)
+    }
+}
+
 fn save(dir: &Path, frame: &Frame) -> Result<String> {
     let relative = proof_path(frame.second);
     let file = dir.join(&relative);

@@ -499,6 +499,64 @@ mod tests {
     }
 
     #[test]
+    fn a_rechecked_spoken_report_does_not_displace_the_nearby_visual_chapter() -> Result<()> {
+        let dir = tempdir()?;
+        fs::create_dir(dir.path().join("frames"))?;
+        let video = dir.path().join("report.mp4");
+        let status = std::process::Command::new("ffmpeg")
+            .args([
+                "-nostdin",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=64x48:rate=1:duration=17",
+                "-c:v",
+                "mpeg4",
+            ])
+            .arg(&video)
+            .status()?;
+        anyhow::ensure!(status.success(), "report fixture");
+        let mut rows = vec![
+            event(0, "録画開始"),
+            event(4, "小道をたどる"),
+            event(8, "丘から見渡す"),
+            event(9, "水夫が修理の結果を確認"),
+            event(12, "広場を横切る"),
+            event(16, "録画終了"),
+        ];
+        rows[0].ocr = "4 水夫に報告する".into();
+        rows[3].basis = "水夫の台詞「直ったか？」".into();
+        rows[3].ocr = "9 スキップ\n10 水夫 直ったか？".into();
+        rows[3].evidence_image = "frames/speech-00000009.jpg".into();
+        rows[3].start_image = Some(rows[3].evidence_image.clone());
+        let frames = speech::frames::sample(&video, vec![9, 10])?;
+        fs::write(dir.path().join(&rows[3].evidence_image), &frames[&9].jpeg)?;
+        crate::chapters::save_report_proofs(&mut rows, &video, dir.path())?;
+        assert_eq!((rows[3].start, rows[3].seen), (9, 10));
+        assert_eq!(
+            fs::read(dir.path().join(&rows[3].evidence_image))?,
+            frames[&10].jpeg
+        );
+        let cost: usize = [0, 1, 2, 3, 5].iter().map(|&i| line_cost(&rows[i])).sum();
+        rows[0].heading.push_str(&"a".repeat(LIMIT - cost));
+        write(dir.path(), rows)?;
+        let paste = fs::read_to_string(dir.path().join("timestamps.txt"))?;
+        let chapters: Vec<_> = paste.lines().skip(1).collect();
+        assert_eq!(
+            chapters,
+            [
+                "0:04 小道をたどる",
+                "0:08 丘から見渡す",
+                "0:09 水夫が修理の結果を確認",
+                "0:16 録画終了",
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
     fn quoted_turns_require_the_line_and_its_speaker_in_the_recording() {
         let mut row = event(80, "旅人が通行手形の使い方を尋ねる");
         row.basis = "旅人の台詞「この通行手形はどう使うんだ？」が出る".into();

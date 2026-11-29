@@ -89,35 +89,68 @@ fn inverted(e: &Event) -> Option<(&str, &str, String)> {
     Some((speaker, ending, format!("{stem}{ending}")))
 }
 
-fn direct_call<'a>(text: &'a str, previous: &str, speaker: &str, ending: &str) -> Option<&'a str> {
-    if !named_speaker(previous, speaker) {
-        return None;
-    }
-    let called: BTreeSet<_> = text
+// An exclamation can be an interjection even if its subtitle is displayed for
+// many seconds. A name must also occur as a nameplate, or in a different
+// utterance explicitly asking about that name.
+fn direct_call<'a>(
+    words: &'a str,
+    prior: &BTreeMap<u64, (String, String)>,
+    speaker: &str,
+    ending: &str,
+) -> Option<(&'a str, u64, String)> {
+    let called: BTreeSet<_> = words
         .split_whitespace()
         .filter_map(|word| {
             let name = word.strip_suffix(['！', '!'])?;
             ((2..=16).contains(&name.chars().count())
                 && name != speaker
                 && name != ending
-                && name.chars().all(|c| matches!(c, 'ァ'..='ヺ' | 'ー'))
-                && previous
-                    .split_whitespace()
-                    .any(|s| s.strip_suffix(['！', '!']) == Some(name)))
+                && name.chars().all(|c| matches!(c, 'ァ'..='ヺ' | 'ー')))
             .then_some(name)
         })
         .collect();
-    let mut names = called.into_iter();
-    let name = names.next()?;
-    names.next().is_none().then_some(name)
+    let mut supported = BTreeMap::new();
+    for (&second, (label, utterance)) in prior.iter().rev() {
+        if !label.is_empty() && label != speaker && !called.contains(label.as_str()) {
+            break;
+        }
+        for &name in &called {
+            let reason = if label == name {
+                format!("話者欄に「{name}」と表示")
+            } else if label == speaker
+                && ["名前", "なまえ", "名乗"]
+                    .iter()
+                    .any(|s| utterance.contains(s))
+            {
+                let Some(question) = utterance.split_whitespace().find(|word| {
+                    word.trim_end_matches(['！', '!', '？', '?', '。'])
+                        .strip_prefix(name)
+                        .is_some_and(|ending| matches!(ending, "か" | "なのか" | "ですか"))
+                }) else {
+                    continue;
+                };
+                format!("「{question}」と名前を確認")
+            } else {
+                continue;
+            };
+            supported.entry(name).or_insert((second, reason));
+        }
+    }
+    let mut matches = supported.into_iter();
+    let (name, (second, reason)) = matches.next()?;
+    matches.next().is_none().then_some((name, second, reason))
 }
 
-fn correct_inverted(e: &mut Event, a: &Analyzer<'_>, video: &Path) -> Result<()> {
+fn correct_inverted(e: &mut Event, a: &Analyzer<'_>, video: &Path, boundary: u64) -> Result<()> {
     let Some((speaker, ending, quote)) = inverted(e) else {
         return Ok(());
     };
-    let previous = e.seen.saturating_sub(1);
-    let frames = speech::frames::sample(video, vec![previous, e.seen])?;
+    let first = e
+        .seen
+        .saturating_sub(3)
+        .max(boundary.saturating_add(1))
+        .min(e.seen);
+    let frames = speech::frames::sample(video, (first..=e.seen).collect())?;
     let Some(frame) = frames.get(&e.seen) else {
         return Ok(());
     };
@@ -131,24 +164,30 @@ fn correct_inverted(e: &mut Event, a: &Analyzer<'_>, video: &Path) -> Result<()>
     if label.trim() != speaker || !compact(&words).contains(&quote) {
         return Ok(());
     }
-    let (target, reason) = if previous < e.seen
-        && let Some(previous_frame) = frames.get(&previous)
-        && let Ok(image) =
-            image::load_from_memory_with_format(&previous_frame.jpeg, ImageFormat::Jpeg)
-        && let Ok(earlier_words) = read_panel(&image, [80, 700, 900, 980], 1, a.ocr_command)
-        && let Some(name) = direct_call(&words, &earlier_words, speaker, ending)
-    {
-        let path = save(a.dir, previous_frame)?;
-        (
-            format!("{name}に"),
-            format!(
-                "呼びかけ「{name}！」は{previous}秒（{path}）と{}秒に表示",
-                e.seen
-            ),
-        )
-    } else {
-        (String::new(), "呼びかけ先の名前を省略".into())
-    };
+    let mut prior = BTreeMap::new();
+    for (&second, frame) in frames.range(..e.seen) {
+        let image = image::load_from_memory_with_format(&frame.jpeg, ImageFormat::Jpeg)?;
+        let Ok(label) = read_panel(&image, [215, 718, 450, 791], 3, a.ocr_command) else {
+            continue;
+        };
+        let Ok(utterance) = read_panel(&image, [125, 650, 825, 975], 2, a.ocr_command) else {
+            continue;
+        };
+        prior.insert(second, (label.trim().to_owned(), utterance));
+    }
+    let (target, reason) =
+        if let Some((name, second, why)) = direct_call(&words, &prior, speaker, ending) {
+            let path = save(a.dir, &frames[&second])?;
+            (
+                format!("{name}に"),
+                format!(
+                    "{}秒に「{name}！」と呼びかけ、{second}秒（{path}）では{why}",
+                    e.seen
+                ),
+            )
+        } else {
+            (String::new(), "呼びかけ先の名前を省略".into())
+        };
     // The next subtitle is a separate line. Describe what the speaker actually
     // says at this proof instead of asserting a subsequent physical action.
     let heading = format!("{speaker}が{target}「{quote}」と伝える");
@@ -190,7 +229,7 @@ pub(super) fn verify(
     next: u64,
 ) -> Result<()> {
     let Some((speaker, recipient, own)) = addressee(e) else {
-        return correct_inverted(e, a, video);
+        return correct_inverted(e, a, video, previous);
     };
     let (speaker, recipient) = (speaker.to_owned(), recipient.to_owned());
     static ADDRESSED: LazyLock<Regex> =
@@ -312,18 +351,24 @@ mod tests {
             inverted(&e),
             Some(("アサ", "ポラ", "礼はまたさせてくれポラ".to_owned()))
         );
+        let previous = |t, label: &str, words: &str| (t, (label.to_owned(), words.to_owned()));
+        let mut prior = BTreeMap::from([previous(19, "アサ", "ミナ！ ヨシ！")]);
+        // An unchanged exclamation in adjacent frames identifies nobody.
+        assert!(direct_call("ミナ！ ヨシ！", &prior, "アサ", "ポラ").is_none());
+        prior.insert(18, ("アサ".into(), "ミナか！ なまえ".into()));
         assert_eq!(
-            direct_call(
-                "アサ ミナ！ 礼はまたさせてくれポラ！",
-                "アサ ミナ！",
-                "アサ",
-                "ポラ"
-            ),
+            direct_call("ミナ！ ヨシ！", &prior, "アサ", "ポラ").map(|v| (v.0, v.1)),
+            Some(("ミナ", 18))
+        );
+        prior.insert(19, ("別人".into(), "ミナ！".into()));
+        assert!(direct_call("ミナ！", &prior, "アサ", "ポラ").is_none());
+        prior = BTreeMap::from([previous(18, "ミナ", "ありがとう")]);
+        assert_eq!(
+            direct_call("ミナ！", &prior, "アサ", "ポラ").map(|v| v.0),
             Some("ミナ")
         );
-        assert!(direct_call("ミナ！", "アサ そうか！", "アサ", "ポラ").is_none());
-        assert!(direct_call("ミナ！ ミオ！", "アサ ミオ！ ミナ！", "アサ", "ポラ").is_none());
-        assert!(direct_call("ミナ！", "別人 ミナ！", "アサ", "ポラ").is_none());
+        prior.insert(19, ("ミオ".into(), "ありがとう".into()));
+        assert!(direct_call("ミナ！ ミオ！", &prior, "アサ", "ポラ").is_none());
         e.ocr = "20 ポラ ありがとう、アサ！".into();
         assert!(inverted(&e).is_none());
     }

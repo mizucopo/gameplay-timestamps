@@ -3,12 +3,7 @@ use std::path::Path;
 
 use anyhow::Result;
 
-use crate::{
-    analyze::{self, Event},
-    description,
-    evidence::timed_lines,
-    map, notice, speech,
-};
+use crate::{analyze::Event, description, evidence::timed_lines, map, notice, speech};
 
 fn screen_at(row: &Event, second: u64) -> String {
     timed_lines(row.seen, &row.ocr)
@@ -246,7 +241,7 @@ pub(crate) fn save_report_proofs(events: &mut [Event], video: &Path, dir: &Path)
             continue;
         };
         let row = &mut events[index];
-        row.evidence_image = analyze::save(dir, frame)?;
+        row.evidence_image = speech::save_replacement(dir, row, frame)?;
         // Untimed first lines refer to the old proof even after the pointer moves.
         row.ocr = timed_lines(row.seen, &row.ocr)
             .map(|(stamp, words)| format!("{stamp} {words}"))

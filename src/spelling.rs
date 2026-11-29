@@ -2,6 +2,7 @@
 //! scene where the lettering is complete.
 mod dialogue;
 mod repeated;
+mod scene;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -155,6 +156,8 @@ fn read_panel(
 
 #[derive(Default)]
 struct Reading {
+    view: scene::View,
+    brightness: u8,
     places: BTreeSet<String>,
     dates: BTreeSet<String>,
     preceding: String,
@@ -187,17 +190,15 @@ fn light_panels(image: &DynamicImage) -> bool {
 
 fn read_card(image: &DynamicImage, command: Option<&Path>, need_date: bool) -> Result<Reading> {
     let mut out = Reading::default();
-    if need_date {
-        for (bounds, zoom) in [([100, 780, 800, 940], 2), ([220, 825, 630, 926], 1)] {
-            let text = read_panel(image, bounds, zoom, command)?;
-            out.dates.extend(text.lines().filter_map(date));
-            if !out.dates.is_empty() {
-                break;
-            }
+    for (bounds, zoom) in [([100, 780, 800, 940], 2), ([220, 825, 630, 926], 1)] {
+        let text = read_panel(image, bounds, zoom, command)?;
+        out.dates.extend(text.lines().filter_map(date));
+        if !out.dates.is_empty() {
+            break;
         }
-        if out.dates.is_empty() {
-            return Ok(out);
-        }
+    }
+    if need_date && out.dates.is_empty() {
+        return Ok(out);
     }
     for (bounds, zoom) in [
         ([280, 74, 680, 150], 2),
@@ -229,15 +230,92 @@ struct Proof {
     preceding: bool,
 }
 
+// Forward corrections must stay on the original card. The exception is a
+// place already named on the departing map, immediately followed by its card.
+// A backwards lookup uses only the last card before the street or gate; allow
+// a fade between the card and that one continuing destination shot.
+fn eligible_card(
+    readings: &BTreeMap<u64, Reading>,
+    claim: &Claim<'_>,
+    seen: u64,
+) -> Option<scene::View> {
+    let at = readings.get(&seen)?;
+    if at.view.panel {
+        return Some(at.view);
+    }
+    match claim {
+        Claim::Date { .. } => None,
+        Claim::Place(name) => {
+            if !at.preceding.lines().any(|s| close_spelling(s, name)) {
+                return None;
+            }
+            let (&first, card) = readings.range(seen..).find(|(_, r)| r.view.panel)?;
+            (first - seen <= 2).then_some(card.view)
+        }
+        Claim::Sign | Claim::Visit(_) => {
+            let (&last, card) = readings.range(..seen).rev().find(|(_, r)| r.view.panel)?;
+            let tail = at.view.start.checked_sub(last)?;
+            if tail > 3
+                || seen - last > if matches!(claim, Claim::Sign) { 6 } else { 16 }
+                || readings.range(last..=seen).count() as u64 != seen - last + 1
+            {
+                return None;
+            }
+            let mut transition = readings
+                .range(last + 1..at.view.start)
+                .map(|(_, r)| r.brightness);
+            if tail > 1
+                && (!transition.clone().any(|level| level < 18)
+                    || transition.any(|level| level > 95))
+            {
+                return None;
+            }
+            Some(card.view)
+        }
+    }
+}
+
 fn choose_card(
     readings: &BTreeMap<u64, Reading>,
     claim: &Claim<'_>,
     dictionary: &Dictionary,
     seen: u64,
 ) -> Option<Proof> {
+    let view = eligible_card(readings, claim, seen)?;
+    let mut card_readings = readings.iter().filter(|(_, r)| r.view == view);
+    let first_on_card = *card_readings.next()?.0;
+    // A date can change without a cut or a new background. Conflicting days
+    // cannot corroborate either the spelling or an earlier arrival.
+    if readings
+        .values()
+        .filter(|r| r.view == view)
+        .flat_map(|r| &r.dates)
+        .collect::<BTreeSet<_>>()
+        .len()
+        > 1
+    {
+        return None;
+    }
+    if let Claim::Place(expected) = claim {
+        let raw = compact(expected);
+        if readings
+            .values()
+            .filter(|r| r.view == view)
+            .flat_map(|r| &r.places)
+            .any(|p| {
+                let place = compact(p);
+                place == raw || (!close_spelling(expected, p) && !raw.starts_with(&place))
+            })
+        {
+            return None;
+        }
+    }
     let mut votes: BTreeMap<Card, Vec<u64>> = BTreeMap::new();
     let earlier_card = matches!(claim, Claim::Sign | Claim::Visit(_));
     for (&second, r) in readings {
+        if r.view != view {
+            continue;
+        }
         if (earlier_card && second > seen) || (!earlier_card && second < seen) {
             continue;
         }
@@ -248,7 +326,10 @@ fn choose_card(
                 continue;
             }
             if let Claim::Place(name) = claim {
-                if close_spelling(name, place) {
+                let at = &readings[&seen];
+                if close_spelling(name, place)
+                    && (at.view.panel || at.preceding.lines().any(|s| compact(s) == compact(place)))
+                {
                     votes
                         .entry(Card {
                             place: place.clone(),
@@ -316,13 +397,18 @@ fn choose_card(
         // A preceding map may list many places. Use it only in addition to a
         // matching name on the actual location card. A map alone is insufficient.
         let preceding = readings
-            .range(..first)
+            .range(..first_on_card)
             .rev()
-            .take_while(|(s, _)| first - *s <= 12)
-            .find(|(_, r)| {
-                r.preceding
-                    .lines()
-                    .any(|s| compact(s) == compact(&card.place))
+            .take_while(|(s, r)| first - *s <= 12 && !r.view.panel)
+            .find(|(t, r)| {
+                let map = map::cursor_control(&r.preceding)
+                    || r.preceding
+                        .split_whitespace()
+                        .any(|s| matches!(s, "Map" | "MAP" | "マップ" | "地図"));
+                (map || (**t == seen && matches!(claim, Claim::Place(_))))
+                    && r.preceding
+                        .lines()
+                        .any(|s| compact(s) == compact(&card.place))
             })
             .map(|(&s, _)| s);
         let (proof, other, prior) = match (claim, preceding, close_pair) {
@@ -363,7 +449,9 @@ fn choose_card(
 }
 
 fn corrected_place(heading: &str, old: &str, written: &str) -> Option<String> {
-    let start = heading.find(old)?;
+    let start = heading
+        .match_indices(old)
+        .find_map(|(i, _)| (map::movement_destination(&heading[i..]) == Some(old)).then_some(i))?;
     let (offset, before, after) = old
         .char_indices()
         .filter(|(_, c)| !c.is_whitespace() && !"「」『』".contains(*c))
@@ -398,6 +486,7 @@ fn verify_card(
     let end = e.seen.saturating_add(after).min(next.saturating_sub(1));
     let frames = speech::frames::sample(video, (begin..=end).collect())?;
     let mut readings = BTreeMap::new();
+    let mut shots = scene::Shots::default();
     for (&second, frame) in &frames {
         let image = image::load_from_memory_with_format(&frame.jpeg, ImageFormat::Jpeg)?;
         let reading = if light_panels(&image) {
@@ -410,9 +499,10 @@ fn verify_card(
         } else {
             Ok(Reading::default())
         };
-        let Ok(reading) = reading else {
+        let Ok(mut reading) = reading else {
             return Ok(());
         };
+        (reading.view, reading.brightness) = shots.observe(second, &image);
         readings.insert(second, reading);
     }
     let Some(proof) = choose_card(&readings, &claim, dictionary, e.seen) else {
@@ -435,7 +525,7 @@ fn verify_card(
             _ => return Ok(()),
         },
     };
-    let evidence = save(a.dir, &frames[&proof.seen])?;
+    let evidence = speech::save_replacement(a.dir, e, &frames[&proof.seen])?;
     let other_image = save(a.dir, &frames[&proof.other])?;
     if visit || proof.seen < e.start {
         e.start = proof.seen;
@@ -520,6 +610,11 @@ mod tests {
 
     fn reading(places: &[&str], day: Option<&str>, preceding: &str) -> Reading {
         Reading {
+            brightness: 128,
+            view: scene::View {
+                start: if preceding.is_empty() { 1 } else { 18 },
+                panel: preceding.is_empty(),
+            },
             places: places.iter().map(|s| (*s).to_owned()).collect(),
             dates: day.into_iter().map(str::to_owned).collect(),
             preceding: preceding.into(),
@@ -541,6 +636,11 @@ mod tests {
             (5, reading(&["北の資料館"], Some("4月20日"), "")),
             (6, reading(&["北の資料館"], Some("4月20日"), "")),
         ]);
+        for t in 7..=20 {
+            let mut gate = reading(&[], None, "正門で通行証を見せる");
+            gate.view.start = 7;
+            readings.insert(t, gate);
+        }
         let proof = choose_card(&readings, &claim, &dict, 20).unwrap();
         assert_eq!((proof.seen, proof.other), (4, 5));
         readings.insert(12, reading(&["南の広場"], Some("4月20日"), ""));
@@ -559,7 +659,10 @@ mod tests {
         let e = event("日付が3月2日に更新される", "19 東公園\n20 3月2");
         let claim = card_claim(&e).unwrap();
         let off = Dictionary::default();
-        let mut readings = BTreeMap::from([(21, reading(&["東公園"], Some("3月21日"), ""))]);
+        let mut readings = BTreeMap::from([
+            (20, reading(&[], None, "")),
+            (21, reading(&["東公園"], Some("3月21日"), "")),
+        ]);
         assert!(choose_card(&readings, &claim, &off, 20).is_none());
         readings.insert(22, reading(&["東公園"], Some("3月21日"), ""));
         let proof = choose_card(&readings, &claim, &off, 20).unwrap();
@@ -571,7 +674,7 @@ mod tests {
         // card, cannot complete the unfinished caption.
         readings.insert(20, reading(&["東公園"], Some("3月2日"), ""));
         assert!(choose_card(&readings, &claim, &off, 20).is_none());
-        readings.remove(&20);
+        readings.insert(20, reading(&[], None, ""));
         for r in readings.values_mut() {
             r.places = BTreeSet::from(["隣の施設".to_string()]);
         }
@@ -589,8 +692,10 @@ mod tests {
         let off = Dictionary::default();
         let mut reads = BTreeMap::from([(17, reading(&[], None, "Map\n施設 青合館\n施設 青古館"))]);
         assert!(choose_card(&reads, &claim, &off, 20).is_none());
+        reads.insert(20, reading(&[], None, ""));
         reads.insert(21, reading(&["施設 青合館"], None, ""));
         reads.insert(22, reading(&["別の施設"], None, ""));
+        reads.get_mut(&22).unwrap().view.start = 22;
         let p = choose_card(&reads, &claim, &off, 20).unwrap();
         assert_eq!(
             (p.card.place.as_str(), p.seen, p.other),
@@ -607,6 +712,74 @@ mod tests {
         );
         reads.insert(21, reading(&["施設 青合館", "施設 青古館"], None, ""));
         assert!(choose_card(&reads, &claim, &off, 20).is_none());
+    }
+
+    #[test]
+    fn a_correction_does_not_borrow_the_next_places_card_or_a_different_day() {
+        use image::{Rgb, RgbImage};
+        let sky = |color| {
+            DynamicImage::ImageRgb8(RgbImage::from_fn(240, 160, |_, y| {
+                if !(32..128).contains(&y) {
+                    Rgb([250; 3])
+                } else {
+                    Rgb(color)
+                }
+            }))
+        };
+        let first = sky([60, 90, 140]);
+        let next = sky([180, 60, 20]);
+        let fade = DynamicImage::ImageRgb8(RgbImage::new(240, 160));
+        let mut shots = scene::Shots::default();
+        let mut reads = BTreeMap::new();
+        for (t, image, places, day) in [
+            (20, &first, &["東市公園"][..], Some("3月1日")),
+            (21, &fade, &[][..], None),
+            (22, &next, &["東木公園"][..], Some("3月1日")),
+            (23, &next, &["東木公園"][..], Some("3月1日")),
+        ] {
+            let mut r = reading(places, day, "");
+            (r.view, r.brightness) = shots.observe(t, image);
+            reads.insert(t, r);
+        }
+        let claim = Claim::Place("東市公園");
+        let dict = Dictionary::default();
+        assert!(choose_card(&reads, &claim, &dict, 20).is_none());
+        // Even an unreadable title at the original second stays on its own shot.
+        reads.get_mut(&20).unwrap().places.clear();
+        assert!(choose_card(&reads, &claim, &dict, 20).is_none());
+        let date_claim = Claim::Date {
+            written: "3月1日".into(),
+            nearby: "東木公園".into(),
+        };
+        for t in [22, 23] {
+            reads.get_mut(&t).unwrap().dates = BTreeSet::from(["3月12日".to_owned()]);
+        }
+        assert!(choose_card(&reads, &date_claim, &dict, 20).is_none());
+        // An incoming card may only corroborate the exact place on the departing map.
+        reads.insert(20, reading(&[], None, "Map\n東市公園"));
+        assert!(choose_card(&reads, &claim, &dict, 20).is_none());
+        reads.get_mut(&20).unwrap().preceding = "Map\n東木公園".into();
+        assert!(choose_card(&reads, &claim, &dict, 20).is_some());
+        reads.get_mut(&20).unwrap().view = scene::View {
+            start: 20,
+            panel: true,
+        };
+        reads.get_mut(&20).unwrap().dates.insert("3月1日".into());
+        // Identical scenery does not turn a completed day into the next day's card.
+        let view = reads[&20].view;
+        for r in reads.values_mut() {
+            r.view = view;
+        }
+        assert!(choose_card(&reads, &claim, &dict, 20).is_none());
+        assert!(choose_card(&reads, &date_claim, &dict, 20).is_none());
+    }
+
+    #[test]
+    fn only_the_destination_occurrence_changes_when_the_subject_contains_it() {
+        assert_eq!(
+            corrected_place("東市公園の係員が東市公園に到着", "東市公園", "東木公園").as_deref(),
+            Some("東市公園の係員が東木公園に到着")
+        );
     }
 
     #[test]
@@ -648,12 +821,23 @@ mod tests {
             (17, reading(&["西市場"], Some("3月21日"), "")),
         ]);
         assert!(choose_card(&reads, &claim, &off, 20).is_none());
+        for t in 18..=20 {
+            reads.insert(t, reading(&[], None, "松 竹 梅"));
+        }
         reads.insert(12, reading(&[], None, "Map\n西市場"));
         assert_eq!(
             choose_card(&reads, &claim, &off, 20).unwrap().card.place,
             "西市場"
         );
         assert!(choose_card(&reads, &claim, &off, 24).is_none());
+        reads.get_mut(&18).unwrap().view.start = 18;
+        for t in 19..=20 {
+            reads.get_mut(&t).unwrap().view.start = 19;
+        }
+        // A second fully lit scene between the card and the shop is not a fade.
+        assert!(choose_card(&reads, &claim, &off, 20).is_none());
+        reads.get_mut(&18).unwrap().brightness = 0;
+        assert!(choose_card(&reads, &claim, &off, 20).is_some());
         e.ocr = "20 松・竹・梅".into();
         assert!(card_claim(&e).is_none());
     }

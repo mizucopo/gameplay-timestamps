@@ -1,6 +1,6 @@
 //! Finish a reread only once when an animated panel redraws on the same shot.
+use super::scene::{background, same_shot};
 use super::*;
-use image::{GenericImageView, RgbImage};
 
 fn matches_heading(e: &Event, place: &str, day: &str) -> bool {
     e.heading == format!("{place}（{day}）")
@@ -34,44 +34,6 @@ fn shared_card<'a>(first: &'a Event, second: &'a Event) -> Option<(&'a str, Stri
     .then_some((place, day))
 }
 
-fn background(image: &DynamicImage) -> RgbImage {
-    image
-        .crop_imm(
-            0,
-            image.height() / 4,
-            image.width(),
-            (image.height() / 2).max(1),
-        )
-        .thumbnail_exact(32, 16)
-        .into_rgb8()
-}
-
-fn same_shot(first: &RgbImage, image: &DynamicImage) -> bool {
-    // The lettering and width of both panels animate. Look for the visible
-    // strips even when they are partly drawn, and compare the scene between them.
-    let strips = [85, 140, 846, 911].into_iter().all(|y| {
-        (230..=650)
-            .step_by(20)
-            .filter(|x| {
-                let p = image.get_pixel(image.width() * x / 1000, image.height() * y / 1000);
-                p.0[..3].iter().all(|c| *c >= 205)
-            })
-            .count()
-            >= 6
-    });
-    if !strips {
-        return false;
-    }
-    let current = background(image);
-    let error: u32 = first
-        .as_raw()
-        .iter()
-        .zip(current.as_raw())
-        .map(|(a, b)| u32::from(a.abs_diff(*b)))
-        .sum();
-    error <= 18 * first.as_raw().len() as u32
-}
-
 fn continuous(
     first: &Event,
     second: &Event,
@@ -80,8 +42,8 @@ fn continuous(
     video: &Path,
     command: Option<&Path>,
 ) -> Result<bool> {
-    if first.seen == second.seen {
-        return Ok(first.evidence_image == second.evidence_image);
+    if first.seen == second.seen && first.evidence_image == second.evidence_image {
+        return Ok(true);
     }
     let begin = first.seen.min(second.seen);
     let end = first.seen.max(second.seen);
@@ -158,7 +120,7 @@ pub(super) fn consolidate(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use image::Rgb;
+    use image::{Rgb, RgbImage};
 
     fn place_event(second: u64, place: &str, day: &str) -> Event {
         Event {
