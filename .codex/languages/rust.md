@@ -7,3 +7,5 @@ cargo fmt --all --check
 cargo clippy --all-targets --all-features -- -D warnings
 cargo test --all-targets --all-features
 ```
+
+See [language configuration](../../docs/language-configuration.md) for the boundary between the shared baseline and project settings.
