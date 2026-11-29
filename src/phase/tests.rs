@@ -33,11 +33,11 @@ fn distinguishes_the_card_from_choices_tallies_and_a_name_in_other_evidence() {
     let mut row = event(52, "投票結果確定");
     row.screen_label = Some(row.heading.clone());
     row.ocr = "51 投票結果\n52 確定".into();
-    assert!(!confirmed(&row));
+    assert!(confirmed_label(&row).is_none());
     row.ocr = "51 得票数\n52 投 票 結 果\n52 確 定".into();
-    assert!(confirmed(&row));
+    assert_eq!(confirmed_label(&row), row.screen_label.as_deref());
     row.heading = "「投票結果確定」を入手".into();
-    assert!(!confirmed(&row));
+    assert!(confirmed_label(&row).is_none());
 }
 
 #[cfg(unix)]
@@ -114,12 +114,15 @@ for color, text in [((1, 0, 0), "探索フェーズ\n開始"), ((0, 1, 0), "投�
     assert_eq!(
         events
             .iter()
-            .filter(|e| !confirmed(e))
+            .filter(|e| confirmed_label(e).is_none())
             .map(|e| e.heading.as_str())
             .collect::<Vec<_>>(),
         [item]
     );
-    let cards: Vec<_> = events.iter().filter(|e| confirmed(e)).collect();
+    let cards: Vec<_> = events
+        .iter()
+        .filter(|e| confirmed_label(e).is_some())
+        .collect();
     assert_eq!(
         cards
             .iter()

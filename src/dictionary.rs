@@ -17,6 +17,9 @@ use tempfile::NamedTempFile;
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
 struct Term {
     name: String,
+    /// Confirmed by the source as the title of this numbered chapter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    chapter: Option<String>,
     #[serde(default)]
     aliases: Vec<String>,
     /// A short form requires one of these cues in the same scene.
@@ -75,7 +78,7 @@ impl Evidence {
 
 const TOPICS: [(&str, &str); 2] = [
     ("official", "公式サイト 登場人物 ワールド 地名 施設"),
-    ("guide", "攻略 クエスト 依頼 ボス 形態 名前"),
+    ("guide", "攻略 クエスト 依頼 ボス 形態 名前 章名"),
 ];
 const PROVIDERS: [&str; 3] = ["brave", "tavily", "command"];
 const VIDEO_HOSTS: [&str; 7] = [
@@ -361,6 +364,44 @@ fn valid_name(name: &str) -> bool {
         ])
 }
 
+// The surrounding page may cover several editions. Use a quote for a loaded
+// chapter only if this sentence names the requested edition as its source.
+fn chapter_attribution(before: &str, after: &str, game: &str, edition: &str) -> bool {
+    if edition.is_empty() {
+        return false;
+    }
+    // A question is not an attribution. A wrapped line can continue with a
+    // negation, so only punctuation or the end of the snippet ends the claim.
+    let terminator = after
+        .find(['。', '！', '？', '.', '!', '?'])
+        .unwrap_or(after.len());
+    let (ending, remainder) = after.split_at(terminator);
+    if remainder.starts_with(['？', '?'])
+        || !matches!(
+            ending.trim(),
+            "" | "です" | "である" | "となります" | "と表示されます"
+        )
+    {
+        return false;
+    }
+    let clause = compact(
+        before
+            .rsplit(['。', '！', '？', '.', '!', '?', '\n'])
+            .next()
+            .unwrap_or_default(),
+    );
+    let prefix = clause.trim_end_matches(['は', '：', ':']);
+    let Some(subject) = ["章名", "章タイトル", "章のタイトル", "チャプター名"]
+        .iter()
+        .find_map(|label| prefix.strip_suffix(label))
+    else {
+        return false;
+    };
+    let subject = subject.trim_end_matches('の');
+    let subject = subject.strip_prefix(game).unwrap_or(subject);
+    subject == edition || subject.strip_suffix('版') == Some(edition)
+}
+
 fn extract(response: &Value, source: &str, game: &str, edition: &str) -> BTreeSet<Term> {
     let rows = if source == "brave" {
         &response["web"]["results"]
@@ -391,6 +432,31 @@ fn extract(response: &Value, source: &str, game: &str, edition: &str) -> BTreeSe
         }
         let mut names: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         for hit in NAMES.captures_iter(&text) {
+            // Require the source to identify this quote as a chapter title.
+            // Guides also quote objectives or phase labels with chapter numbers.
+            let matched = hit.get(0).unwrap();
+            if let Some(quoted) = hit.get(1)
+                && let Some((shown, rest)) =
+                    crate::chapter_opening::chapter_heading(quoted.as_str())
+                && rest.starts_with(char::is_whitespace)
+                && valid_name(rest.trim())
+                && chapter_attribution(
+                    &text[..matched.start()],
+                    &text[matched.end()..],
+                    &game_key,
+                    &edition_key,
+                )
+                && let Some(number) = crate::chapter_opening::normalized_number(shown)
+            {
+                terms.insert(Term {
+                    name: rest.trim().to_owned(),
+                    chapter: Some(number),
+                    aliases: Vec::new(),
+                    context: Vec::new(),
+                    url: url.into(),
+                });
+                continue;
+            }
             if let Some(name) = hit.iter().skip(1).flatten().next() {
                 names.entry(name.as_str().trim().to_owned()).or_default();
             }
@@ -428,6 +494,7 @@ fn extract(response: &Value, source: &str, game: &str, edition: &str) -> BTreeSe
             }
             terms.insert(Term {
                 name,
+                chapter: None,
                 aliases: aliases.into_iter().collect(),
                 context,
                 url: url.into(),
@@ -453,6 +520,22 @@ impl Term {
 }
 
 impl Dictionary {
+    pub(crate) fn chapter_title(&self, number: &str) -> Option<(&str, &str)> {
+        let mut titles = self.entries.iter().filter(|term| {
+            term.context.is_empty()
+                && term
+                    .chapter
+                    .as_deref()
+                    .and_then(crate::chapter_opening::normalized_number)
+                    .as_deref()
+                    == Some(number)
+        });
+        let first = titles.next()?;
+        titles
+            .all(|other| other.name == first.name)
+            .then_some((&first.name, &first.url))
+    }
+
     /// A tie between two independently read place labels can use a documented spelling.
     pub(crate) fn contains_spelling(&self, spelling: &str) -> bool {
         let name = compact(spelling);
@@ -780,6 +863,7 @@ mod tests {
         let dictionary = Dictionary {
             entries: [Term {
                 name: "北の案内人".into(),
+                chapter: None,
                 aliases: vec!["案内人".into()],
                 context: vec!["北".into()],
                 url: "https://game.example.jp/guide".into(),
@@ -831,6 +915,7 @@ mod tests {
             edition: "移植版".into(),
             entries: [Term {
                 name: "夜明けの塔".into(),
+                chapter: None,
                 aliases: vec!["暁塔".into()],
                 context: vec![],
                 url: "https://game.example.jp/area".into(),
@@ -859,5 +944,74 @@ mod tests {
         assert_eq!(load_for("移植版", "cache"), "夜明けの塔で探索");
         assert_eq!(load_for("原作", "cache"), "暁塔で探索");
         assert_eq!(load_for("移植版", "off"), "暁塔で探索");
+    }
+
+    #[test]
+    fn chapter_titles_require_an_unambiguous_number_in_a_source_for_this_edition() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let source = "https://game.example.jp/chapters";
+        let path = dir.path().join("local.json");
+        let mut entries = vec![
+            json!({"name": "海の朝", "chapter": "〇三", "url": source}),
+            json!({"name": "秘密の道", "chapter": "3", "context": ["裏編"], "url": source}),
+            json!({"name": "夜の塔", "url": source}),
+        ];
+        let save_entries = |entries: &[Value]| {
+            fs::write(
+                &path,
+                json!([{"game":"物語","edition":"原作","entries":entries}]).to_string(),
+            )
+        };
+        save_entries(&entries)?;
+        let load_for = |edition| load("物語", edition, dir.path(), "cache");
+        let book = load_for("原作")?;
+        assert_eq!(book.chapter_title("3"), Some(("海の朝", source)));
+        assert_eq!(book.chapter_title("2"), None);
+        assert_eq!(load_for("新版")?.chapter_title("3"), None);
+        entries.push(json!({"name": "別の章名", "chapter": "３", "url": source}));
+        save_entries(&entries)?;
+        assert_eq!(load_for("原作")?.chapter_title("3"), None);
+        Ok(())
+    }
+
+    #[test]
+    fn search_keeps_chapter_names_paired_with_their_printed_number() {
+        let url = "https://game.example.jp/guide";
+        let response = json!({"results":[{"url":url,"title":"物語 原作・章の紹介",
+            "content":"原作の章名は「CHAPTER ０２　海の朝」。選択肢「CHAPTER 3 北の港」や第三章の地名「北の港」もある。"}]});
+        let dictionary = Dictionary {
+            entries: extract(&response, "command", "物語", "原作"),
+        };
+        assert_eq!(dictionary.chapter_title("2"), Some(("海の朝", url)));
+        assert_eq!(dictionary.chapter_title("3"), None);
+    }
+
+    #[test]
+    fn a_chapter_title_specific_to_another_edition_cannot_name_the_loaded_save() {
+        let url = "https://game.example.jp/guide";
+        let row = |content| json!({"results":[{"url":url,"title":"海の町 Steam版とSwitch版の違い","content":content}]});
+        for source in [
+            "Switch版限定の章名は「CHAPTER 3 北の港」。Steam版にはこの章名はありません。",
+            "Steam版の章名は「CHAPTER 3 北の港」ではありません。",
+            "Steam版の章名は「CHAPTER 3 北の港」？これはSwitch版だけの章名です。",
+            "Steam版の章名は「CHAPTER 3 北の港」です？",
+            "Steam版の章名は「CHAPTER 3 北の港」\nではありません。",
+            "章名は「CHAPTER 3 北の港」。",
+        ] {
+            let d = Dictionary {
+                entries: extract(&row(source), "command", "海の町", "Steam版"),
+            };
+            assert_eq!(d.chapter_title("3"), None, "{source}");
+        }
+        let editions =
+            row("Switch版の章名は「CHAPTER 3 北の港」。Steam版の章名は「CHAPTER 3 南の海」です。");
+        let steam = Dictionary {
+            entries: extract(&editions, "command", "海の町", "Steam版"),
+        };
+        assert_eq!(steam.chapter_title("3"), Some(("南の海", url)));
+        let unspecified = Dictionary {
+            entries: extract(&editions, "command", "海の町", ""),
+        };
+        assert_eq!(unspecified.chapter_title("3"), None);
     }
 }

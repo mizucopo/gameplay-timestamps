@@ -735,6 +735,98 @@ mod tests {
     }
 
     #[test]
+    fn phase_headings_follow_verified_chapters_and_stop_at_an_unidentified_load() -> Result<()> {
+        let mut opening = event(0, "動画開始");
+        opening.basis = "録画の先頭".into();
+        let mut load = event(11, "第2章 プレイ再開");
+        load.basis = "11 秒のロード確認後、操作画面に復帰".into();
+        let mut menu = event(31, "第8章");
+        menu.ocr = "31 第8章 セーブ選択".into();
+        let mut next = event(60, "第三章「海へ」");
+        next.seen = 68;
+        next.ocr = "68 CHAPTER 3 海へ".into();
+        let mut unknown = event(92, "プレイ再開");
+        unknown.basis = "88 秒のロード画面から暗転を挟んで操作画面に復帰".into();
+        let mut guessed = phase_card(99, "調査フェーズ");
+        guessed.heading = "第9章 調査フェーズ開始".into();
+        let mut events = vec![
+            opening,
+            load,
+            phase_card(20, "調査フェーズ"),
+            menu,
+            phase_card(41, "全体議論フェーズ"),
+            next,
+            phase_card(63, "投票フェーズ"),
+            phase_card(71, "調査フェーズ"),
+            unknown,
+            guessed,
+        ];
+        crate::chapter_opening::qualify_phases(
+            &mut events,
+            &[(11, "2".to_owned())],
+            &Default::default(),
+        );
+        let dir = tempdir()?;
+        write(dir.path(), events, Some(101))?;
+        let text = fs::read_to_string(dir.path().join("timestamps.txt"))?;
+        assert!(text.starts_with("0:00 動画開始\n0:11 第2章 プレイ再開\n"));
+        for line in [
+            "0:20 第2章 調査フェーズ開始",
+            "0:41 第2章 全体議論フェーズ開始",
+            "1:00 第三章「海へ」",
+            "1:03 投票フェーズ開始",
+            "1:11 第3章 調査フェーズ開始",
+            "1:39 調査フェーズ開始",
+        ] {
+            assert!(text.lines().any(|row| row == line), "{text}");
+        }
+        let evidence = fs::read_to_string(dir.path().join("evidence.jsonl"))?;
+        let phase: Event = serde_json::from_str(
+            evidence
+                .lines()
+                .find(|l| l.contains("第3章 調査フェーズ開始"))
+                .unwrap(),
+        )?;
+        assert_eq!(phase.screen_label.as_deref(), Some("調査フェーズ開始"));
+        assert!(phase.basis.contains("68秒"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_phase_at_the_chapter_boundary_uses_the_card_confirmed_at_that_second() {
+        let mut early = event(0, "第3章 冬の港");
+        early.ocr = early.heading.clone();
+        let mut next = event(20, "第4章 北の港");
+        next.ocr = next.heading.clone();
+        let mut rows = vec![early, phase_card(20, "調査フェーズ"), next];
+        crate::chapter_opening::qualify_phases(&mut rows, &[], &Default::default());
+        assert!(rows.iter().any(|e| e.heading == "第4章 調査フェーズ開始"));
+        assert_eq!(rows[1].heading, "第4章 北の港");
+    }
+
+    #[test]
+    fn a_chapter_with_save_in_its_title_stays_in_the_published_description() -> Result<()> {
+        let mut event = event(12, "CHAPTER 3 Save the Queen");
+        event.ocr = "12 CHAPTER 3\n12 Save the Queen".into();
+        let dir = tempdir()?;
+        write(
+            dir.path(),
+            vec![
+                phase_card(1, "調査フェーズ"),
+                event,
+                phase_card(60, "投票フェーズ"),
+            ],
+            Some(64),
+        )?;
+        let text = fs::read_to_string(dir.path().join("timestamps.txt"))?;
+        assert!(
+            text.lines()
+                .any(|line| line == "0:12 CHAPTER 3 Save the Queen")
+        );
+        Ok(())
+    }
+
+    #[test]
     fn phase_recording_keeps_the_first_loaded_play_and_independent_progress() -> Result<()> {
         let dir = tempdir()?;
         let mut opening = event(0, "動画開始");

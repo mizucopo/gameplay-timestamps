@@ -2,6 +2,7 @@ mod analyze;
 mod appearance;
 mod battle;
 mod captions;
+mod chapter_opening;
 mod chapters;
 mod completion;
 mod description;
@@ -158,7 +159,7 @@ fn generate(args: Args) -> Result<PathBuf> {
         args.inference_cache.as_deref(),
     )?;
     let mut drops = item::Drops::default();
-    let (phases, last_sample) =
+    let (mut phases, last_sample) =
         notice::supplement(&analyzer, &video, args.step, &mut scan, &mut drops)?;
     speech::supplement(&analyzer, &video, &subtitles, &mut scan)?;
     let mut events = scan.events;
@@ -182,8 +183,17 @@ fn generate(args: Args) -> Result<PathBuf> {
     description::confirm_progress(&mut events, &analyzer, &video)?;
     item::supplement(&mut events, &analyzer, &video, drops)?;
     completion::reconcile(&mut events, &analyzer, &video)?;
+    let chapter_candidates = std::mem::take(&mut phases.chapters);
     let phases_complete = phase::supplement(&mut events, &analyzer, &video, args.step, phases)?;
-    let coverage = last_sample.filter(|_| scan.complete && phases_complete);
+    let chapters_complete = chapter_opening::supplement(
+        &mut events,
+        &analyzer,
+        &video,
+        args.step,
+        &chapter_candidates,
+        &dictionary,
+    )?;
+    let coverage = last_sample.filter(|_| scan.complete && phases_complete && chapters_complete);
     description::write(work.path(), events, coverage)?;
     fs::rename(work.path(), &output).context("結果の出力先を確定できません")?;
     Ok(output)
