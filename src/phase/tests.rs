@@ -18,6 +18,9 @@ fn distinguishes_the_card_from_choices_tallies_and_a_name_in_other_evidence() {
     for text in [
         "調査フェーズを終了し、全体議論フェーズへ進みますか？",
         "投票フェーズ\n開始\nはい\nいいえ",
+        "調査フェーズ\n開始\nはい　いいえ",
+        "調査フェーズ\n開始\n▶ はい ／ いいえ",
+        "投票フェーズ\n開始\n- 投票する\n- キャンセル",
         "この人物に投票しますか？\n投票結果\n確定",
         "投票結果\n発表",
         "投票結果\n開票開始",
@@ -26,6 +29,7 @@ fn distinguishes_the_card_from_choices_tallies_and_a_name_in_other_evidence() {
     ] {
         assert!(!reading(text).is_some_and(|r| r.complete), "{text}");
     }
+    assert!(reading("調査フェーズ\n開始\nはい、始めましょう").is_some_and(|r| r.complete));
     let mut row = event(52, "投票結果確定");
     row.screen_label = Some(row.heading.clone());
     row.ocr = "51 投票結果\n52 確定".into();
@@ -47,6 +51,7 @@ fn missing_phases_get_their_own_source_images_and_later_showings() -> Result<()>
         "drawbox=c=red:t=fill:enable='between(t,3,4)+between(t,16,24)'",
         "drawbox=c=lime:t=fill:enable='eq(t,6)'",
         "drawbox=c=cyan:t=fill:enable='eq(t,8)'",
+        "drawbox=c=yellow:y=48:h=6:t=fill:enable='eq(t,8)'",
         "drawbox=c=blue:t=fill:enable='eq(t,11)'",
     ];
     assert!(
@@ -73,7 +78,7 @@ fn missing_phases_get_their_own_source_images_and_later_showings() -> Result<()>
 import subprocess, sys
 pixels = subprocess.check_output(["ffmpeg", "-v", "error", "-i", "pipe:0", "-vf", "scale=30:16", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"], input=sys.stdin.buffer.read())
 colors = {(r > 128, g > 128, b > 128) for r, g, b in zip(pixels[::3], pixels[1::3], pixels[2::3])}
-for color, text in [((1, 0, 0), "探索フェーズ\n開始"), ((0, 1, 0), "投票結果\n発表"), ((0, 1, 1), "投票フェーズ\n開始\n進みますか？"), ((0, 0, 1), "投票結果\n確定")]:
+for color, text in [((1, 0, 0), "探索フェーズ\n開始"), ((0, 1, 0), "投票結果\n発表"), ((0, 1, 1), "投票フェーズ\n開始"), ((1, 1, 0), "▶ はい　いいえ"), ((0, 0, 1), "投票結果\n確定")]:
     if color in colors:
         print(text)
 "#,

@@ -46,12 +46,24 @@ fn clue(text: &str) -> bool {
 fn operation(text: &str) -> bool {
     text.lines().any(|line| {
         let line = compact(line);
+        // Buttons can share an OCR line or carry a cursor and separators.
+        // Match the whole label so the same words in dialogue remain usable.
+        let label: String = line.chars().filter(|c| c.is_alphanumeric()).collect();
         line.contains(['？', '?'])
             || line.ends_with("ますか")
             || line.contains("してください")
             || matches!(
-                line.as_str(),
-                "はい" | "いいえ" | "発表" | "開票" | "開票開始" | "集計中" | "終了"
+                label.as_str(),
+                "はい"
+                    | "いいえ"
+                    | "はいいいえ"
+                    | "いいえはい"
+                    | "キャンセル"
+                    | "発表"
+                    | "開票"
+                    | "開票開始"
+                    | "集計中"
+                    | "終了"
             )
     })
 }

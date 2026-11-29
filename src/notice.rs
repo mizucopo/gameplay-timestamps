@@ -477,7 +477,7 @@ pub fn supplement(
                 }
                 Err(error) => {
                     eprintln!("依頼通知を再読できません ({error})");
-                    return Ok((phases, last_sample));
+                    return Ok((phases, None));
                 }
             }
         }
@@ -606,13 +606,14 @@ if any(b > 150 and b > r + 60 for r, g, b in zip(pixels[::3], pixels[1::3], pixe
             cursor_seconds: BTreeSet::new(),
             complete: true,
         };
-        supplement(
+        let (_, coverage) = supplement(
             &analyzer,
             &video,
             1,
             &mut scan,
             &mut crate::item::Drops::default(),
         )?;
+        assert_eq!(coverage, Some(21));
         let card = scan.events.last().unwrap();
         assert_eq!(
             (card.start, card.seen, card.heading.as_str()),
@@ -623,6 +624,34 @@ if any(b > 150 and b > r + 60 for r, g, b in zip(pixels[::3], pixels[1::3], pixe
         // verify the spelling on a second source picture.
         assert!(card.screen_label.is_none());
         assert_eq!(scan.events[1].heading, "石碑を発見");
+
+        // Complete sheets can nominate these seconds even if the OCR then
+        // fails on an individual notice. Keep the ordinary candidates.
+        fs::write(
+            &adapter,
+            r#"#!/usr/bin/env python3
+from pathlib import Path
+import subprocess, sys
+width = subprocess.check_output(["ffprobe", "-v", "error", "-select_streams", "v:0",
+    "-show_entries", "stream=width", "-of", "csv=p=0", "-i", "pipe:0"],
+    input=sys.stdin.buffer.read())
+if int(width) < 100:
+    Path(__file__).with_suffix(".single").touch()
+    sys.exit(1)
+print("クエスト完了\n北の渡し")
+"#,
+        )?;
+        scan.events.truncate(2);
+        let (_, coverage) = supplement(
+            &analyzer,
+            &video,
+            1,
+            &mut scan,
+            &mut crate::item::Drops::default(),
+        )?;
+        assert!(adapter.with_extension("single").exists());
+        assert_eq!(coverage, None);
+        assert_eq!(scan.events.len(), 2);
         Ok(())
     }
 
