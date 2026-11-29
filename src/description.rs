@@ -1,6 +1,7 @@
-//! Write a pasteable description and keep every confirmed item when it overflows.
+//! Select chapters for the pasteable description and archive the full evidence.
 mod browsing;
 mod progress;
+mod structure;
 
 pub(crate) use progress::confirm as confirm_progress;
 
@@ -549,7 +550,7 @@ fn select(events: &mut [Event]) -> Vec<bool> {
             if turn {
                 last_turn = Some((event.heading.as_str(), event.seen));
             }
-            let priority = if proof.is_some() {
+            let priority = if proof.is_some() || structure::boundary(event).is_some() {
                 3
             } else {
                 editor::chapter_priority(event)
@@ -634,35 +635,45 @@ fn select(events: &mut [Event]) -> Vec<bool> {
     keep
 }
 
-pub fn write(dir: &Path, mut events: Vec<Event>) -> Result<()> {
+fn generic_opening(e: &Event) -> bool {
+    e.start == 0 && e.heading == "動画開始" && e.basis == "録画の先頭"
+}
+
+pub fn write(dir: &Path, events: Vec<Event>, last_sample: Option<u64>) -> Result<()> {
+    let milestones = last_sample.and_then(|end| structure::milestones(&events, end));
+    let mut rows: Vec<_> = events
+        .into_iter()
+        .enumerate()
+        .map(|(i, event)| {
+            let publish =
+                milestones.as_ref().is_none_or(|m| m[i]) && !browsing::browsing_only(&event);
+            (event, publish)
+        })
+        .collect();
     // A heading at zero can replace the generic opening only if it will
     // actually be published. Its later proof may have moved it away from zero.
-    if events
+    if rows
         .iter()
-        .any(|e| e.start == 0 && e.heading != "動画開始" && !browsing::browsing_only(e))
+        .any(|(e, publish)| *publish && e.start == 0 && e.heading != "動画開始")
     {
-        events.retain(|e| !(e.start == 0 && e.heading == "動画開始" && e.basis == "録画の先頭"));
+        rows.retain(|(e, _)| !generic_opening(e));
     }
-    let full_count = events.len();
-    let publish: Vec<_> = events.iter().map(|e| !browsing::browsing_only(e)).collect();
-    let overflow = events
+    let full_count = rows.len();
+    let overflow = rows
         .iter()
-        .zip(&publish)
-        .filter(|(_, keep)| **keep)
+        .filter(|(_, keep)| *keep)
         .map(|(e, _)| line_cost(e))
         .sum::<usize>()
         > LIMIT;
-    if publish.contains(&false)
-        || overflow
-        || events
+    if overflow
+        || rows
             .iter()
-            .any(|event| event.heading.contains(['<', '>']))
+            .any(|(e, keep)| !keep || e.heading.contains(['<', '>']))
     {
-        write_pair(dir, "-full", &events)?;
+        write_pair(dir, "-full", rows.iter().map(|(e, _)| e))?;
     }
-    let mut events: Vec<_> = events
+    let mut events: Vec<_> = rows
         .into_iter()
-        .zip(publish)
         .filter_map(|(e, keep)| keep.then_some(e))
         .collect();
     for event in &mut events {
@@ -712,6 +723,181 @@ mod tests {
         }
     }
 
+    fn phase_card(start: u64, subject: &str) -> Event {
+        let heading = format!("{subject}開始");
+        let seen = start + 1;
+        let mut card = event(start, &heading);
+        card.seen = seen;
+        card.screen_label = Some(heading);
+        card.evidence_image = format!("frames/{seen:08}.jpg");
+        card.ocr = format!("{start} {subject}\n{seen} {subject}\n{seen} 開始");
+        card
+    }
+
+    #[test]
+    fn phase_recording_keeps_the_first_loaded_play_and_independent_progress() -> Result<()> {
+        let dir = tempdir()?;
+        let mut opening = event(0, "動画開始");
+        opening.basis = "録画の先頭".into();
+        let mut load = event(12, "プレイ再開");
+        load.basis = "8 秒のロード画面から暗転を挟んで操作画面に復帰".into();
+        let mut reload = event(20, "プレイ再開");
+        reload.basis = "17 秒のロード画面から暗転を挟んで操作画面に復帰".into();
+        let mut choice = event(29, "交渉フェーズ開始");
+        choice.ocr = "29 次の交渉フェーズへ進みますか？".into();
+        let mut item = event(122, "「青い貝殻」を入手");
+        item.screen_label = Some("青い貝殻".into());
+        item.ocr = "121 青い貝殻を手に入れた\n122 青い貝殻を手に入れた".into();
+        let mut quest = event(150, "クエスト「岬の灯」完了");
+        quest.ocr = "149 岬の灯\n150 クエスト完了\n150 岬の灯".into();
+        let rows = vec![
+            opening,
+            event(0, "古い写真が映る"),
+            event(4, "ゲームを再開しますか"),
+            load,
+            reload,
+            phase_card(28, "探索フェーズ"),
+            choice,
+            event(65, "帽子の色を尋ねる"),
+            event(68, "帽子の色を尋ねる"),
+            item,
+            quest,
+            phase_card(168, "交渉フェーズ"),
+            phase_card(200, "探索フェーズ"),
+            event(208, "帽子の色を尋ねる"),
+        ];
+        let original = rows
+            .iter()
+            .map(serde_json::to_value)
+            .collect::<Result<Vec<_>, _>>()?;
+        write(dir.path(), rows, Some(220))?;
+        assert_eq!(
+            fs::read_to_string(dir.path().join("timestamps.txt"))?,
+            concat!(
+                "0:00 動画開始\n0:12 プレイ再開\n0:28 探索フェーズ開始\n",
+                "2:02 「青い貝殻」を入手\n2:30 クエスト「岬の灯」完了\n",
+                "2:48 交渉フェーズ開始\n3:20 探索フェーズ開始\n"
+            )
+        );
+        let archived = fs::read_to_string(dir.path().join("evidence-full.jsonl"))?;
+        assert_eq!(
+            archived
+                .lines()
+                .map(serde_json::from_str::<serde_json::Value>)
+                .collect::<Result<Vec<_>, _>>()?,
+            original
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_short_minigame_or_a_single_repeated_card_keeps_ordinary_highlights() {
+        let mut rows = [
+            event(0, "録画開始"),
+            phase_card(110, "探索フェーズ"),
+            event(116, "船乗りから行き先を聞く"),
+            phase_card(123, "交渉フェーズ"),
+            event(400, "岬の宿に着く"),
+        ];
+        assert!(structure::milestones(&rows, 401).is_none());
+        rows[3] = phase_card(390, "探索フェーズ");
+        assert!(structure::milestones(&rows, 401).is_none());
+        rows[3] = phase_card(110, "交渉フェーズ");
+        assert!(structure::milestones(&rows[..4], 120).is_none());
+    }
+
+    #[test]
+    fn a_quiet_tail_or_incomplete_sweep_preserves_the_ordinary_description() -> Result<()> {
+        for last_sample in [Some(1400), None] {
+            let dir = tempdir()?;
+            let rows = vec![
+                event(0, "録画開始"),
+                phase_card(45, "探索フェーズ"),
+                event(270, "渡し守から橋の噂を聞く"),
+                phase_card(420, "交渉フェーズ"),
+            ];
+            write(dir.path(), rows, last_sample)?;
+            let paste = fs::read_to_string(dir.path().join("timestamps.txt"))?;
+            assert!(paste.contains("4:30 渡し守から橋の噂を聞く\n"));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn only_a_matching_chapter_title_replaces_the_generic_opening() -> Result<()> {
+        let dir = tempdir()?;
+        let mut opening = event(0, "動画開始");
+        opening.basis = "録画の先頭".into();
+        let mut first = event(0, "第三章「霧の港」");
+        first.ocr = "0 CHAPTER 3\n0 霧の港".into();
+        let mut held = event(1, "第０３章「霧の港」");
+        held.ocr = "1 第三章 霧の港".into();
+        let mut menu = event(14, "第3章");
+        menu.ocr = "14 CHAPTER 3\n14 CHAPTER 4\n14 決定".into();
+        let mut wrong = event(18, "第3章「渡り鳥」");
+        wrong.ocr = "18 CHAPTER 3 灯台\n19 CHAPTER 3 渡り鳥".into();
+        let mut next = event(80, "第百二十三章「渡り鳥」");
+        next.ocr = "80 CHAPTER １２３ 渡り鳥".into();
+        write(
+            dir.path(),
+            vec![
+                opening,
+                first,
+                held,
+                menu,
+                wrong,
+                next,
+                event(90, "道を歩く"),
+            ],
+            Some(95),
+        )?;
+        assert_eq!(
+            fs::read_to_string(dir.path().join("timestamps.txt"))?,
+            "0:00 第三章「霧の港」\n1:20 第百二十三章「渡り鳥」\n"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn the_same_chapter_in_different_numerals_does_not_hide_ordinary_scenes() -> Result<()> {
+        let dir = tempdir()?;
+        let mut first = event(0, "第二十章");
+        first.ocr = "0 第二十章".into();
+        let mut again = event(80, "第２０章");
+        again.ocr = "80 第２０章".into();
+        write(
+            dir.path(),
+            vec![first, event(45, "船に乗る"), again],
+            Some(90),
+        )?;
+        assert!(fs::read_to_string(dir.path().join("timestamps.txt"))?.contains("0:45 船に乗る\n"));
+        Ok(())
+    }
+
+    #[test]
+    fn overflowing_phase_cards_keep_the_last_card_without_filling_from_the_archive() -> Result<()> {
+        let dir = tempdir()?;
+        let mut opening = event(0, "動画開始");
+        opening.basis = "録画の先頭".into();
+        let mut rows = vec![opening];
+        for i in 1..=240 {
+            let subject = if i % 2 == 0 {
+                "探索フェーズ"
+            } else {
+                "交渉フェーズ"
+            };
+            rows.push(phase_card(i * 4, subject));
+        }
+        rows.push(event(970, "道を歩く"));
+        write(dir.path(), rows, Some(1000))?;
+        let paste = fs::read_to_string(dir.path().join("timestamps.txt"))?;
+        assert!(text_cost(&paste) <= LIMIT && paste.lines().count() < 241);
+        assert!(paste.starts_with("0:00 動画開始\n"));
+        assert!(paste.ends_with("16:00 探索フェーズ開始\n"));
+        assert!(!paste.contains("道を歩く"));
+        Ok(())
+    }
+
     #[test]
     fn a_short_recording_keeps_the_opening_and_archives_passive_pages() -> Result<()> {
         let dir = tempdir()?;
@@ -731,6 +917,7 @@ mod tests {
                 event(5, "守衛から鍵を受け取る"),
                 guide(9),
             ],
+            Some(10),
         )?;
         assert_eq!(
             fs::read_to_string(dir.path().join("timestamps.txt"))?,
@@ -827,7 +1014,7 @@ mod tests {
         );
         let cost: usize = [0, 1, 2, 3, 5].iter().map(|&i| line_cost(&rows[i])).sum();
         rows[0].heading.push_str(&"a".repeat(LIMIT - cost));
-        write(dir.path(), rows)?;
+        write(dir.path(), rows, Some(16))?;
         let paste = fs::read_to_string(dir.path().join("timestamps.txt"))?;
         let chapters: Vec<_> = paste.lines().skip(1).collect();
         assert_eq!(
@@ -961,7 +1148,7 @@ mod tests {
             rows[3].basis = "画面に鍵の詳細が選択されたと表示".into();
             rows[3].ocr =
                 format!("160 {tabs} {receipt}\n161 {tabs} 鍵を探す 追跡開始\n162 {tabs} 追跡開始");
-            write(dir.path(), rows)?;
+            write(dir.path(), rows, None)?;
             let paste = fs::read_to_string(dir.path().join("timestamps.txt"))?;
             assert!(text_cost(&paste) < LIMIT - 100);
             assert!(paste.ends_with(&format!("2:40 {heading}\n")));
@@ -981,7 +1168,7 @@ mod tests {
         assert_eq!(line_cost(&first), LIMIT - 1);
         let heading = format!("{heading}!");
         assert_eq!(line_cost(&event(0, &heading)), LIMIT);
-        write(exact.path(), vec![event(0, &heading)])?;
+        write(exact.path(), vec![event(0, &heading)], None)?;
         let normalized = heading.replace("<2>", "＜2＞");
         assert_eq!(
             fs::read_to_string(exact.path().join("timestamps.txt"))?,
@@ -1010,6 +1197,7 @@ mod tests {
         write(
             dir.path(),
             vec![event(0, &heading), event(1, &large_cluster)],
+            None,
         )?;
         let paste = fs::read_to_string(dir.path().join("timestamps.txt"))?;
         assert_eq!(paste, format!("0:00 {prefix}…\n0:01 場面の記録\n"));
@@ -1027,7 +1215,7 @@ mod tests {
             e.heading.push_str(&"長".repeat(1800));
             assert!(line_cost(e) < LIMIT);
         }
-        write(dir.path(), ends.into())?;
+        write(dir.path(), ends.into(), None)?;
         let paste = fs::read_to_string(dir.path().join("timestamps.txt"))?;
         let full = fs::read_to_string(dir.path().join("timestamps-full.txt"))?;
         assert_eq!(paste.lines().count(), 2);
@@ -1181,7 +1369,7 @@ mod tests {
             .map(serde_json::to_value)
             .collect::<Result<_, _>>()?;
         let dir = tempdir()?;
-        write(dir.path(), rows)?;
+        write(dir.path(), rows, None)?;
         for (suffix, expected) in [("", expected.as_slice()), ("-full", all.as_slice())] {
             let file = fs::read_to_string(dir.path().join(format!("evidence{suffix}.jsonl")))?;
             let actual: Vec<serde_json::Value> = file
@@ -1220,7 +1408,7 @@ mod tests {
         place.basis = "場面が切り替わり、砦の入口が映る".into();
         events.splice(1..1, [event(69, "プレイ再開"), place]);
         let dir = tempdir()?;
-        write(dir.path(), events)?;
+        write(dir.path(), events, None)?;
         let paste = fs::read_to_string(dir.path().join("timestamps.txt"))?;
         let raw = fs::read_to_string(dir.path().join("timestamps-full.txt"))?;
         assert_eq!(raw.lines().count(), 302);
