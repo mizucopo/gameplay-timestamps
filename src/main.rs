@@ -1,9 +1,12 @@
 mod analyze;
+mod appearance;
 mod battle;
 mod captions;
+mod chapters;
 mod description;
 mod dictionary;
 mod editor;
+mod evidence;
 mod location;
 mod map;
 mod media;
@@ -164,6 +167,9 @@ fn generate(args: Args) -> Result<PathBuf> {
         &opponent_claims,
     );
     onset::refine(&mut events, &analyzer, &video, &subtitles);
+    appearance::verify(&mut events, &analyzer, &video)?;
+    chapters::consolidate(&mut events);
+    chapters::save_report_proofs(&mut events, &video, work.path())?;
     // Keep the source opening until every later proof has had a chance to move
     // a provisional event away from zero. A meaningful zero-second event can
     // now stand in for the generic opening.

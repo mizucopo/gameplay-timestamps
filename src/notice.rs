@@ -58,6 +58,27 @@ fn status(text: &str) -> Option<Status> {
         .find_map(|&(header, noun, phase)| (key == header).then_some(Status { noun, phase }))
 }
 
+/// Read the title and phase back from a named notification's sighting and
+/// corroborating source second. A quest name in a persistent HUD is insufficient.
+pub(crate) fn confirmed_notice(event: &Event) -> Option<(&str, &str)> {
+    let (kind, quoted) = event.heading.split_once('「')?;
+    let (title, phase) = quoted.rsplit_once('」')?;
+    let mut header = false;
+    let mut paired = false;
+    let mut corroborated = false;
+    for (second, text) in crate::evidence::timed_lines(event.seen, &event.ocr) {
+        let text = text.trim();
+        if text == title && !title.is_empty() {
+            paired |= second == event.seen && header;
+            corroborated |= second != event.seen
+                && (event.start.saturating_sub(3)..=event.seen.saturating_add(3)).contains(&second);
+        }
+        header = second == event.seen
+            && status(text).is_some_and(|s| (s.noun, s.phase) == (kind, phase));
+    }
+    (paired && corroborated).then_some((title, phase))
+}
+
 fn clue(text: &str) -> bool {
     let key = compact(text);
     HEADERS.iter().any(|(header, _, _)| key.contains(header)) || key.contains("クエスト追跡")
@@ -486,6 +507,20 @@ mod tests {
             screen_label: None,
             ocr: String::new(),
         }
+    }
+
+    #[test]
+    fn selected_phase_requires_the_header_and_title_together_at_the_proof_second() {
+        let mut e = event(11, 19, "クエスト「完了の証・2」完了");
+        e.ocr = "19 QUEST CLEAR\n完了の証・2\n11 完了の証・2".into();
+        assert_eq!(confirmed_notice(&e), Some(("完了の証・2", "完了")));
+        e.heading = "クエスト「完了の証・2」開始".into();
+        assert!(confirmed_notice(&e).is_none());
+        e.heading = "クエスト「完了の証・2」完了".into();
+        e.ocr = "18 QUEST CLEAR\n19 完了の証・2\n20 完了の証・2".into();
+        assert!(confirmed_notice(&e).is_none());
+        e.ocr = "19 QUEST CLEAR\n19 完了の証・2\n19 完了の証・2".into();
+        assert!(confirmed_notice(&e).is_none());
     }
 
     #[cfg(unix)]
