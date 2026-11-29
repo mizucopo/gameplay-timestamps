@@ -2,7 +2,6 @@
 use std::{collections::BTreeSet, path::Path, sync::LazyLock};
 
 use anyhow::Result;
-
 use regex::Regex;
 
 use crate::{
@@ -52,15 +51,20 @@ fn collection(heading: &str) -> Option<(&str, &str)> {
     (!name.is_empty() && !item.is_empty()).then_some((name, item))
 }
 
-fn counter(line: &str, item: &str) -> Option<(u32, u32)> {
-    static FRACTION: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"([0-9]+)\s*[/／]\s*([0-9]+)").unwrap());
-    let (_, tail) = line.split_once(item)?;
-    if !tail.contains("回収") && !tail.contains("入手") {
-        return None;
-    }
+fn counter_after_item(tail: &str) -> Option<((u32, u32), &str)> {
+    static FRACTION: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^\s*(?:を(?:回収|入手)する|の(?:回収|入手))\s*[（(［\[]?\s*([0-9]+)\s*[/／]\s*([0-9]+)\s*[)）］\]]?").unwrap()
+    });
     let count = FRACTION.captures(tail)?;
-    Some((count[1].parse().ok()?, count[2].parse().ok()?))
+    Some((
+        (count[1].parse().ok()?, count[2].parse().ok()?),
+        &tail[count.get(0)?.end()..],
+    ))
+}
+
+fn counter(line: &str, item: &str) -> Option<(u32, u32)> {
+    let (_, tail) = line.split_once(item)?;
+    counter_after_item(tail).map(|(value, _)| value)
 }
 
 fn observed_counter(e: &Event, item: &str) -> Option<((u32, u32), bool)> {
@@ -75,32 +79,43 @@ fn observed_counter(e: &Event, item: &str) -> Option<((u32, u32), bool)> {
     Some((current, changed))
 }
 
-fn earned(e: &Event, item: &str) -> bool {
-    let actual = |words: &str| {
-        words.split_once(item).is_some_and(|(before, after)| {
-            let after = after.trim_start_matches(['「', '」', '『', '』', '：', ':', ' ']);
-            [
-                "を回収した",
-                "を回収しました",
-                "回収完了",
-                "を入手した",
-                "を入手しました",
-                "を獲得した",
-                "を受け取った",
-                "を拾い上げ",
-            ]
-            .iter()
-            .any(|w| after.starts_with(w))
-                || ["取得通知", "入手通知", "獲得演出"].iter().any(|word| {
-                    before
-                        .split(['、', '。', '\n'])
-                        .next_back()
-                        .is_some_and(|part| part.contains(word))
-                        || after.starts_with(&format!("の{word}"))
-                })
+// Only an unchanged, incomplete counter is evidence of a standing objective.
+// Other statements about the same item can be an acquisition in any wording.
+fn standing_goal(e: &Event, name: &str, item: &str) -> bool {
+    let Some(((done, total), false)) = observed_counter(e, item) else {
+        return false;
+    };
+    let talk = format!("{name}に話しかける");
+    let only_goal = |line: &str| {
+        line.split_once(item).is_some_and(|(prefix, tail)| {
+            let prefix = prefix.trim().trim_end_matches('ー');
+            (prefix.is_empty() || prefix == talk)
+                && counter_after_item(tail)
+                    .is_some_and(|(value, rest)| value == (done, total) && rest.trim().is_empty())
         })
     };
-    actual(&e.basis) || timed_lines(e.seen, &e.ocr).any(|(t, words)| t == e.seen && actual(words))
+    done < total
+        && proof_lines(e, e.seen).all(only_goal)
+        && timed_lines(e.seen, &e.ocr).any(|(t, line)| t.abs_diff(e.seen) == 1 && only_goal(line))
+}
+
+fn proof_lines(e: &Event, second: u64) -> impl Iterator<Item = &str> {
+    timed_lines(e.seen, &e.ocr)
+        .filter(move |(t, _)| *t == second)
+        .map(|(_, line)| line.trim())
+        .filter(|s| !s.is_empty())
+}
+
+fn separate_item_evidence(e: &Event, item: &str) -> bool {
+    // An item mentioned outside the counter may be a real pickup; the
+    // conversation alone cannot disprove it. Keep its original wording/proof.
+    e.basis
+        .split(['。', '、', '\n'])
+        .chain(proof_lines(e, e.seen))
+        .any(|line| {
+            line.match_indices(item)
+                .any(|(i, _)| counter_after_item(&line[i + item.len()..]).is_none())
+        })
 }
 
 fn self_introduction(e: &Event) -> Option<(&str, &str)> {
@@ -109,33 +124,26 @@ fn self_introduction(e: &Event) -> Option<(&str, &str)> {
         .split_once("との対話")
         .or_else(|| e.heading.split_once("との会話"))?;
     named_pair(e, name)?;
-    for (t, line) in timed_lines(e.seen, &e.ocr) {
-        if t != e.seen {
-            continue;
-        }
-        // A subtitle can be the next line beneath its speaker label.
-        let words = named_line(line, name)
-            .unwrap_or(line)
-            .trim_matches(['「', '」', '『', '』', '。', '！', '!']);
-        let Some(before) = ["です", "だ", "と申します", "といいます"]
+    let words = subtitle(proof_lines(e, e.seen), name)?
+        .trim_matches(['「', '」', '『', '』', '。', '！', '!']);
+    let before = ["です", "だ", "と申します", "といいます"]
+        .iter()
+        .find_map(|end| words.strip_suffix(end))?
+        .strip_suffix(name)?;
+    let first_person = ["私は", "僕は", "俺は", "名前は", "名は"]
+        .iter()
+        .any(|s| before.ends_with(s));
+    let role = before.ends_with('の')
+        && ["を任され", "を務め", "を預か", "に仕え", "に所属"]
             .iter()
-            .find_map(|end| words.strip_suffix(end))
-            .and_then(|s| s.strip_suffix(name))
-        else {
-            continue;
-        };
-        if ["私は", "僕は", "俺は", "名前は", "名は"]
-            .iter()
-            .any(|s| before.ends_with(s))
-            || before.ends_with('の')
-                && ["を任され", "を務め", "を預か", "に仕え", "に所属"]
-                    .iter()
-                    .any(|s| before.contains(s))
-        {
-            return Some((name, words));
-        }
-    }
-    None
+            .any(|s| before.contains(s));
+    (first_person || role).then_some((name, words))
+}
+
+fn possible_label(s: &str) -> bool {
+    (2..=16).contains(&s.chars().count())
+        && s.chars()
+            .all(|c| matches!(c,'ァ'..='ヺ'|'ー'|'一'..='龯') || c.is_ascii_alphabetic())
 }
 
 fn subtitle<'a>(lines: impl Iterator<Item = &'a str>, name: &str) -> Option<&'a str> {
@@ -145,7 +153,14 @@ fn subtitle<'a>(lines: impl Iterator<Item = &'a str>, name: &str) -> Option<&'a 
             continue;
         };
         let words = if rest.is_empty() {
-            lines.peek().copied().unwrap_or_default()
+            let next = lines.peek().copied().unwrap_or_default();
+            if next
+                .split_once(char::is_whitespace)
+                .is_some_and(|(label, _)| possible_label(label))
+            {
+                continue;
+            }
+            next
         } else {
             rest
         };
@@ -158,19 +173,13 @@ fn subtitle<'a>(lines: impl Iterator<Item = &'a str>, name: &str) -> Option<&'a 
     None
 }
 
-fn different_speaker<'a>(lines: impl Iterator<Item = &'a str>, name: &str) -> bool {
-    let mut prior = "";
-    for text in lines.map(str::trim) {
-        if (2..=16).contains(&prior.chars().count())
-            && prior.chars().all(char::is_alphabetic)
-            && prior != name
-            && text.chars().any(|c| ('ぁ'..='ん').contains(&c))
-        {
-            return true;
-        }
-        prior = text;
-    }
-    false
+// A free-standing Japanese sentence fragment is not a speaker label. When
+// rejecting a nomination, the same alternative label must recur on a second frame.
+fn other_label<'a>(mut lines: impl Iterator<Item = &'a str>, name: &str) -> Option<&'a str> {
+    let label = lines.next()?.trim();
+    let words = lines.next()?.trim();
+    (possible_label(label) && label != name && words.chars().any(|c| ('ぁ'..='ん').contains(&c)))
+        .then_some(label)
 }
 
 pub(crate) fn qualify(events: &mut Vec<Event>, a: &Analyzer<'_>, video: &Path) -> Result<()> {
@@ -196,7 +205,7 @@ pub(crate) fn qualify(events: &mut Vec<Event>, a: &Analyzer<'_>, video: &Path) -
                 let proof = speech::save_replacement(a.dir, e, &frame)?;
                 return Ok(Some((second, words.to_owned(), proof)));
             }
-            if different_speaker(text.lines(), name) {
+            if other_label(text.lines(), name).is_some() {
                 break;
             }
         }
@@ -208,28 +217,45 @@ fn qualify_with(
     events: &mut Vec<Event>,
     mut next_line: impl FnMut(&Event, &str) -> Result<Option<(u64, String, String)>>,
 ) -> Result<()> {
+    let goals: Vec<_> = events
+        .iter()
+        .filter_map(|e| {
+            let (name, item) = collection(&e.heading)?;
+            standing_goal(e, name, item).then(|| (e.seen, name.to_owned(), item.to_owned()))
+        })
+        .collect();
     let mut meetings = Vec::new();
     for e in &mut *events {
         if e.screen_label.is_some() {
             continue;
         }
         if let Some((name, words)) = self_introduction(e) {
-            let heading = format!("{name}が名乗る");
+            // Naming oneself corroborates the conversation, not the outcome of
+            // another action in the same heading (for example receiving a gift).
+            let heading = ["との会話", "との対話"]
+                .iter()
+                .any(|suffix| e.heading.strip_suffix(suffix) == Some(name))
+                .then(|| format!("{name}が名乗る"));
             let basis = format!(
                 "{}秒の話者欄「{name}」と本人の台詞「{words}」を確認",
                 e.seen
             );
             e.screen_label = Some(name.to_owned());
-            e.heading = heading;
-            e.basis = basis;
+            if let Some(heading) = heading {
+                e.heading = heading;
+            }
+            e.basis.push_str(&format!("。{basis}"));
             continue;
         }
         let Some((name, item)) = collection(&e.heading) else {
             continue;
         };
         if named_pair(e, name).is_none()
-            || earned(e, item)
-            || observed_counter(e, item).is_some_and(|(_, changed)| changed)
+            || !goals
+                .iter()
+                .any(|(t, who, goal)| t.abs_diff(e.seen) <= 180 && who == name && goal == item)
+            || e.basis.contains(item)
+            || proof_lines(e, e.seen).any(|text| text.contains(item))
         {
             continue;
         }
@@ -279,43 +305,28 @@ fn qualify_with(
         if !local {
             return true;
         }
-        if earned(e, item) {
-            if named_pair(e, name).is_none() {
-                e.heading = format!("{item}を回収");
-            }
+        // A single readable label suffices to keep a possible encounter, even
+        // when the stronger evidence needed to rename it is missing.
+        if proof_lines(e, e.seen).any(|line| named_line(line, name).is_some())
+            || separate_item_evidence(e, item)
+        {
             return true;
         }
-        if let Some(((done, total), changed)) = observed_counter(e, item) {
-            if changed {
-                if named_pair(e, name).is_none() {
-                    e.heading = format!("{item}の回収が{done}/{total}に進む");
-                }
-                return true;
-            }
-            if done < total
-                && timed_lines(e.seen, &e.ocr)
-                    .filter(|(t, _)| *t == e.seen)
-                    .all(|(_, line)| {
-                        let line = line.trim();
-                        line.is_empty()
-                            || line.split_once(item).is_some_and(|(prefix, _)| {
-                                let prefix = prefix.trim().trim_end_matches('ー');
-                                prefix.is_empty() || prefix == format!("{name}に話しかける")
-                            })
-                    })
-                && timed_lines(e.seen, &e.ocr).any(|(t, line)| {
-                    t.abs_diff(e.seen) == 1 && counter(line, item) == Some((done, total))
-                })
-            {
-                return false;
-            }
+        if let Some(((done, total), true)) = observed_counter(e, item) {
+            e.heading = format!("{item}の回収が{done}/{total}に進む");
+            return true;
         }
-        // A different speaker's labeled subtitle does not establish this
-        // nominated meeting. An ambiguous frame leaves the observation intact.
-        let proof = timed_lines(e.seen, &e.ocr)
-            .filter(|(t, _)| *t == e.seen)
-            .map(|(_, s)| s);
-        !(speech::supplied_proof(e) && different_speaker(proof, name))
+        if standing_goal(e, name, item) {
+            return false;
+        }
+        let Some(other) = other_label(proof_lines(e, e.seen), name) else {
+            return true;
+        };
+        !(speech::supplied_proof(e)
+            && [e.seen.checked_sub(1), e.seen.checked_add(1)]
+                .into_iter()
+                .flatten()
+                .any(|t| other_label(proof_lines(e, t), name) == Some(other)))
     });
     Ok(())
 }
@@ -344,7 +355,7 @@ mod tests {
             19,
             heading,
             "船長の台詞「船は無事か？」",
-            "19 水夫\n19 船を出すぞ",
+            "19 水夫\n19 船を出すぞ\n20 水夫\n20 船を出すぞ",
         );
         mistaken.start = 3;
         mistaken.evidence_image = "frames/speech-00000019.jpg".into();
@@ -354,7 +365,7 @@ mod tests {
             row(
                 25,
                 heading,
-                "表示された通行札の目標、船長との会話",
+                "画面に「通行札を回収する（2/3）」と表示、船長との会話",
                 "25 通行札を回収する（2/3）\n26 通行札を回収する（2/3）",
             ),
             row(
@@ -391,7 +402,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             [
                 (10, "船長との会話"),
-                (30, "通行札を回収"),
+                (30, heading),
                 (38, "通行札の回収が3/3に進む"),
                 (43, "漁師が橋の修理を頼む")
             ]
@@ -416,8 +427,113 @@ mod tests {
             ),
         ];
         qualify_with(&mut rows, |_, _| Ok(None)).unwrap();
-        assert_eq!(rows[0].heading, "ハルが名乗る");
+        assert_eq!(rows[0].heading, "ハルとの対話と港の説明");
+        assert!(rows[0].basis.contains("本人の台詞"));
         assert_eq!(rows[1].heading, "ハルとの会話");
         assert_eq!(rows[1].screen_label, None);
+    }
+
+    #[test]
+    fn a_pickup_in_the_speakers_scene_survives_a_nearby_standing_objective() {
+        let heading = "船長に会って通行札を入手";
+        let received = "20 船長 よく戻った！\n20 通行札を手に入れた！\n21 船長";
+        let mixed = "27 通行札を回収する（2/3） 通行札を手に入れた！\n28 通行札を回収する（2/3）";
+        let mut rows = vec![
+            row(10, heading, "船長が話す", "10 船長 よく来たね\n11 船長"),
+            row(20, heading, "船長が話す", received),
+            row(
+                25,
+                heading,
+                "「通行札を回収する（2/3）」と表示",
+                "25 通行札を回収する（2/3）\n26 通行札を回収する（2/3）",
+            ),
+            row(27, heading, "目的と取得通知が出ている", mixed),
+        ];
+        qualify_with(&mut rows, |_, _| Ok(None)).unwrap();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0].heading, "船長との会話");
+        assert_eq!(
+            (rows[1].heading.as_str(), rows[1].ocr.as_str()),
+            (heading, received)
+        );
+        assert_eq!(
+            (rows[2].heading.as_str(), rows[2].ocr.as_str()),
+            (heading, mixed)
+        );
+    }
+
+    #[test]
+    fn a_speakers_single_label_and_wrapped_dialogue_keep_the_audio_nomination() {
+        let heading = "船長に会って通行札の回収";
+        let words = "19 船長\n19 ここへ来た理由は\n19 教えてくれるか";
+        let mut spoken = row(19, heading, "船長の台詞", words);
+        spoken.evidence_image = "frames/speech-00000019.jpg".into();
+        let mut rows = vec![
+            row(10, heading, "船長が話す", "10 船長 よく来たね\n11 船長"),
+            spoken,
+            row(
+                25,
+                heading,
+                "「通行札を回収する（2/3）」と表示",
+                "25 通行札を回収する（2/3）\n26 通行札を回収する（2/3）",
+            ),
+        ];
+        qualify_with(&mut rows, |_, _| Ok(None)).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].heading, "船長との会話");
+        assert_eq!(
+            (
+                rows[1].start,
+                rows[1].heading.as_str(),
+                rows[1].ocr.as_str()
+            ),
+            (19, heading, words)
+        );
+    }
+
+    #[test]
+    fn an_introduction_belongs_to_its_own_speaker_and_preserves_a_gift() {
+        let gift = "ハルとの会話で王冠を受け取る";
+        let mut rows = vec![
+            row(
+                10,
+                "ハルとの会話",
+                "ハルの台詞",
+                "10 ハル こんにちは\n10 役者 私はハルです。\n11 ハル おいで",
+            ),
+            row(
+                20,
+                "ハルとの会話",
+                "ハルの台詞",
+                "20 ハル\n20 役者 私はハルです。\n21 ハル おいで",
+            ),
+            row(
+                30,
+                gift,
+                "ハルの台詞と王冠の取得通知",
+                "30 ハル\n30 私はハルです。\n30 王冠を手に入れた！\n31 ハル",
+            ),
+            row(
+                40,
+                "ハルとの会話",
+                "ハルの台詞",
+                "40 ハル 私はハルです。\n41 ハル",
+            ),
+        ];
+        qualify_with(&mut rows, |_, _| Ok(None)).unwrap();
+        for e in &rows[..2] {
+            assert_eq!(
+                (
+                    e.heading.as_str(),
+                    e.basis.as_str(),
+                    e.screen_label.as_deref()
+                ),
+                ("ハルとの会話", "ハルの台詞", None)
+            );
+        }
+        assert_eq!(rows[2].heading, gift);
+        assert!(rows[2].basis.contains("王冠の取得通知"));
+        assert_eq!(rows[2].screen_label.as_deref(), Some("ハル"));
+        assert_eq!(rows[3].heading, "ハルが名乗る");
     }
 }
