@@ -3,6 +3,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::{BufWriter, Write};
+use std::ops::Bound::{Excluded, Included};
 use std::path::Path;
 
 use anyhow::Result;
@@ -198,6 +199,11 @@ fn quest_chapter_proofs(events: &[Event]) -> Vec<Option<u64>> {
             }
         }
     }
+    if sightings.is_empty() {
+        return proofs;
+    }
+    let mut by_seen: Vec<_> = events.iter().enumerate().collect();
+    by_seen.sort_unstable_by_key(|(_, event)| event.seen);
     for (recipient, mut times) in sightings {
         times.sort_unstable();
         // One continuing objective can be visible in many observations.
@@ -206,15 +212,43 @@ fn quest_chapter_proofs(events: &[Event]) -> Vec<Option<u64>> {
         for run in times.chunk_by(|a, b| {
             a == b || (b - a <= REPORT_WINDOW && changes.range((a + 1)..=*b).next().is_none())
         }) {
-            let first = events.partition_point(|e| e.start <= run[0]);
-            let end = run[run.len() - 1].saturating_add(REPORT_WINDOW);
-            if let Some((offset, proof)) = events[first..]
+            let begin = run[0];
+            let last = run[run.len() - 1];
+            let mut end = last.saturating_add(REPORT_WINDOW);
+            if let Some(next) = changes.range((Excluded(last), Included(end))).next() {
+                end = next - 1;
+            }
+            // A conversation can start before the return objective appears.
+            // Select by the first actual reply in this phase; for the same
+            // proof, keep the chapter that covers the earlier introduction.
+            let first = by_seen.partition_point(|(_, e)| e.seen.saturating_add(1) < begin);
+            let replies: Vec<_> = by_seen[first..]
                 .iter()
-                .enumerate()
-                .take_while(|(_, e)| e.start <= end)
-                .find_map(|(offset, e)| witnessed_reply(e, recipient).map(|proof| (offset, proof)))
-            {
-                proofs[first + offset] = Some(proof);
+                .copied()
+                .take_while(|(_, e)| e.seen.saturating_sub(1) <= end)
+                .filter(|(_, e)| e.start <= end)
+                .filter_map(|(i, e)| {
+                    let proof = witnessed_reply(e, recipient)?;
+                    (begin..=end)
+                        .contains(&proof)
+                        .then_some((proof, e.start, i))
+                })
+                .collect();
+            if let Some(first_reply) = replies.iter().copied().min() {
+                let (_, first_start, first_id) = first_reply;
+                // A later line of the same conversation can confirm its
+                // outcome while preserving a separately witnessed earlier
+                // introduction. The intervening reply belongs to that chapter.
+                let (proof, _, i) = replies
+                    .into_iter()
+                    .filter(|&(_, start, i)| {
+                        start <= first_start
+                            && events[i].heading == events[first_id].heading
+                            && onset::has_conversation_intro(&events[i])
+                    })
+                    .min_by_key(|&(proof, start, i)| (start, proof, i))
+                    .unwrap_or(first_reply);
+                proofs[i] = Some(proof);
             }
         }
     }
@@ -460,6 +494,67 @@ mod tests {
         assert_eq!(witnessed_reply(&row, "職人"), None);
         row.ocr = "41 職人\nスキップ\n42 職人 荷物は届いたかな？".into();
         assert_eq!(witnessed_reply(&row, "職人"), None);
+    }
+
+    #[test]
+    fn a_turn_in_can_begin_before_the_goal_if_its_reply_is_witnessed_during_that_phase() {
+        let reply = |start, seen| {
+            let mut r = event(start, "職人が修理の結果を確認");
+            r.seen = seen;
+            r.basis = "職人の台詞「直ったかな？」".into();
+            r.ocr = format!("{seen} 職人 直ったかな？");
+            r
+        };
+        for start in [98, 100] {
+            let mut rows = vec![
+                event(1, "目標の記録"),
+                reply(94, 99),  // Earlier conversation.
+                reply(95, 281), // The goal has expired by the time this reply appears.
+                reply(96, 112), // Only witnessed after the next quest starts.
+                reply(97, 106), // Earlier introduction but a later reply.
+                reply(start, 104),
+                reply(103, 104), // Same proof, less of the introduction.
+                event(109, "クエスト「西の修理」開始"),
+            ];
+            rows[0].ocr = "100 職人に報告する".into();
+            // The provisional seen second falls at the boundary, but the
+            // actual spoken line is outside it on an adjacent frame.
+            rows[1].seen = 100;
+            rows[2].seen = 280;
+            rows[7].ocr = "109 クエスト開始\n109 西の修理\n108 西の修理".into();
+            assert_eq!(
+                quest_chapter_proofs(&rows),
+                [None, None, None, None, None, Some(104), None, Some(109)]
+            );
+            for r in &mut rows[4..7] {
+                r.ocr.clear();
+            }
+            assert_eq!(
+                quest_chapter_proofs(&rows),
+                [None, None, None, None, None, None, None, Some(109)]
+            );
+            rows[7].ocr.clear();
+            rows[3].ocr.clear();
+            assert_eq!(quest_chapter_proofs(&rows), [None; 8]);
+        }
+    }
+
+    #[test]
+    fn a_mid_conversation_reply_keeps_its_already_witnessed_intro() {
+        let mut objective = event(100, "記録");
+        objective.ocr = "100 職人に報告する".into();
+        let mut intro = event(115, "職人が船員に感謝する");
+        intro.seen = 130;
+        intro.evidence_image = "frames/00000130.jpg".into();
+        intro.basis = "職人の台詞「手伝ってくれてありがとう！」".into();
+        intro.ocr = "130 職人 手伝ってくれてありがとう！".into();
+        let mut reply = event(120, "職人が船員に感謝する");
+        reply.basis = "職人の台詞「助かったよ！」".into();
+        reply.ocr = "120 職人 助かったよ！".into();
+        let mut rows = [objective, intro, reply];
+        assert_eq!(quest_chapter_proofs(&rows), [None, Some(130), None]);
+        rows[1].heading = "職人が別の調査に感謝する".into();
+        assert_eq!(quest_chapter_proofs(&rows), [None, None, Some(120)]);
     }
 
     #[test]

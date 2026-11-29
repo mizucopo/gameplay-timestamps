@@ -18,6 +18,33 @@ struct Claim<'a> {
 
 fn claim(heading: &str) -> Option<Claim<'_>> {
     let heading = heading.trim_end_matches('。');
+    // Only an unquoted, asserted predicate is eligible. Its subject is
+    // checked against the speaker separately for the broader verb 現れる.
+    if let Some((other, entrance)) = heading.rsplit_once('と')
+        && matches!(entrance, "新たな登場人物" | "新しい登場人物")
+        && !other.is_empty()
+    {
+        return Some(Claim {
+            entrance,
+            other: Some(other.to_owned()),
+        });
+    }
+    if let Some((person, predicate)) = heading.split_once('が')
+        && !person.is_empty()
+        && !heading.contains(['「', '『', '（', '“'])
+        && ["姿を現す", "姿を現した", "現れる", "現れた"]
+            .iter()
+            .any(|end| {
+                predicate
+                    .strip_suffix(end)
+                    .is_some_and(|place| place.is_empty() || place.ends_with(['に', 'へ', 'で']))
+            })
+    {
+        return Some(Claim {
+            entrance: heading,
+            other: None,
+        });
+    }
     let mut quoted = 0usize;
     for (index, ch) in heading.char_indices() {
         match ch {
@@ -68,32 +95,25 @@ fn claim(heading: &str) -> Option<Claim<'_>> {
 
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct Entrance {
+struct Observation {
+    in_world_entry: bool,
     before: u64,
     visible: u64,
     #[schemars(length(max = 80))]
     movement: String,
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct Observation {
-    in_world_entry: bool,
-    entrance: Option<Entrance>,
     other_visible: bool,
     title_card: bool,
     #[schemars(length(max = 96))]
-    other_basis: Option<String>,
+    other_basis: String,
 }
 
 impl Observation {
     fn other_proof(&self, check_card: bool) -> Option<&str> {
-        self.other_basis.as_deref().filter(|detail| {
-            self.other_visible
-                && (!check_card || self.title_card)
-                && affirmed(detail)
-                && affirmed(&outside_quotes(detail))
-        })
+        (self.other_visible
+            && (!check_card || self.title_card)
+            && affirmed(&self.other_basis)
+            && affirmed(&outside_quotes(&self.other_basis)))
+        .then_some(self.other_basis.as_str())
     }
 }
 
@@ -186,21 +206,19 @@ fn physical_entry(visible: &str) -> bool {
                     .any(|verb| visible.contains(verb)))
 }
 
-fn witnessed<'a>(
-    observation: &'a Observation,
-    frames: &BTreeMap<u64, Frame>,
-    seen: u64,
-) -> Option<&'a Entrance> {
-    let entrance = observation.entrance.as_ref()?;
-    let before = frames.get(&entrance.before)?;
-    let after = frames.get(&entrance.visible)?;
-    (observation.in_world_entry
+fn witnessed(observation: &Observation, frames: &BTreeMap<u64, Frame>, seen: u64) -> bool {
+    let (Some(before), Some(after)) = (
+        frames.get(&observation.before),
+        frames.get(&observation.visible),
+    ) else {
+        return false;
+    };
+    observation.in_world_entry
         && before.second < after.second
         && after.second - before.second <= 4
         && after.second <= seen
         && before.jpeg != after.jpeg
-        && physical_entry(&outside_quotes(&entrance.movement)))
-    .then_some(entrance)
+        && physical_entry(&outside_quotes(&observation.movement))
 }
 
 enum Edit {
@@ -218,7 +236,8 @@ fn self_introduction(event: &Event, claim: &Claim<'_>) -> Option<Edit> {
     });
     let person = claim
         .entrance
-        .strip_suffix("が登場")
+        .split_once('が')
+        .map(|(name, _)| name)
         .or_else(|| claim.entrance.strip_suffix("の登場"))?;
     let proof = crate::dictionary::Evidence::new(event.seen, &event.ocr, "");
     for line in proof.ocr.lines() {
@@ -327,10 +346,71 @@ fn request_clause(heading: &str) -> Option<&str> {
         .or_else(|| heading.strip_suffix("を頼む"))
 }
 
-fn spoken_request(event: &Event, clause: &str) -> Option<String> {
+fn speaker_line<'a>(line: &'a str, speaker: &str) -> Option<&'a str> {
+    let rest = line.trim_start().strip_prefix(speaker)?;
+    (rest.is_empty()
+        || rest.starts_with(char::is_whitespace)
+        || rest.starts_with(['「', '『', '：', ':']))
+    .then_some(rest)
+}
+
+fn attributed_quote<'a>(
+    source: &'a str,
+    speaker: &str,
+    matches: impl Fn(&str) -> bool,
+) -> Option<&'a str> {
+    let introduction = if speaker.is_empty() {
+        "「".to_owned()
+    } else {
+        format!("{speaker}が「")
+    };
+    source
+        .match_indices(&introduction)
+        .filter(|(index, _)| {
+            speaker.is_empty()
+                || source[..*index]
+                    .chars()
+                    .next_back()
+                    .is_none_or(|ch| ch.is_whitespace() || matches!(ch, '、' | '。' | '：' | ':'))
+        })
+        .filter_map(|(index, prefix)| source[index + prefix.len()..].split_once('」'))
+        .map(|(quote, _)| quote)
+        .find(|quote| !quote.is_empty() && matches(quote))
+}
+
+fn speaker_at(event: &Event, speaker: &str) -> bool {
+    crate::dictionary::Evidence::new(event.seen, &event.ocr, "")
+        .ocr
+        .lines()
+        .any(|line| speaker_line(line, speaker).is_some())
+}
+
+fn confirmed_statement(event: &Event, heading: &str) -> Option<Edit> {
+    let speaker = heading.strip_suffix("の発言")?;
+    let quote = attributed_quote(&event.basis, speaker, japanese)?;
+    let proof = crate::dictionary::Evidence::new(event.seen, &event.ocr, "").ocr;
+    let spoken = proof.lines().find_map(|line| speaker_line(line, speaker))?;
+    let mut basis = format!(
+        "{}秒の根拠画像（{}）の話者欄に「{speaker}」",
+        event.seen, event.evidence_image
+    );
+    if spoken.contains(quote) {
+        basis.push_str(&format!("、台詞に「{quote}」と表示"));
+    } else {
+        basis.push_str("。元の観察でも同じ話者の発言を確認");
+    }
+    Some(Edit::Rename(heading.to_owned(), basis))
+}
+
+enum Request {
+    AtProof(String),
+    InObservation,
+}
+
+fn spoken_request(event: &Event, clause: &str) -> Option<Request> {
     let (speaker, object) = clause.split_once('が').unwrap_or(("", clause));
     let proof = crate::dictionary::Evidence::new(event.seen, &event.ocr, "").ocr;
-    let named = !speaker.is_empty();
+    let (target, action) = object.rsplit_once('の').unwrap_or(("", object));
     let utterance = |words: &str| {
         [
             "てくれ",
@@ -359,36 +439,32 @@ fn spoken_request(event: &Event, clause: &str) -> Option<String> {
             ]
             .iter()
             .any(|past| words.contains(past))
-            && object
-                .split_once('の')
-                .is_none_or(|(named_object, _)| words.contains(named_object))
+            && words.contains(target)
+            && !action.is_empty()
+            && (words.contains(action)
+                || action == "修理" && ["直して", "直せ", "修繕"].iter().any(|w| words.contains(w))
+                || action == "解錠" && ["鍵を開け", "錠を開け"].iter().any(|w| words.contains(w)))
     };
     if let Some(line) = proof.lines().find(|line| {
-        line.trim_start()
-            .strip_prefix(speaker)
-            .is_some_and(utterance)
+        if speaker.is_empty() {
+            utterance(line)
+        } else {
+            speaker_line(line, speaker).is_some_and(utterance)
+        }
     }) {
-        return Some(line.to_owned());
+        return Some(Request::AtProof(line.to_owned()));
     }
     // Also works with OCR disabled when the first visual observation recorded
     // the actual speaker and a literal on-screen request.
-    let introduction = if named {
-        format!("{speaker}が「")
-    } else {
-        "「".into()
-    };
-    event
-        .basis
-        .split(&introduction)
-        .skip(1)
-        .filter_map(|s| s.split_once('」').map(|(quote, _)| quote))
-        .find(|words| utterance(words))
-        .map(str::to_owned)
+    attributed_quote(&event.basis, speaker, utterance).map(|_| Request::InObservation)
 }
 
 fn secondary_supported(event: &Event, heading: &str) -> bool {
     if let Some(clause) = request_clause(heading) {
         return spoken_request(event, clause).is_some();
+    }
+    if heading.ends_with("の発言") {
+        return confirmed_statement(event, heading).is_some();
     }
     let action = heading
         .split_once('が')
@@ -443,9 +519,18 @@ fn secondary_supported(event: &Event, heading: &str) -> bool {
     supports(topic) && supports(verb)
 }
 
+fn confirmed_dialogue(event: &Event, claim: &Claim<'_>) -> Edit {
+    claim
+        .other
+        .as_deref()
+        .and_then(|heading| confirmed_statement(event, heading))
+        .or_else(|| self_introduction(event, claim))
+        .unwrap_or(Edit::Remove)
+}
+
 fn supported_without_review(event: &Event, claim: &Claim<'_>) -> Edit {
     if let Some(heading) = claim.other.as_deref()
-        && let Some(quote) =
+        && let Some(Request::AtProof(quote)) =
             request_clause(heading).and_then(|clause| spoken_request(event, clause))
     {
         return Edit::Rename(
@@ -453,11 +538,24 @@ fn supported_without_review(event: &Event, claim: &Claim<'_>) -> Edit {
             format!("{}秒の画面で依頼の台詞「{quote}」を確認", event.seen),
         );
     }
-    self_introduction(event, claim).unwrap_or(Edit::Remove)
+    confirmed_dialogue(event, claim)
+}
+
+fn event_claim(event: &Event) -> Option<Claim<'_>> {
+    let claim = claim(&event.heading)?;
+    if !claim.entrance.contains("登場")
+        && let Some((person, _)) = claim.entrance.split_once('が')
+        && !speaker_at(event, person)
+        && attributed_quote(&event.basis, person, japanese).is_none()
+    {
+        // A rift on the map or an encounter announcement can also 現れる.
+        return None;
+    }
+    Some(claim)
 }
 
 fn inspect(event: &Event, a: &Analyzer<'_>, video: &Path) -> Result<Edit> {
-    let Some(mut claim) = claim(&event.heading) else {
+    let Some(mut claim) = event_claim(event) else {
         return Ok(Edit::Keep);
     };
     // A nameplate or a dialogue portrait can fool a second observation in the
@@ -465,6 +563,14 @@ fn inspect(event: &Event, a: &Analyzer<'_>, video: &Path) -> Result<Edit> {
     // not independently establish any change either.
     let original = outside_quotes(&event.basis);
     let check_entrance = physical_entry(&original);
+    if !check_entrance
+        && let Some(statement) = claim
+            .other
+            .as_deref()
+            .and_then(|heading| confirmed_statement(event, heading))
+    {
+        return Ok(statement);
+    }
     let card = claim.other.is_none().then(|| boss_title(event)).flatten();
     let check_card = card.is_some();
     claim.other = claim
@@ -500,8 +606,8 @@ fn inspect(event: &Event, a: &Analyzer<'_>, video: &Path) -> Result<Edit> {
     }
     let panels: Vec<_> = frames.values().collect();
     let prompt = format!(
-        r#"元映像を時間順に並べた。各画像の左上は再生秒。確認する仮説は「{}」。名前に対応する人物自身が、同じ場所のゲーム世界に新たに入った、出現した、その動きを現物の画面で追えるか。前のコマで既にいた小さなフィールド上の人物も確かめる。台詞・名前・HPゲージ・立ち絵・顔アップ・カメラの切替・メニューの選択が出ただけでは入場の根拠にならない。見分けられなければ in_world_entry は false、entrance は null。現物で確かめられた場合だけ true とし、入場直前の before 秒と直後の visible 秒（4秒以内、{}秒以下）、誰がどこからどう現れたかを movement に書く。
-別に確認する見出しは「{}」。{}秒の画像に、その人物・対象・行動を直接示す台詞か動作がある場合だけ other_visible を true にし、それを other_basis に書く。元の予測、通常の会話、示唆だけの場合は false と null。title_card はこの秒に名指しのボス紹介専用カットで大きな名前が新たに出る場合だけ true。戦闘中のHP表示、会話の話者欄、メニューなら false。記載は日本語で。"#,
+        r#"元映像を時間順に並べた。各画像の左上は再生秒。確認する仮説は「{}」。名前に対応する人物自身が、同じ場所のゲーム世界に新たに入った、出現した、その動きを現物の画面で追えるか。前のコマで既にいた小さなフィールド上の人物も確かめる。台詞・名前・HPゲージ・立ち絵・顔アップ・カメラの切替・メニューの選択が出ただけでは入場の根拠にならない。実際に入場を確認した場合、in_world_entry は true、before は入場直前の画像の秒、visible は直後の画像の秒（4秒以内、{}秒以下）。movement に誰がどこからどう入ったのかを書く。見分けられなければ false、before と visible は 0、movement は空文字。
+別に確認する見出しは「{}」。{}秒の画像に、その人物・対象・行動を直接示す台詞か動作がある場合だけ other_visible を true にし、それを other_basis に書く。見出しが「なし」、予測、通常の会話、示唆だけの場合は false と空文字。title_card はこの秒に名指しのボス紹介専用カットで大きな名前が新たに出る場合だけ true。戦闘中のHP表示、会話の話者欄、メニューなら false。記載は日本語で。"#,
         claim.entrance,
         event.seen,
         claim.other.as_deref().unwrap_or("なし"),
@@ -528,11 +634,10 @@ fn inspect(event: &Event, a: &Analyzer<'_>, video: &Path) -> Result<Edit> {
         .other
         .as_deref()
         .zip(observation.other_proof(check_card));
-    let entrance = check_entrance
-        .then(|| witnessed(&observation, &frames, event.seen))
-        .flatten();
+    let entrance =
+        (check_entrance && witnessed(&observation, &frames, event.seen)).then_some(&observation);
     if entrance.is_none() && other.is_none() {
-        return Ok(self_introduction(event, &claim).unwrap_or(Edit::Remove));
+        return Ok(confirmed_dialogue(event, &claim));
     }
     let mut basis = String::new();
     let mut seen = event.seen;
@@ -636,6 +741,8 @@ mod tests {
             "王が登場するかもしれない",
             "依頼「王の登場」を受注",
             "『王が登場』と語る",
+            "王が広場に姿を現すかもしれない",
+            "噂「王が広場に現れる」について語る",
             "魚の図鑑登場",
         ] {
             assert!(claim(h).is_none(), "{h}");
@@ -654,7 +761,49 @@ mod tests {
     }
 
     #[test]
+    fn a_named_speaker_appearing_in_dialogue_is_distinct_from_an_encounter_or_map_notice() {
+        let mut event = Event {
+            start: 12,
+            seen: 15,
+            heading: "騎士が道具屋に現れる".into(),
+            basis: "騎士が「頼んだぞ」と話す".into(),
+            start_image: None,
+            evidence_image: String::new(),
+            screen_label: None,
+            ocr: "15 騎士 頼んだぞ".into(),
+        };
+        assert!(event_claim(&event).is_some());
+        event.heading = "騎士が広場に姿を現した".into();
+        assert!(event_claim(&event).is_some());
+        event.heading = "騎士の発言と新たな登場人物".into();
+        let c = event_claim(&event).unwrap();
+        assert!(
+            matches!(confirmed_dialogue(&event, &c), Edit::Rename(h, basis)
+            if h == "騎士の発言" && basis.contains("頼んだぞ"))
+        );
+        event.ocr = "14 騎士 頼んだぞ\n15 騎士".into();
+        assert!(matches!(
+            confirmed_statement(&event, "騎士の発言"),
+            Some(Edit::Rename(_, basis)) if basis.contains("15秒") && !basis.contains("頼んだぞ")
+        ));
+        event.ocr = "15 騎士長 頼んだぞ".into();
+        assert!(confirmed_statement(&event, "騎士の発言").is_none());
+        for subject in ["裂け目", "魔物の群れ"] {
+            event.heading = format!("{subject}が現れる");
+            event.ocr = format!("15 {subject}が現れた！");
+            event.basis = format!("画面に「{subject}が現れた！」と表示");
+            assert!(event_claim(&event).is_none(), "{subject}");
+        }
+    }
+
+    #[test]
     fn a_witness_needs_two_distinct_source_images_from_the_same_short_interval() {
+        assert!(
+            serde_json::from_str::<Observation>(
+                r#"{"in_world_entry":true,"other_visible":false,"title_card":false}"#
+            )
+            .is_err()
+        );
         let frames: BTreeMap<_, _> = [(0, 0), (9, 1), (10, 1), (11, 2)]
             .into_iter()
             .map(|(second, byte)| {
@@ -670,16 +819,14 @@ mod tests {
         let check = |before, visible| {
             let o = Observation {
                 in_world_entry: true,
-                entrance: Some(Entrance {
-                    before,
-                    visible,
-                    movement: "旅商人が扉から歩いて店に入る".into(),
-                }),
+                before,
+                visible,
+                movement: "旅商人が扉から歩いて店に入る".into(),
                 other_visible: false,
                 title_card: false,
-                other_basis: None,
+                other_basis: String::new(),
             };
-            witnessed(&o, &frames, 11).is_some()
+            witnessed(&o, &frames, 11)
         };
         assert!(check(9, 11));
         for pair in [(0, 11), (9, 10), (10, 8), (11, 11), (11, 12)] {
@@ -717,19 +864,21 @@ mod tests {
     {
         let mut o = Observation {
             in_world_entry: false,
-            entrance: None,
+            before: 0,
+            visible: 0,
+            movement: String::new(),
             other_visible: false,
             title_card: false,
-            other_basis: Some("商人から依頼書を受け取る".into()),
+            other_basis: "商人から依頼書を受け取る".into(),
         };
         assert!(o.other_proof(false).is_none());
         o.other_visible = true;
         assert!(o.other_proof(false).is_some());
         assert!(o.other_proof(true).is_none());
         o.title_card = true;
-        o.other_basis = Some("暗転して相手の姿と専用の称号が画面中央に出る".into());
+        o.other_basis = "暗転して相手の姿と専用の称号が画面中央に出る".into();
         assert!(o.other_proof(true).is_some());
-        o.other_basis = Some("依頼は確認されない。名前が出ただけ。".into());
+        o.other_basis = "依頼は確認されない。名前が出ただけ。".into();
         assert!(o.other_proof(false).is_none());
     }
 
@@ -751,10 +900,27 @@ mod tests {
         assert!(!secondary_supported(&e, heading));
         e.ocr = "31 船長 別の船を修理してくれ".into();
         assert!(!secondary_supported(&e, heading));
+        e.ocr = "31 船長 灯台で水を飲んでくれ".into();
+        assert!(!secondary_supported(&e, heading));
+        assert!(!secondary_supported(&e, "船長が修理を依頼"));
+        e.ocr = "31 船長代理 灯台を修理してくれ".into();
+        assert!(!secondary_supported(&e, heading));
         e.ocr = "31 船長 灯台を修理してくれ".into();
         assert!(secondary_supported(&e, heading));
+        assert!(matches!(
+            supported_without_review(&e, &claim(&e.heading).unwrap()),
+            Edit::Rename(_, basis) if basis.contains("灯台を修理してくれ")
+        ));
         e.ocr.clear();
         e.basis = "船長が「灯台を修理してほしい」と頼む。".into();
+        assert!(secondary_supported(&e, heading));
+        assert!(matches!(
+            supported_without_review(&e, &claim(&e.heading).unwrap()),
+            Edit::Remove
+        ));
+        e.basis = "副船長が「灯台を直してほしい」と頼む。".into();
+        assert!(!secondary_supported(&e, heading));
+        e.basis = "船長が「灯台を直してほしい」と頼む。".into();
         assert!(secondary_supported(&e, heading));
         e.basis = "船長が出発の時だと告げる".into();
         e.ocr = "31 船長 そうだな。".into();
@@ -787,6 +953,8 @@ mod tests {
         e.ocr = "14 村長の名前は『ハル』です".into();
         assert!(matches!(supported_without_review(&e, &c), Edit::Remove));
         e.ocr = "14 私の名前は『別人』です".into();
+        assert!(matches!(supported_without_review(&e, &c), Edit::Remove));
+        e.ocr = "13 私の名前は『ハル』です\n14 村長ハル".into();
         assert!(matches!(supported_without_review(&e, &c), Edit::Remove));
     }
 }
