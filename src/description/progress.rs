@@ -1,6 +1,7 @@
 //! Recheck a destination selected on a map and a spoken request followed by a start banner.
 use std::{
     collections::{BTreeMap, BTreeSet},
+    ops::RangeInclusive,
     path::Path,
 };
 
@@ -68,16 +69,47 @@ fn dialogue(text: &str) -> bool {
     })
 }
 
-// A place card proves the arrival. If the travel objective leads straight
-// into dialogue, the last field frame is the entrance to that quest scene.
-fn arrival_times(words: &BTreeMap<u64, String>, place: &str) -> Option<(u64, u64, u64, u64)> {
-    let (&first, _) = words.iter().find(|(t, s)| {
-        !picker(s)
-            && on_location_card(s, place)
-            && words
-                .get(&(*t + 1))
-                .is_some_and(|s| !picker(s) && on_location_card(s, place))
-    })?;
+const ARRIVAL_WINDOW: u64 = 40;
+
+fn first_card(words: &BTreeMap<u64, String>, place: &str) -> Option<u64> {
+    words.iter().find_map(|(&t, s)| {
+        let card = |s: &str| !picker(s) && on_location_card(s, place);
+        (card(s) && words.get(&(t + 1)).is_some_and(|s| card(s))).then_some(t)
+    })
+}
+
+struct Arrival {
+    card: u64,
+    start: u64,
+    seen: u64,
+    words: BTreeMap<u64, String>,
+}
+
+// Measure the field sequence from the actual card. Two map observations at
+// different times before that card must see the same following objective.
+fn arrival_times(
+    place: &str,
+    selected: u64,
+    mut read: impl FnMut(RangeInclusive<u64>) -> Result<BTreeMap<u64, String>>,
+) -> Result<Option<Arrival>> {
+    let end = selected + ARRIVAL_WINDOW;
+    let mut words = read(selected + 1..=end)?;
+    let Some(first) = first_card(&words, place) else {
+        return Ok(None);
+    };
+    words.extend(read(end + 1..=first + ARRIVAL_WINDOW)?);
+    let (start, seen) = field_entry(&words, first, place);
+    Ok(Some(Arrival {
+        card: first,
+        start,
+        seen,
+        words,
+    }))
+}
+
+// When the travel objective leads straight into dialogue, the last witnessed
+// field frame is the entrance to that quest scene.
+fn field_entry(words: &BTreeMap<u64, String>, first: u64, place: &str) -> (u64, u64) {
     let goal = format!("{place}に向かう");
     for (&t, screen) in words.range(first + 1..) {
         if picker(screen) {
@@ -97,11 +129,11 @@ fn arrival_times(words: &BTreeMap<u64, String>, place: &str) -> Option<(u64, u64
                     .get(&second)
                     .is_some_and(|s| !s.contains(&goal) && !picker(s) && dialogue(s))
             }) {
-                return Some((first, first + 1, t, first_caption));
+                return (t, first_caption);
             }
         }
     }
-    Some((first, first + 1, first, first + 1))
+    (first, first + 1)
 }
 
 fn record_ocr(words: &BTreeMap<u64, String>, seconds: &[u64]) -> String {
@@ -122,14 +154,26 @@ fn confirm_arrival(
     a: &Analyzer<'_>,
     video: &Path,
 ) -> Result<Option<Event>> {
-    let frames = sample(video, (selected + 1..=selected + 40).collect())?;
-    let words: BTreeMap<_, _> = frames
-        .iter()
-        .map(|(&t, f)| Ok((t, ocr::read(&f.jpeg, a.ocr_command)?)))
-        .collect::<Result<_>>()?;
-    let Some((card, repeat, start, seen)) = arrival_times(&words, place) else {
+    let mut frames = BTreeMap::new();
+    let readings = arrival_times(place, selected, |seconds| {
+        let sampled = sample(video, seconds.collect())?;
+        let words = sampled
+            .iter()
+            .map(|(&t, f)| Ok((t, ocr::read(&f.jpeg, a.ocr_command)?)))
+            .collect::<Result<_>>()?;
+        frames.extend(sampled);
+        Ok(words)
+    })?;
+    let Some(Arrival {
+        card,
+        start,
+        seen,
+        words,
+    }) = readings
+    else {
         return Ok(None);
     };
+    let repeat = card + 1;
     if frames[&card].jpeg == frames[&repeat].jpeg {
         return Ok(None);
     }
@@ -443,11 +487,30 @@ mod tests {
             (28, "ようやく着きましたね。".into()),
             (29, "ようやく着きましたね。".into()),
         ]);
-        assert_eq!(arrival_times(&words, "水鳥の森"), Some((20, 21, 26, 28)));
+        assert_eq!(field_entry(&words, 20, "水鳥の森"), (26, 28));
         words.insert(27, "別の目標が開始".into());
-        assert_eq!(arrival_times(&words, "水鳥の森"), Some((20, 21, 20, 21)));
+        assert_eq!(field_entry(&words, 20, "水鳥の森"), (20, 21));
         words.remove(&21);
-        assert!(arrival_times(&words, "水鳥の森").is_none());
+        assert!(first_card(&words, "水鳥の森").is_none());
+    }
+
+    #[test]
+    fn repeated_map_selections_follow_the_same_card_to_the_same_conversation() -> Result<()> {
+        let source = BTreeMap::from([
+            (8, "Area\n南の港".to_owned()),
+            (9, "Area\n南の港".into()),
+            (42, "南の港に向かう".into()),
+            (43, "どこから来たのですか？".into()),
+            (44, "どこから来たのですか？".into()),
+        ]);
+        for selected in [1, 6] {
+            let result = arrival_times("南の港", selected, |range| {
+                Ok(source.range(range).map(|(&t, v)| (t, v.clone())).collect())
+            })?
+            .unwrap();
+            assert_eq!((result.card, result.start, result.seen), (8, 42, 43));
+        }
+        Ok(())
     }
 
     #[test]
