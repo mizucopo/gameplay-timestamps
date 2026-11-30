@@ -1,0 +1,65 @@
+mod editor;
+
+use editor::Editor;
+use tauri::{
+    AppHandle, Manager, Wry,
+    menu::{Menu, MenuItem, MenuItemKind, PredefinedMenuItem},
+};
+
+const QUIT_EDITOR: &str = "quit-editor";
+
+fn editor_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
+    let menu = Menu::default(app)?;
+    let quit_title = PredefinedMenuItem::quit(app, None)?.text()?;
+    // The predefined Quit menu item terminates Cocoa directly. Route it
+    // through the same confirmation as the window close button.
+    for item in menu.items()? {
+        if let MenuItemKind::Submenu(submenu) = item {
+            for (position, item) in submenu.items()?.into_iter().enumerate() {
+                if let MenuItemKind::Predefined(item) = item
+                    && item.text()? == quit_title
+                {
+                    let quit =
+                        MenuItem::with_id(app, QUIT_EDITOR, quit_title, true, Some("CmdOrCtrl+Q"))?;
+                    submenu.remove_at(position)?;
+                    submenu.insert(&quit, position)?;
+                    return Ok(menu);
+                }
+            }
+        }
+    }
+    Ok(menu)
+}
+
+pub fn run() {
+    tauri::Builder::default()
+        .menu(editor_menu)
+        .on_menu_event(|app, event| {
+            if event.id() == QUIT_EDITOR
+                && let Some(window) = app.get_webview_window("main")
+                && let Err(error) = window.close()
+            {
+                eprintln!("could not request main window close: {error}");
+            }
+        })
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
+        .setup(|app| {
+            app.manage(Editor::default());
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            editor::choose_video,
+            editor::choose_session,
+            editor::save_session,
+            editor::lookup_game,
+            editor::analyze_video,
+            editor::timeline_thumbnails,
+            editor::timeline_waveform,
+            editor::step_frame,
+            editor::copy_description,
+            editor::save_description,
+        ])
+        .run(tauri::generate_context!())
+        .expect("failed to run Gameplay Timestamps");
+}

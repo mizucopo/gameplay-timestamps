@@ -1,5 +1,7 @@
 # Rust guidance
 
+Read `.codex/languages/typescript.md` for the Tauri quality gate, including Rust-only shell changes. It runs the Rust checks against `src-tauri/Cargo.toml`.
+
 Run the Rust quality checks from the repository root:
 
 ```bash

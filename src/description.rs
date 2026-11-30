@@ -35,7 +35,40 @@ fn text_cost(text: &str) -> usize {
 }
 
 fn line_cost(event: &Event) -> usize {
-    clock(event.start).len() + 2 + text_cost(&event.heading)
+    timestamp_cost(event.start, &event.heading)
+}
+
+fn timestamp_cost(start: u64, heading: &str) -> usize {
+    clock(start).len() + 2 + text_cost(heading)
+}
+
+fn description_heading(heading: &str) -> String {
+    heading.replace('<', "＜").replace('>', "＞")
+}
+
+fn write_timestamp(text: &mut impl Write, start: u64, heading: &str) -> std::io::Result<()> {
+    writeln!(text, "{} {}", clock(start), heading)
+}
+
+pub(crate) fn render_review(
+    mut rows: Vec<crate::review::ReviewRow>,
+    mut stdout: impl Write,
+) -> Result<()> {
+    for row in &rows {
+        crate::review::validate_row(row)?;
+    }
+    rows.sort_by(|a, b| a.start.total_cmp(&b.start));
+    let mut cost = 0;
+    for row in rows {
+        let start = row.start as u64;
+        cost += timestamp_cost(start, &row.heading);
+        anyhow::ensure!(
+            cost <= LIMIT,
+            "概要欄の上限（半角換算 {LIMIT} 文字）を超えています。ラベルを短くするか、掲載する行を減らしてください"
+        );
+        write_timestamp(&mut stdout, start, &description_heading(&row.heading))?;
+    }
+    Ok(())
 }
 
 fn shorten(event: &Event, line_limit: usize) -> String {
@@ -64,7 +97,7 @@ fn write_pair<'a>(
     let mut text = BufWriter::new(File::create(dir.join(format!("timestamps{suffix}.txt")))?);
     let mut evidence = BufWriter::new(File::create(dir.join(format!("evidence{suffix}.jsonl")))?);
     for event in events {
-        writeln!(text, "{} {}", clock(event.start), event.heading)?;
+        write_timestamp(&mut text, event.start, &event.heading)?;
         serde_json::to_writer(&mut evidence, event)?;
         writeln!(evidence)?;
     }
@@ -679,7 +712,7 @@ pub fn write(dir: &Path, events: Vec<Event>, last_sample: Option<u64>) -> Result
     for event in &mut events {
         // The ASCII angle brackets are reserved in video descriptions.
         if event.heading.contains(['<', '>']) {
-            event.heading = event.heading.replace('<', "＜").replace('>', "＞");
+            event.heading = description_heading(&event.heading);
         }
         if line_cost(event) > LIMIT {
             // A backend may ignore the requested 36-character heading schema.
