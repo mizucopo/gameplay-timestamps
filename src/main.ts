@@ -32,7 +32,9 @@ const status = element("status", HTMLElement);
 const play = element("play", HTMLButtonElement);
 const backward = element("step-back", HTMLButtonElement);
 const forward = element("step-forward", HTMLButtonElement);
-const speeds = document.querySelectorAll<HTMLButtonElement>(".speed button");
+const speedDown = element("speed-down", HTMLButtonElement);
+const speedValue = element("speed-value", HTMLOutputElement);
+const speedUp = element("speed-up", HTMLButtonElement);
 const clock = element("clock", HTMLTimeElement);
 const add = element("add", HTMLButtonElement);
 const markers = element("markers", HTMLOListElement);
@@ -57,10 +59,11 @@ const menu = element("marker-menu", HTMLElement);
 const discard = element("discard", HTMLDialogElement);
 
 const review = new Review();
+const playbackRates = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
 let source: VideoInfo | null = null;
 let sourceVersion = 0;
 let playbackRevision = 0;
-let playbackRate = 1;
+let playbackRate: (typeof playbackRates)[number] = 1;
 let frameStepPending = false;
 let busy = false;
 let pendingPosition = 0;
@@ -126,9 +129,8 @@ function transportState(): void {
   play.disabled = !loaded;
   backward.disabled = !loaded || !video.paused || frameStepPending;
   forward.disabled = backward.disabled;
-  for (const option of speeds) {
-    option.disabled = !loaded;
-  }
+  speedDown.disabled = !loaded || playbackRate === playbackRates[0];
+  speedUp.disabled = !loaded || playbackRate === playbackRates.at(-1);
   const playing = !video.paused;
   play.toggleAttribute("data-playing", playing);
   play.setAttribute("aria-label", playing ? "一時停止" : "再生");
@@ -186,9 +188,17 @@ function confirmDiscard(): Promise<boolean> {
 function applySpeed(): void {
   video.defaultPlaybackRate = playbackRate;
   video.playbackRate = playbackRate;
-  for (const option of speeds) {
-    option.setAttribute("aria-pressed", String(Number(option.dataset.rate) === playbackRate));
+  speedValue.value = playbackRate.toFixed(2);
+}
+
+function stepSpeed(direction: -1 | 1): void {
+  const next = playbackRates[playbackRates.indexOf(playbackRate) + direction];
+  if (next === undefined) {
+    return;
   }
+  playbackRate = next;
+  applySpeed();
+  transportState();
 }
 
 function loadVideo(next: VideoInfo, session?: Session): void {
@@ -713,8 +723,9 @@ function handleShortcut(event: KeyboardEvent): void {
   }
   if (
     action.action === "play" &&
-    target instanceof HTMLInputElement &&
-    target.type === "checkbox"
+    (target === speedDown ||
+      target === speedUp ||
+      (target instanceof HTMLInputElement && target.type === "checkbox"))
   ) {
     return;
   }
@@ -802,12 +813,8 @@ for (const name of ["play", "pause", "ended", "timeupdate", "seeked"]) {
 play.addEventListener("click", togglePlayback);
 backward.addEventListener("click", () => void stepFrame(-1));
 forward.addEventListener("click", () => void stepFrame(1));
-for (const option of speeds) {
-  option.addEventListener("click", () => {
-    playbackRate = Number(option.dataset.rate);
-    applySpeed();
-  });
-}
+speedDown.addEventListener("click", () => stepSpeed(-1));
+speedUp.addEventListener("click", () => stepSpeed(1));
 tracks.addEventListener("click", (event) => {
   if (!source || (event.target instanceof Element && event.target.closest("button"))) {
     return;

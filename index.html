@@ -56,11 +56,13 @@
             </div>
             <time id="clock">00:00:00.000</time>
             <div class="speed" role="group" aria-label="再生速度">
-              <span>速度</span>
-              <button type="button" data-rate="1" aria-pressed="true">1×</button>
-              <button type="button" data-rate="1.25" aria-pressed="false">1.25×</button>
-              <button type="button" data-rate="1.5" aria-pressed="false">1.5×</button>
-              <button type="button" data-rate="2" aria-pressed="false">2×</button>
+              <button id="speed-down" type="button" aria-label="再生速度を下げる" disabled>
+                &lt;&lt;
+              </button>
+              <output id="speed-value" aria-label="現在の再生速度">1.00</output>
+              <button id="speed-up" type="button" aria-label="再生速度を上げる" disabled>
+                &gt;&gt;
+              </button>
             </div>
           </div>
         </section>

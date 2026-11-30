@@ -278,18 +278,19 @@ button.secondary-danger {
   align-items: center;
   gap: 5px;
   white-space: nowrap;
-  color: var(--muted);
 }
 
 .speed button {
+  min-width: 36px;
   min-height: 29px;
   padding: 4px 6px;
-  font-variant-numeric: tabular-nums;
 }
 
-.speed button[aria-pressed="true"] {
+.speed output {
+  min-width: 4ch;
   color: var(--teal);
-  border-color: var(--teal);
+  font: 600 14px var(--mono);
+  text-align: center;
 }
 
 .marks {
