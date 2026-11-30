@@ -39,7 +39,7 @@ use clap::Parser;
 #[derive(Parser)]
 #[command(version)]
 struct Args {
-    /// ゲームの正式タイトル
+    /// ゲーム名（略称可）
     game: String,
     /// ローカルの動画ファイル
     video: PathBuf,
