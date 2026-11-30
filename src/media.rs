@@ -37,6 +37,7 @@ struct Stream {
 #[derive(Deserialize)]
 struct Format {
     start_time: Option<String>,
+    duration: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -44,16 +45,21 @@ struct Tags {
     language: Option<String>,
 }
 
-fn probe(video: &Path, only_video: bool) -> Result<Probe> {
+pub(crate) fn ffprobe() -> Command {
     let mut cmd = Command::new("ffprobe");
     cmd.args(["-v", "error", "-protocol_whitelist", "file,pipe"]);
+    cmd
+}
+
+fn probe(video: &Path, only_video: bool) -> Result<Probe> {
+    let mut cmd = ffprobe();
     if only_video {
         cmd.args(["-select_streams", "V:0"]);
     }
     let output = cmd
         .args([
             "-show_entries",
-            "stream=index,codec_type,start_time:stream_tags=language:format=start_time",
+            "stream=index,codec_type,start_time:stream_tags=language:format=start_time,duration",
             "-of",
             "json",
             "-i",
@@ -69,7 +75,27 @@ fn probe(video: &Path, only_video: bool) -> Result<Probe> {
     serde_json::from_slice(&output.stdout).context("ffprobe の出力を読み取れません")
 }
 
-fn ffmpeg() -> Command {
+pub(crate) fn playback_range(video: &Path) -> Result<(f64, f64)> {
+    let info = probe(video, true)?;
+    ensure!(!info.streams.is_empty(), "映像トラックがありません");
+    let duration = info
+        .format
+        .duration
+        .as_deref()
+        .and_then(|value| value.parse::<f64>().ok())
+        .filter(|value| value.is_finite() && *value > 0.0)
+        .context("動画の長さを取得できません")?;
+    let start_time = info
+        .format
+        .start_time
+        .as_deref()
+        .and_then(|value| value.parse::<f64>().ok())
+        .filter(|value| value.is_finite())
+        .unwrap_or(0.0);
+    Ok((start_time, duration))
+}
+
+pub(crate) fn ffmpeg() -> Command {
     let mut cmd = Command::new("ffmpeg");
     cmd.args([
         "-nostdin",
