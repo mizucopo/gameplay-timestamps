@@ -1,4 +1,5 @@
 mod editor;
+mod thumbnail;
 
 use editor::Editor;
 use tauri::{
@@ -46,6 +47,7 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .setup(|app| {
             app.manage(Editor::default());
+            app.manage(thumbnail::Settings::default());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -59,6 +61,9 @@ pub fn run() {
             editor::step_frame,
             editor::copy_description,
             editor::save_description,
+            editor::configure_thumbnail,
+            editor::generate_thumbnail,
+            editor::save_thumbnail,
         ])
         .run(tauri::generate_context!())
         .expect("failed to run Gameplay Timestamps");
