@@ -28,7 +28,11 @@ fn luma_change(before: &[u8], after: &[u8]) -> (u32, u32) {
 
 impl Signal {
     pub fn measure(frame: &Frame, before: Option<&Self>) -> Result<Self> {
-        let thumbnail = image::load_from_memory_with_format(&frame.jpeg, ImageFormat::Jpeg)?
+        Self::measure_jpeg(&frame.jpeg, before)
+    }
+
+    pub fn measure_jpeg(jpeg: &[u8], before: Option<&Self>) -> Result<Self> {
+        let thumbnail = image::load_from_memory_with_format(jpeg, ImageFormat::Jpeg)?
             .thumbnail_exact(96, 54)
             .into_luma8()
             .into_raw();

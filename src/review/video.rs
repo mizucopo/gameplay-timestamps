@@ -15,6 +15,89 @@ pub fn range(path: &Path) -> Result<(f64, f64)> {
     media::playback_range(path)
 }
 
+pub struct ReferenceFrame {
+    pub time: f64,
+    pub jpeg: Vec<u8>,
+    pub caption: String,
+    pub dark: bool,
+}
+
+pub fn reference_frames(path: &Path, positions: &[f64]) -> Result<Vec<ReferenceFrame>> {
+    let cues = media::cues(path, false, None);
+    let mut frames: Vec<ReferenceFrame> = Vec::new();
+    for position in positions {
+        let output = media::ffmpeg()
+            .args([
+                "-v",
+                "info",
+                "-ss",
+                &position.to_string(),
+                "-copyts",
+                "-start_at_zero",
+                "-i",
+            ])
+            .arg(path)
+            .args([
+                "-map",
+                "0:V:0",
+                "-vf",
+                "scale=512:288:force_original_aspect_ratio=decrease:force_divisible_by=2,settb=AVTB,showinfo",
+                "-frames:v",
+                "1",
+                "-fps_mode",
+                "passthrough",
+                "-pix_fmt",
+                "yuvj420p",
+                "-c:v",
+                "mjpeg",
+                "-f",
+                "image2pipe",
+                "pipe:1",
+            ])
+            .output()
+            .context("参照画像用の ffmpeg を起動できません")?;
+        ensure!(output.status.success(), "動画の参照画像を抽出できません");
+        if output.stdout.is_empty() {
+            continue;
+        }
+        // Read the first picture's playback PTS in microseconds. Unlike
+        // pts_time, the integer PTS retains precision in long recordings.
+        let log = String::from_utf8_lossy(&output.stderr);
+        let time = log
+            .lines()
+            .filter(|line| line.starts_with("[Parsed_showinfo_"))
+            .filter_map(|line| line.split_once(" pts:"))
+            .find_map(|(_, value)| value.split_whitespace().next()?.parse::<i64>().ok())
+            .filter(|pts| *pts >= 0)
+            .map(|pts| pts as f64 / 1_000_000.0)
+            .context("参照画像の再生時刻を取得できません")?;
+        if frames.last().is_some_and(|frame| frame.time == time) {
+            continue;
+        }
+        let caption = cues
+            .iter()
+            .find(|cue| cue.start <= time && time < cue.end)
+            .map(|cue| cue.text.chars().take(160).collect())
+            .unwrap_or_default();
+        let dark = crate::scene::Signal::measure_jpeg(&output.stdout, None)?.dark;
+        frames.push(ReferenceFrame {
+            time,
+            jpeg: output.stdout,
+            caption,
+            dark,
+        });
+    }
+    Ok(frames)
+}
+
+pub fn reference_frame_at(path: &Path, time: f64) -> Result<Option<ReferenceFrame>> {
+    // Allow for the decimal rounding of the packet timestamp at the seek.
+    const MICROSECOND: f64 = 0.000_001;
+    Ok(reference_frames(path, &[(time - MICROSECOND).max(0.0)])?
+        .pop()
+        .filter(|frame| (frame.time - time).abs() <= 2.0 * MICROSECOND))
+}
+
 pub fn thumbnails(path: &Path, duration: f64) -> Result<Vec<Option<String>>> {
     let mut thumbnails = Vec::with_capacity(THUMBNAILS);
     let mut failure = None;
@@ -190,9 +273,65 @@ pub fn stepped_time(times: &[f64], position: f64, direction: i32) -> f64 {
     frame.copied().unwrap_or(position)
 }
 
+pub fn displayed_frame_time(times: &[f64], position: f64) -> Option<f64> {
+    let next = times.partition_point(|&time| time <= position);
+    times.get(next.checked_sub(1)?).copied()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn references_use_picture_time_and_read_only_the_matching_caption() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("delayed.mp4");
+        let status = media::ffmpeg()
+            .args([
+                "-itsoffset",
+                "1",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=s=64x48:r=4:d=2",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=4",
+                "-c:v",
+                "mpeg4",
+                "-c:a",
+                "aac",
+            ])
+            .arg(&path)
+            .status()?;
+        assert!(status.success());
+        std::fs::write(
+            path.with_extension("ja.vtt"),
+            "WEBVTT\n\n00:00:01.200 --> 00:00:01.400\n村に到着\n\n00:00:02.000 --> 00:00:02.800\n別の場面\n",
+        )?;
+        let frames = reference_frames(&path, &[0.0, 1.1, 1.2, 3.5])?;
+        assert_eq!(
+            frames.iter().map(|frame| frame.time).collect::<Vec<_>>(),
+            [1.0, 1.25]
+        );
+        assert!(frames[0].caption.is_empty());
+        assert_eq!(frames[1].caption, "村に到着");
+        assert!(
+            frames
+                .iter()
+                .all(|frame| !frame.dark && !frame.jpeg.is_empty())
+        );
+        let (origin, duration) = range(&path)?;
+        let times = frame_times(&path, origin, duration)?;
+        assert_eq!(displayed_frame_time(&times, 0.5), None);
+        for (position, expected) in [(1.1, 1.0), (2.9, 2.75)] {
+            let time = displayed_frame_time(&times, position).context("displayed picture")?;
+            let frame = reference_frame_at(&path, time)?.context("matching picture")?;
+            assert_eq!(frame.time, expected);
+        }
+        Ok(())
+    }
 
     #[test]
     fn waveform_preserves_peaks_in_opposite_stereo_channels() -> Result<()> {
