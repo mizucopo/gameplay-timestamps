@@ -711,6 +711,13 @@ function handleShortcut(event: KeyboardEvent): void {
   if (!source || !action) {
     return;
   }
+  if (
+    action.action === "play" &&
+    target instanceof HTMLInputElement &&
+    target.type === "checkbox"
+  ) {
+    return;
+  }
   if (busy && !["play", "seek", "step"].includes(action.action)) {
     return;
   }
