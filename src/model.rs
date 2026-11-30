@@ -100,6 +100,13 @@ impl Model {
         format!("{} {}", self.endpoint, self.name)
     }
 
+    fn response_schema<T: schemars::JsonSchema>() -> schemars::Schema {
+        // Keep the schema dialect used by model servers before the Schemars 1.x upgrade.
+        schemars::generate::SchemaSettings::draft07()
+            .into_generator()
+            .into_root_schema_for::<T>()
+    }
+
     pub fn infer<T: DeserializeOwned + schemars::JsonSchema>(
         &self,
         prompt: &str,
@@ -124,7 +131,7 @@ impl Model {
         }
         let mut body = json!({
             "model": self.name, "temperature": 0, "max_tokens": 2400,
-            "response_format": {"type":"json_schema","json_schema":{"name":"analysis","schema":schemars::schema_for!(T)}},
+            "response_format": {"type":"json_schema","json_schema":{"name":"analysis","schema":Self::response_schema::<T>()}},
             "messages": [
                 {"role":"system","content":instructions},
                 {"role":"user", "content":inputs}
@@ -200,5 +207,38 @@ mod tests {
             assert!(Model::connect(base, Some("model".into()), None).is_err());
         }
         assert!(Model::connect("http://[::1]:8000/v1", Some("model".into()), None).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod schema_tests {
+    use super::*;
+
+    #[derive(schemars::JsonSchema)]
+    #[allow(dead_code)]
+    struct Response {
+        status: Status,
+    }
+
+    #[derive(schemars::JsonSchema)]
+    #[allow(dead_code)]
+    enum Status {
+        Ready,
+        Pending,
+    }
+
+    #[test]
+    fn model_response_schema_keeps_the_existing_draft_and_reference_style() {
+        let schema = serde_json::to_value(Model::response_schema::<Response>()).unwrap();
+        assert_eq!(schema["$schema"], "http://json-schema.org/draft-07/schema#");
+        assert_eq!(
+            schema["properties"]["status"]["$ref"],
+            "#/definitions/Status"
+        );
+        assert_eq!(
+            schema["definitions"]["Status"]["enum"],
+            json!(["Ready", "Pending"])
+        );
+        assert!(schema.get("$defs").is_none());
     }
 }
