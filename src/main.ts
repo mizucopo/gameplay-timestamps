@@ -1,4 +1,5 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 
 import { composing, formatTime, parseTime, quantizeTime, Review, shortcut } from "./lib/review.js";
 import type { Marker, Session } from "./lib/review.js";
@@ -864,4 +865,11 @@ document.addEventListener("pointerdown", (event) => {
   }
 });
 document.addEventListener("keydown", handleShortcut);
+void getCurrentWindow()
+  .onCloseRequested(async (event) => {
+    if (!(await confirmDiscard())) {
+      event.preventDefault();
+    }
+  })
+  .catch((error: unknown) => notice(errorMessage(error), true));
 renderMarkers();
