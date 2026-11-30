@@ -6,6 +6,7 @@ Before starting work, read these files relative to the repository root:
 
 - [CONTRIBUTING.md](CONTRIBUTING.md) for contribution and scheme-specific publication policy.
 - `.codex/project.md`
+- `.codex/languages/typescript.md`
 - `.codex/languages/rust.md`
 
 Within the platform's instruction hierarchy, repository guidance takes precedence in this order: project > language > root common.

@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Gameplay Timestamps</title>
+    <link rel="stylesheet" href="/src/styles.css" />
+    <script type="module" src="/src/main.ts" defer></script>
+  </head>
+  <body>
+    <main class="editor">
+      <header class="workspace-bar">
+        <button id="open-video" type="button">動画を開く</button>
+        <span id="video-name">動画未選択</span>
+        <form id="analyze-form">
+          <label for="game">ゲーム名</label>
+          <input id="game" name="game" autocomplete="off" placeholder="ゲームの正式タイトル" />
+          <button id="analyze" type="submit" class="primary">解析</button>
+        </form>
+        <details class="file-menu">
+          <summary>確認ファイル</summary>
+          <div class="menu">
+            <button id="open-session" type="button">確認ファイルを開く…</button>
+            <button id="save-session" type="button">確認ファイルを保存…</button>
+          </div>
+        </details>
+      </header>
+      <p id="status" class="status" role="status"></p>
+      <div class="workspace">
+        <section class="preview-pane" aria-label="動画プレビュー">
+          <div class="preview">
+            <video id="video" preload="metadata" playsinline></video>
+            <div id="preview-empty" class="preview-empty">動画を開いてください</div>
+          </div>
+          <div class="transport">
+            <div class="transport-buttons">
+              <button
+                id="step-back"
+                type="button"
+                title="1 フレーム戻る（Shift＋←）"
+                aria-label="1 フレーム戻る"
+              >
+                ❮
+              </button>
+              <button id="play" type="button" aria-label="再生" title="再生／一時停止（Space）">
+                <span class="playback-icon" aria-hidden="true"></span>
+              </button>
+              <button
+                id="step-forward"
+                type="button"
+                title="1 フレーム進む（Shift＋→）"
+                aria-label="1 フレーム進む"
+              >
+                ❯
+              </button>
+            </div>
+            <time id="clock">00:00:00.000</time>
+            <div class="speed" role="group" aria-label="再生速度">
+              <span>速度</span>
+              <button type="button" data-rate="1" aria-pressed="true">1×</button>
+              <button type="button" data-rate="1.25" aria-pressed="false">1.25×</button>
+              <button type="button" data-rate="1.5" aria-pressed="false">1.5×</button>
+              <button type="button" data-rate="2" aria-pressed="false">2×</button>
+            </div>
+          </div>
+        </section>
+        <section class="marks" aria-labelledby="markers-heading">
+          <div class="marks-heading">
+            <h1 id="markers-heading">タイムスタンプ</h1>
+            <button id="add" class="primary" type="button" title="現在位置に追加（M）">
+              ＋ 現在位置に追加
+            </button>
+          </div>
+          <div class="list-tools">
+            <label for="unreviewed"><input id="unreviewed" type="checkbox" />未確認のみ</label>
+            <div class="history">
+              <button id="undo" type="button" title="元に戻す（⌘／Ctrl＋Z）" aria-label="元に戻す">
+                ↶
+              </button>
+              <button
+                id="redo"
+                type="button"
+                title="やり直す（⌘／Ctrl＋Shift＋Z）"
+                aria-label="やり直す"
+              >
+                ↷
+              </button>
+            </div>
+          </div>
+          <div class="list">
+            <p id="marks-empty"></p>
+            <ol id="markers"></ol>
+          </div>
+          <div class="inspector">
+            <p id="selection-empty">タイムスタンプを選択すると編集できます</p>
+            <div id="selected" hidden>
+              <div class="field">
+                <label for="start">時刻</label>
+                <input
+                  id="start"
+                  type="text"
+                  autocomplete="off"
+                  spellcheck="false"
+                  title="時:分:秒.ミリ秒。Enter で確定、Esc で取り消し"
+                />
+              </div>
+              <div class="field">
+                <label for="heading">ラベル</label>
+                <input
+                  id="heading"
+                  type="text"
+                  autocomplete="off"
+                  title="ラベル編集（E）。Enter で確定、Esc で取り消し"
+                />
+              </div>
+              <div class="selected-actions">
+                <button id="go-start" type="button">開始へ</button>
+                <button id="go-seen" type="button">根拠へ</button>
+                <label for="reviewed"><input id="reviewed" type="checkbox" />確認済み</label>
+                <button
+                  id="remove"
+                  class="secondary-danger"
+                  type="button"
+                  title="選択中の行を除外（Delete／⌫）"
+                >
+                  除外
+                </button>
+              </div>
+            </div>
+          </div>
+          <div class="export">
+            <button id="copy" type="button">概要欄をコピー</button>
+            <button id="save-text" type="button">テキストを保存…</button>
+          </div>
+        </section>
+      </div>
+      <section class="timeline" aria-label="動画タイムライン">
+        <div class="track-labels" aria-hidden="true">
+          <span></span>
+          <span>マーカー</span>
+          <span>動画</span>
+          <span>音声</span>
+        </div>
+        <div class="tracks" id="tracks" title="クリックで再生位置へ移動（←／→で 5 秒移動）">
+          <div id="ruler" class="ruler" aria-hidden="true"></div>
+          <div id="pins" class="pins" aria-label="タイムラインのマーカー"></div>
+          <div id="frames" class="frames" aria-label="動画サムネイル"></div>
+          <div class="audio-track">
+            <canvas id="waveform" width="960" height="32" aria-label="音声波形"></canvas>
+            <span id="waveform-status"></span>
+          </div>
+          <div id="playhead" class="playhead" aria-hidden="true" hidden></div>
+        </div>
+      </section>
+    </main>
+    <div id="marker-menu" class="menu marker-menu" role="menu" hidden></div>
+    <dialog id="discard">
+      <form method="dialog">
+        <h2>保存していない編集があります</h2>
+        <p>このまま続けると、現在の編集内容が失われます。</p>
+        <div class="dialog-actions">
+          <button value="cancel" autofocus>キャンセル</button>
+          <button value="discard">破棄して続ける</button>
+        </div>
+      </form>
+    </dialog>
+  </body>
+</html>

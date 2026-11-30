@@ -2,14 +2,14 @@
 
 CLI は作品名と版を使って公式資料・攻略情報を検索します。人物・地名・依頼・ボスの表記を、その出典 URL とともにローカルに保存します。次の Part を同じ作品名・版・辞書ディレクトリで処理すると、取得済みの辞書を再利用します。同名作品やリメイクには `--edition` で「HD-2D」など資料上でも確認できる版を指定してください。
 
-| 検索設定 | 動作 |
-| --- | --- |
-| `auto` | `BRAVE_SEARCH_API_KEY`、`TAVILY_API_KEY`、`GAMEPLAY_SEARCH_COMMAND` の順に最初の設定を使います。未設定ならキャッシュを使います。 |
-| `brave` | `BRAVE_SEARCH_API_KEY` を使って Brave Web Search を呼び出します。 |
-| `tavily` | `TAVILY_API_KEY` を使って Tavily Search の basic 検索を呼び出します。 |
-| `command` | `GAMEPLAY_SEARCH_COMMAND` で指定した実行ファイルを使います。契約に含まれる検索 API や自前の検索インデックスを接続できます。 |
-| `cache` | 保存済みの検索結果とローカルの確認済み表記を使います。 |
-| `off` | 辞書を無効にします。辞書の有無で結果を比較するときに使います。 |
+| 検索設定  | 動作                                                                                                                             |
+| --------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `auto`    | `BRAVE_SEARCH_API_KEY`、`TAVILY_API_KEY`、`GAMEPLAY_SEARCH_COMMAND` の順に最初の設定を使います。未設定ならキャッシュを使います。 |
+| `brave`   | `BRAVE_SEARCH_API_KEY` を使って Brave Web Search を呼び出します。                                                                |
+| `tavily`  | `TAVILY_API_KEY` を使って Tavily Search の basic 検索を呼び出します。                                                            |
+| `command` | `GAMEPLAY_SEARCH_COMMAND` で指定した実行ファイルを使います。契約に含まれる検索 API や自前の検索インデックスを接続できます。      |
+| `cache`   | 保存済みの検索結果とローカルの確認済み表記を使います。                                                                           |
+| `off`     | 辞書を無効にします。辞書の有無で結果を比較するときに使います。                                                                   |
 
 組み込みの検索には `curl` が必要です。最初の実行では作品名・版に公式資料向けと攻略向けの固定語を添え、最大2件の検索を行います。キーのプランに応じて検索料金が発生します。検索先に渡すデータはこの検索文と検索オプションです。検索失敗時も取得済みの用語とローカル映像で続行します。[Brave Search API](https://api-dashboard.search.brave.com/app/documentation/web-search)・[Tavily Search API](https://docs.tavily.com/documentation/api-reference/endpoint/search)
 

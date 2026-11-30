@@ -1,0 +1,386 @@
+use std::collections::HashSet;
+use std::fs::{self, File};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use anyhow::{Context, Result, ensure};
+use gameplay_timestamps::review::{self, Detection, ReviewRow, video};
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Manager, State};
+use tauri_plugin_clipboard_manager::ClipboardExt;
+use tauri_plugin_dialog::{DialogExt, FileDialogBuilder};
+
+const VIDEO_EXTENSIONS: &[&str] = &["mp4", "m4v", "mov", "webm", "mkv"];
+
+#[derive(Default)]
+pub struct Editor(Mutex<Option<Arc<Recording>>>);
+
+struct Recording {
+    path: PathBuf,
+    origin: f64,
+    duration: f64,
+    frames: Mutex<Option<Vec<f64>>>,
+}
+
+#[derive(Serialize)]
+pub struct Video {
+    path: String,
+    duration: f64,
+}
+
+#[derive(Deserialize, Serialize)]
+pub struct Session {
+    version: u32,
+    game: String,
+    position: f64,
+    markers: Vec<Marker>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Marker {
+    id: String,
+    start: f64,
+    seen: Option<f64>,
+    heading: String,
+    reviewed: bool,
+}
+
+#[derive(Deserialize, Serialize)]
+struct StoredSession {
+    video: PathBuf,
+    session: Session,
+}
+
+#[derive(Serialize)]
+pub struct OpenedSession {
+    video: Video,
+    session: Session,
+}
+
+#[derive(Serialize)]
+pub struct Analysis {
+    markers: Vec<Detection>,
+    output: PathBuf,
+}
+
+impl Editor {
+    fn get(&self) -> Result<Arc<Recording>> {
+        self.0
+            .lock()
+            .map_err(|_| anyhow::anyhow!("動画の状態を取得できません"))?
+            .clone()
+            .context("先に動画を開いてください")
+    }
+
+    fn set(&self, app: &AppHandle, recording: Recording) -> Result<Video> {
+        let path = recording
+            .path
+            .to_str()
+            .context("動画パスを読み取れません")?
+            .to_owned();
+        let duration = recording.duration;
+        app.asset_protocol_scope().allow_file(&recording.path)?;
+        *self
+            .0
+            .lock()
+            .map_err(|_| anyhow::anyhow!("動画の状態を更新できません"))? =
+            Some(Arc::new(recording));
+        Ok(Video { path, duration })
+    }
+}
+
+impl Recording {
+    fn open(path: &Path) -> Result<Self> {
+        let path = path.canonicalize().context("元動画を開けません")?;
+        ensure!(
+            path.is_file()
+                && path
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| {
+                        VIDEO_EXTENSIONS
+                            .iter()
+                            .any(|allowed| ext.eq_ignore_ascii_case(allowed))
+                    }),
+            "対応する動画ファイルを指定してください"
+        );
+        let (origin, duration) = video::range(&path)?;
+        Ok(Self {
+            path,
+            origin,
+            duration,
+            frames: Mutex::new(None),
+        })
+    }
+
+    fn frame_after_step(&self, position: f64, direction: i32) -> Result<f64> {
+        ensure!(
+            position.is_finite() && matches!(direction, -1 | 1),
+            "無効なコマ送り位置です"
+        );
+        let mut frames = self
+            .frames
+            .lock()
+            .map_err(|_| anyhow::anyhow!("フレーム時刻を取得できません"))?;
+        if frames.is_none() {
+            *frames = Some(video::frame_times(&self.path, self.origin, self.duration)?);
+        }
+        Ok(video::stepped_time(
+            frames.as_deref().unwrap_or_default(),
+            position.clamp(0.0, self.duration),
+            direction,
+        ))
+    }
+}
+
+impl Session {
+    fn validate(&self, duration: f64) -> Result<()> {
+        ensure!(
+            self.version == 1,
+            "この確認ファイルの形式には対応していません"
+        );
+        let mut ids = HashSet::new();
+        let inside = |time: f64| (0.0..=duration).contains(&time);
+        ensure!(
+            inside(self.position)
+                && self.markers.iter().all(|marker| {
+                    !marker.id.is_empty()
+                        && ids.insert(&marker.id)
+                        && inside(marker.start)
+                        && marker.seen.is_none_or(inside)
+                        && !marker.heading.trim().is_empty()
+                        && !marker
+                            .heading
+                            .contains(['\r', '\n', '\u{0085}', '\u{2028}', '\u{2029}'])
+                }),
+            "確認ファイルのマーカーや時刻に無効な値があります"
+        );
+        Ok(())
+    }
+}
+
+type Response<T> = Result<T, String>;
+
+fn error_message(error: anyhow::Error) -> String {
+    format!("{error:#}")
+}
+
+async fn background<T: Send + 'static>(
+    operation: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Response<T> {
+    tauri::async_runtime::spawn_blocking(operation)
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(error_message)
+}
+
+#[tauri::command]
+pub async fn choose_video(app: AppHandle) -> Response<Option<Video>> {
+    background(move || {
+        let selection = app
+            .dialog()
+            .file()
+            .add_filter("動画", VIDEO_EXTENSIONS)
+            .blocking_pick_file();
+        let Some(selection) = selection else {
+            return Ok(None);
+        };
+        let recording = Recording::open(&selection.into_path()?)?;
+        Ok(Some(app.state::<Editor>().set(&app, recording)?))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn choose_session(app: AppHandle) -> Response<Option<OpenedSession>> {
+    background(move || {
+        let selection = app
+            .dialog()
+            .file()
+            .add_filter("確認ファイル", &["json"])
+            .blocking_pick_file();
+        let Some(selection) = selection else {
+            return Ok(None);
+        };
+        let source = selection.into_path()?;
+        let review: StoredSession = serde_json::from_reader(File::open(&source)?)?;
+        let recording = Recording::open(&review.video)?;
+        review.session.validate(recording.duration)?;
+        let video = app.state::<Editor>().set(&app, recording)?;
+        Ok(Some(OpenedSession {
+            video,
+            session: review.session,
+        }))
+    })
+    .await
+}
+
+fn save_file(
+    dialog: FileDialogBuilder<tauri::Wry>,
+    write: impl FnOnce(&mut File) -> Result<()>,
+) -> Result<bool> {
+    let Some(selection) = dialog.blocking_save_file() else {
+        return Ok(false);
+    };
+    write_new_file(&selection.into_path()?, write)?;
+    Ok(true)
+}
+
+fn write_new_file(destination: &Path, write: impl FnOnce(&mut File) -> Result<()>) -> Result<()> {
+    let parent = destination
+        .parent()
+        .context("保存先のフォルダーがありません")?;
+    let mut staged = tempfile::NamedTempFile::new_in(parent)?;
+    write(staged.as_file_mut())?;
+    staged.as_file().sync_all()?;
+    if let Err(error) = staged.persist_noclobber(destination) {
+        if error.error.kind() == std::io::ErrorKind::AlreadyExists {
+            anyhow::bail!("既存ファイルは上書きできません。新しい名前で保存してください");
+        }
+        return Err(error.into());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn save_session(app: AppHandle, session: Session) -> Response<bool> {
+    background(move || {
+        let recording = app.state::<Editor>().get()?;
+        session.validate(recording.duration)?;
+        let stored = StoredSession {
+            video: recording.path.clone(),
+            session,
+        };
+        let dialog = app
+            .dialog()
+            .file()
+            .add_filter("確認ファイル", &["json"])
+            .set_file_name("確認作業.json");
+        save_file(dialog, |file| {
+            Ok(serde_json::to_writer_pretty(file, &stored)?)
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn analyze_video(app: AppHandle, game: String) -> Response<Analysis> {
+    background(move || {
+        let recording = app.state::<Editor>().get()?;
+        let directory = app.path().app_local_data_dir()?.join("analysis");
+        fs::create_dir_all(&directory)?;
+        let batch = tempfile::Builder::new()
+            .prefix("recording-")
+            .tempdir_in(directory)?;
+        let output = batch.path().join("timestamps");
+        let markers = review::analyze(game.trim(), &recording.path, &output)?;
+        let _ = batch.keep();
+        Ok(Analysis { markers, output })
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn timeline_thumbnails(editor: State<'_, Editor>) -> Response<Vec<Option<String>>> {
+    let recording = editor.get().map_err(error_message)?;
+    background(move || video::thumbnails(&recording.path, recording.duration)).await
+}
+
+#[tauri::command]
+pub async fn timeline_waveform(editor: State<'_, Editor>) -> Response<Vec<f32>> {
+    let recording = editor.get().map_err(error_message)?;
+    background(move || video::waveform(&recording.path, recording.duration)).await
+}
+
+#[tauri::command]
+pub async fn step_frame(editor: State<'_, Editor>, position: f64, direction: i32) -> Response<f64> {
+    let recording = editor.get().map_err(error_message)?;
+    background(move || recording.frame_after_step(position, direction)).await
+}
+
+#[tauri::command]
+pub fn copy_description(app: AppHandle, rows: Vec<ReviewRow>) -> Response<()> {
+    let text = review::render(rows).map_err(error_message)?;
+    app.clipboard()
+        .write_text(text)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn save_description(app: AppHandle, rows: Vec<ReviewRow>) -> Response<bool> {
+    background(move || {
+        let text = review::render(rows)?;
+        let dialog = app
+            .dialog()
+            .file()
+            .add_filter("テキスト", &["txt"])
+            .set_file_name("timestamps.txt");
+        save_file(dialog, |file| Ok(file.write_all(text.as_bytes())?))
+    })
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn confirmation_file_round_trips_source_position_and_reviewed_markers() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let source = directory.path().join("source.mp4");
+        fs::write(&source, b"original recording")?;
+        let confirmation = directory.path().join("review.json");
+        let stored = StoredSession {
+            video: source.clone(),
+            session: Session {
+                version: 1,
+                game: "ゲーム".into(),
+                position: 4.125,
+                markers: vec![Marker {
+                    id: "marker".into(),
+                    start: 2.125,
+                    seen: Some(3.0),
+                    heading: "確認済みの場面".into(),
+                    reviewed: true,
+                }],
+            },
+        };
+        write_new_file(&confirmation, |file| {
+            Ok(serde_json::to_writer_pretty(file, &stored)?)
+        })?;
+        let restored: StoredSession = serde_json::from_reader(File::open(confirmation)?)?;
+        restored.session.validate(5.0)?;
+        assert_eq!(restored.video, source);
+        assert_eq!(restored.session.position, 4.125);
+        assert_eq!(restored.session.markers[0].seen, Some(3.0));
+        assert!(restored.session.markers[0].reviewed);
+        assert!(restored.session.validate(4.0).is_err());
+        assert_eq!(fs::read(source)?, b"original recording");
+        Ok(())
+    }
+
+    #[test]
+    fn export_is_complete_and_preserves_existing_files() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let output = directory.path().join("timestamps.txt");
+        let text = review::render(vec![ReviewRow {
+            start: 5.125,
+            heading: "場面<追加>".into(),
+        }])?;
+        write_new_file(&output, |file| Ok(file.write_all(text.as_bytes())?))?;
+        assert!(write_new_file(&output, |file| Ok(file.write_all(b"replacement")?)).is_err());
+        assert_eq!(fs::read_to_string(&output)?, "0:05 場面＜追加＞\n");
+
+        let failed = directory.path().join("failed.txt");
+        assert!(
+            write_new_file(&failed, |file| {
+                file.write_all(b"partial data")?;
+                anyhow::bail!("simulated interruption")
+            })
+            .is_err()
+        );
+        assert!(!failed.exists());
+        Ok(())
+    }
+}
