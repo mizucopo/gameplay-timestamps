@@ -52,6 +52,7 @@ pub fn run() {
             editor::choose_video,
             editor::choose_session,
             editor::save_session,
+            editor::lookup_game,
             editor::analyze_video,
             editor::timeline_thumbnails,
             editor::timeline_waveform,

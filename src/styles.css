@@ -155,6 +155,14 @@ button.secondary-danger {
   color: #ffabb1;
 }
 
+.game-warning {
+  margin: 0;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--amber);
+}
+
 .file-menu {
   position: relative;
   margin-left: auto;
@@ -626,4 +634,20 @@ dialog h2 {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+}
+
+#game-choice {
+  width: min(420px, calc(100% - 32px));
+}
+
+.game-candidates {
+  display: grid;
+  gap: 6px;
+  margin-block: 14px;
+}
+
+.game-candidates button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
 }

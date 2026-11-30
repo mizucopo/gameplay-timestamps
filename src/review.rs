@@ -60,6 +60,7 @@ pub fn render(rows: Vec<ReviewRow>) -> Result<String> {
     Ok(String::from_utf8(result)?)
 }
 
+pub mod game;
 pub mod video;
 
 #[cfg(test)]

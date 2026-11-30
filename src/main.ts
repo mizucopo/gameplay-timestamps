@@ -14,6 +14,9 @@ interface Analysis {
   output: string;
 }
 
+type GameLookup =
+  { status: "no_matches" } | { status: "refine" } | { status: "choices"; candidates: string[] };
+
 function element<T extends HTMLElement>(id: string, type: new () => T): T {
   const found = document.getElementById(id);
   if (!(found instanceof type)) {
@@ -24,6 +27,10 @@ function element<T extends HTMLElement>(id: string, type: new () => T): T {
 
 const video = element("video", HTMLVideoElement);
 const game = element("game", HTMLInputElement);
+const lookupGame = element("lookup-game", HTMLButtonElement);
+const gameWarning = element("game-warning", HTMLElement);
+const gameChoice = element("game-choice", HTMLDialogElement);
+const gameCandidates = element("game-candidates", HTMLElement);
 const analyze = element("analyze", HTMLButtonElement);
 const openVideo = element("open-video", HTMLButtonElement);
 const openSession = element("open-session", HTMLButtonElement);
@@ -66,6 +73,7 @@ let playbackRevision = 0;
 let playbackRate: (typeof playbackRates)[number] = 1;
 let frameStepPending = false;
 let busy = false;
+let broadGameQuery: string | null = null;
 let pendingPosition = 0;
 let refreshingClock = false;
 let menuAnchor: HTMLElement | null = null;
@@ -145,7 +153,16 @@ function controlState(): void {
   openSession.disabled = busy;
   saveSession.disabled = busy || source === null;
   game.disabled = busy;
-  analyze.disabled = busy || source === null || !game.value.trim();
+  const query = game.value.trim();
+  const refineGame = query === broadGameQuery;
+  lookupGame.disabled = busy || !query;
+  analyze.disabled = busy || source === null || !query;
+  gameWarning.hidden = !refineGame;
+  if (refineGame) {
+    game.setAttribute("aria-describedby", gameWarning.id);
+  } else {
+    game.removeAttribute("aria-describedby");
+  }
   add.disabled = busy || source === null;
   undo.disabled = busy || !review.canUndo;
   redo.disabled = busy || !review.canRedo;
@@ -211,6 +228,7 @@ function loadVideo(next: VideoInfo, session?: Session): void {
   frameStepPending = false;
   if (session) {
     game.value = session.game;
+    broadGameQuery = null;
   }
   element("video-name", HTMLElement).textContent = next.path.split(/[/\\]/u).pop() ?? next.path;
   element("video-name", HTMLElement).title = next.path;
@@ -262,11 +280,58 @@ async function chooseSession(): Promise<void> {
   }
 }
 
+async function findGame(): Promise<void> {
+  const query = game.value.trim();
+  if (!query || busy || discard.open || gameChoice.open) {
+    return;
+  }
+  begin("ゲーム名の候補を探しています…");
+  let result: GameLookup;
+  try {
+    result = await invoke<GameLookup>("lookup_game", { query });
+  } catch (error) {
+    notice(`ゲーム名の候補を取得できません · ${errorMessage(error)}`, true);
+    return;
+  } finally {
+    end();
+  }
+
+  broadGameQuery = result.status === "refine" ? query : null;
+  controlState();
+  if (result.status === "no_matches") {
+    notice("候補が見つかりませんでした。入力したゲーム名で解析するか、入力を修正できます。");
+    game.focus();
+    return;
+  }
+
+  notice("");
+  if (result.status === "refine") {
+    game.focus();
+    return;
+  }
+
+  gameCandidates.replaceChildren(
+    ...result.candidates.map((name) => {
+      const option = document.createElement("button");
+      option.type = "button";
+      option.textContent = name;
+      option.addEventListener("click", () => {
+        game.value = name;
+        controlState();
+        gameChoice.close();
+      });
+      return option;
+    }),
+  );
+  gameChoice.showModal();
+}
+
 async function analyzeVideo(): Promise<void> {
   const title = game.value.trim();
   if (!source || !title || busy || !(await confirmDiscard())) {
     return;
   }
+  broadGameQuery = null;
   begin("解析中…");
   try {
     const result = await invoke<Analysis>("analyze_video", { game: title });
@@ -702,7 +767,7 @@ function editField(event: KeyboardEvent, field: HTMLInputElement): void {
 }
 
 function handleShortcut(event: KeyboardEvent): void {
-  if (discard.open || event.defaultPrevented) {
+  if (discard.open || gameChoice.open || event.defaultPrevented) {
     return;
   }
   if (!menu.hidden) {
@@ -725,6 +790,7 @@ function handleShortcut(event: KeyboardEvent): void {
     action.action === "play" &&
     (target === speedDown ||
       target === speedUp ||
+      target === lookupGame ||
       (target instanceof HTMLInputElement && target.type === "checkbox"))
   ) {
     return;
@@ -787,6 +853,8 @@ element("analyze-form", HTMLFormElement).addEventListener("submit", (event) => {
   void analyzeVideo();
 });
 game.addEventListener("input", controlState);
+lookupGame.addEventListener("click", () => void findGame());
+gameChoice.addEventListener("close", () => game.focus());
 copy.addEventListener("click", () => void exportDescription("copy_description"));
 saveText.addEventListener("click", () => void exportDescription("save_description"));
 

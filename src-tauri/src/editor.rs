@@ -265,6 +265,11 @@ pub async fn save_session(app: AppHandle, session: Session) -> Response<bool> {
 }
 
 #[tauri::command]
+pub async fn lookup_game(query: String) -> Response<review::game::Lookup> {
+    background(move || review::game::lookup(&query)).await
+}
+
+#[tauri::command]
 pub async fn analyze_video(app: AppHandle, game: String) -> Response<Analysis> {
     background(move || {
         let recording = app.state::<Editor>().get()?;

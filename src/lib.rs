@@ -35,6 +35,10 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
 
+const DEFAULT_VLM_BASE: &str = "http://127.0.0.1:8000/v1";
+const VLM_BASE_ENV: &str = "GAMEPLAY_VLM_BASE";
+const VLM_MODEL_ENV: &str = "GAMEPLAY_VLM_MODEL";
+
 /// ゲームの録画を全編走査し、YouTube 概要欄用の日本語タイムスタンプを作成します。
 #[derive(Parser)]
 #[command(version)]
@@ -58,12 +62,12 @@ struct Args {
     /// 同一 PC の OpenAI 互換 API
     #[arg(
         long,
-        env = "GAMEPLAY_VLM_BASE",
-        default_value = "http://127.0.0.1:8000/v1"
+        env = VLM_BASE_ENV,
+        default_value = DEFAULT_VLM_BASE
     )]
     api_base: String,
     /// 視覚モデルの served model name（モデル1個のときは自動）
-    #[arg(long, env = "GAMEPLAY_VLM_MODEL")]
+    #[arg(long, env = VLM_MODEL_ENV)]
     model: Option<String>,
     /// 走査間隔（秒）。短い出来事を残す既定値は 1
     #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=60))]

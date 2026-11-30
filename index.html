@@ -15,6 +15,7 @@
         <form id="analyze-form">
           <label for="game">ゲーム名</label>
           <input id="game" name="game" autocomplete="off" placeholder="略称でも入力できます" />
+          <button id="lookup-game" type="button">候補を探す</button>
           <button id="analyze" type="submit" class="primary">解析</button>
         </form>
         <details class="file-menu">
@@ -26,6 +27,9 @@
         </details>
       </header>
       <p id="status" class="status" role="status"></p>
+      <p id="game-warning" class="game-warning" role="alert" hidden>
+        ゲーム名の候補が多すぎます。シリーズ番号や副題などを足して、もう一度候補を探してください。
+      </p>
       <div class="workspace">
         <section class="preview-pane" aria-label="動画プレビュー">
           <div class="preview">
@@ -156,6 +160,13 @@
       </section>
     </main>
     <div id="marker-menu" class="menu marker-menu" role="menu" hidden></div>
+    <dialog id="game-choice" aria-labelledby="game-choice-heading">
+      <h2 id="game-choice-heading">ゲームを選択</h2>
+      <div id="game-candidates" class="game-candidates"></div>
+      <form method="dialog" class="dialog-actions">
+        <button>入力を修正</button>
+      </form>
+    </dialog>
     <dialog id="discard">
       <form method="dialog">
         <h2>保存していない編集があります</h2>
