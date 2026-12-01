@@ -28,6 +28,7 @@ mod scene;
 mod sheet;
 mod speech;
 mod spelling;
+mod visit;
 
 use std::path::{Path, PathBuf};
 use std::{env, fs};
@@ -149,8 +150,15 @@ fn generate(game: &str, video: &Path, output: &Path, settings: AnalysisSettings)
         settings.inference_cache.as_deref(),
     )?;
     let mut drops = item::Drops::default();
-    let (mut phases, last_sample) =
-        notice::supplement(&analyzer, &video, SCAN_STEP, &mut scan, &mut drops)?;
+    let mut visits = visit::Tracker::default();
+    let (mut phases, last_sample) = notice::supplement(
+        &analyzer,
+        &video,
+        SCAN_STEP,
+        &mut scan,
+        &mut drops,
+        &mut visits,
+    )?;
     speech::supplement(&analyzer, &video, &subtitles, &mut scan)?;
     let mut events = scan.events;
     meetings::qualify(&mut events, &analyzer, &video)?;
@@ -184,6 +192,7 @@ fn generate(game: &str, video: &Path, output: &Path, settings: AnalysisSettings)
         &dictionary,
     )?;
     let coverage = last_sample.filter(|_| scan.complete && phases_complete && chapters_complete);
+    visit::merge(visits, &mut events, &analyzer, &video);
     description::write(work.path(), events, coverage)?;
     fs::rename(work.path(), output).context("結果の出力先を確定できません")
 }

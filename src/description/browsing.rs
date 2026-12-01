@@ -34,6 +34,36 @@ fn describes_view(title: &str) -> bool {
             .is_some_and(|(label, _)| ["場所の紹介", "地点情報", "施設案内"].contains(&label))
 }
 
+fn reference_update(heading: &str) -> bool {
+    static UPDATE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"^(?:(?:(?P<topic>[^、。]+)の)?",
+            r"(?:人物リスト|人物一覧|人物情報|人物図鑑|プロフィール|資料|用語集)",
+            r"(?:「[^」]+」|『[^』]+』)?[がの]?|「[^」]+」の詳細が資料に)",
+            r"更新(?:通知(?:を確認)?|され(?:ました|る|た)?)?",
+            r"(?:、(?:[^、。]+の)?(?:プロフィール|内容|詳細)[がを]",
+            r"(?:段階的に)?表示(?:される|された|する)?)?[。！!]?$",
+        ))
+        .unwrap()
+    });
+    static REFERENCE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?:入手|獲得|取得|手に入れる|受け取[りる])(?:方法|手順|条件|履歴|先|場所)")
+            .unwrap()
+    });
+    // A model can repeat a reference-update heading after the notice has
+    // disappeared. Archive the claim even if the visible page has moved on.
+    UPDATE.captures(heading).is_some_and(|parts| {
+        parts.name("topic").is_none_or(|topic| {
+            let topic = topic.as_str();
+            !item::acquisition(&REFERENCE.replace_all(topic, ""))
+                && !mentions(
+                    topic,
+                    &["発見し", "解放し", "開始し", "発見と", "解放と", "開始と"],
+                )
+        })
+    })
+}
+
 // When a map's title is lost to OCR, other named sites remain visible around
 // the selected site's description. A single place name is equally common in play.
 fn map_index(event: &Event, proof: &str) -> bool {
@@ -102,6 +132,9 @@ pub(super) fn browsing_only(event: &Event) -> bool {
     if event.screen_label.is_some() {
         return false;
     }
+    if reference_update(&event.heading) {
+        return true;
+    }
     if super::progress::arrival_claim(event).is_some() {
         return true;
     }
@@ -160,6 +193,103 @@ mod tests {
         assert!(!browsing_only(&map));
         map.ocr = "10 青の森 青の森 青の森 メニュー".into();
         assert!(!browsing_only(&map));
+    }
+
+    #[test]
+    fn passive_reference_updates_keep_their_full_evidence_without_hiding_progress()
+    -> anyhow::Result<()> {
+        let mut events = vec![
+            row("動画開始", "録画の先頭", ""),
+            row(
+                "資料の更新通知",
+                "更新ページを開くボタン",
+                "10 《資料》が更新されました！",
+            ),
+            row(
+                "「旅人」の人物情報が更新された",
+                "港での会話に戻った",
+                "10 港に着いたね！",
+            ),
+            row(
+                "人物リストが更新され、船長のプロフィールが表示",
+                "人物リストの閲覧",
+                "10 人物リスト",
+            ),
+            row(
+                "「帆船」の資料が更新され、詳細が段階的に表示される",
+                "資料の閲覧",
+                "10 資料",
+            ),
+            row(
+                "「貝殻」の発見と資料更新",
+                "貝殻を発見した表示",
+                "10 《貝殻》を発見しました！ 更新ページを開く",
+            ),
+            row(
+                "「航海」シナリオ開始",
+                "開始カード",
+                "10 「航海」 はじめる 更新ページを開く",
+            ),
+            row(
+                "貝殻を入手して帆船の資料が更新された",
+                "入手の表示",
+                "10 貝殻を入手しました！",
+            ),
+            row(
+                "クエスト「桟橋の修理」進捗更新",
+                "クエストの更新通知",
+                "10 クエスト更新 桟橋の修理",
+            ),
+        ];
+        for (t, event) in events.iter_mut().enumerate() {
+            event.start = t as u64;
+        }
+        let mut expected_archive = Vec::new();
+        for event in &events {
+            serde_json::to_writer(&mut expected_archive, event)?;
+            expected_archive.push(b'\n');
+        }
+        let dir = tempfile::tempdir()?;
+        super::super::write(dir.path(), events, None)?;
+        let published = std::fs::read_to_string(dir.path().join("timestamps.txt"))?;
+        assert_eq!(
+            published.lines().collect::<Vec<_>>(),
+            [
+                "0:00 動画開始",
+                "0:05 「貝殻」の発見と資料更新",
+                "0:06 「航海」シナリオ開始",
+                "0:07 貝殻を入手して帆船の資料が更新された",
+                "0:08 クエスト「桟橋の修理」進捗更新",
+            ]
+        );
+        let archived = std::fs::read(dir.path().join("evidence-full.jsonl"))?;
+        assert_eq!(archived, expected_archive);
+        Ok(())
+    }
+
+    #[test]
+    fn actual_acquisitions_and_reference_entries_have_different_publication_rules() {
+        for title in [
+            "貝殻を手に入れて帆船の資料が更新された",
+            "貝殻の入手に伴い帆船の資料が更新された",
+            "船員から貝殻を受け取って帆船の資料が更新された",
+        ] {
+            assert!(!browsing_only(&row(
+                title,
+                "貝殻の入手を確認",
+                "10 貝殻を入手しました"
+            )));
+        }
+        for title in [
+            "貝殻の入手方法の資料が更新された",
+            "貝殻の受け取り方法の資料が更新された",
+        ] {
+            assert!(browsing_only(&row(
+                title,
+                "画面に更新通知が表示される",
+                "10 《資料》が更新されました！"
+            )));
+        }
     }
 
     #[test]
