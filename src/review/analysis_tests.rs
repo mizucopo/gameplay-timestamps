@@ -1,4 +1,5 @@
-//! Exercise the public CLI, actual video timestamps and local model wire format.
+//! Exercise desktop analysis with actual video timestamps and a local model fixture.
+use super::{AnalysisSettings, analyze_with_settings};
 use anyhow::{Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
@@ -6,9 +7,23 @@ use std::{
     fs,
     io::{BufRead, BufReader, Read, Write},
     net::TcpListener,
+    path::Path,
     process::Command,
     thread,
 };
+
+fn settings(api_base: &str, model: &str, directory: &Path) -> AnalysisSettings {
+    AnalysisSettings {
+        api_base: api_base.into(),
+        model: Some(model.into()),
+        dictionary_cache: directory.join("dictionaries"),
+        search_online: false,
+        transcriber: None,
+        use_ocr: false,
+        ocr_command: None,
+        inference_cache: None,
+    }
+}
 
 fn model() -> Result<(String, thread::JoinHandle<Result<usize>>)> {
     let server = TcpListener::bind("127.0.0.1:0")?;
@@ -195,27 +210,26 @@ fn scene_changes_preserve_the_opening_nearby_quests_and_later_evidence() -> Resu
     use std::os::unix::fs::PermissionsExt;
 
     let tmp = tempfile::tempdir()?;
-    let ocr = tmp.path().join("read-color-card");
-    fs::write(
-        &ocr,
-        r#"#!/usr/bin/env python3
-import os, subprocess, sys
+    let ocr_directory = tmp.path().join("ocr");
+    fs::create_dir(&ocr_directory)?;
+    let ocr_script = r#"#!/usr/bin/env python3
+from pathlib import Path
+import subprocess, sys
+game = Path(__file__).name
 rgb = subprocess.check_output(
     ["ffmpeg", "-v", "error", "-i", "pipe:0", "-vf", "scale=1:1", "-frames:v", "1",
      "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"], input=sys.stdin.buffer.read())
-if os.environ["TEST_SCENE"] == "先頭の検証" and rgb[2] > 120:
+if game == "先頭の検証" and rgb[2] > 120:
     print("依頼名：灯台の配達\n依頼人：館長\n報酬：金貨\n達成条件：古地図を届ける")
-elif os.environ["TEST_SCENE"] == "再開の検証":
+elif game == "再開の検証":
     if rgb[2] > 120: print("ロード スロット")
     if rgb[1] > 85: print("橋の修理の依頼を再開")
-elif os.environ["TEST_SCENE"] in ("地名の検証", "早い地名の検証"):
+elif game in ("地名の検証", "早い地名の検証"):
     if rgb[0] > 185 and rgb[1] > 185: print("旧市街\nマップ")
     elif 140 < rgb[0] < 180 and 140 < rgb[1] < 180: print("スキップ")
     elif (35 < rgb[0] < 65 and 35 < rgb[1] < 65) or (rgb[2] > 150 and rgb[0] < 80):
         print("宝石宮殿")
-"#,
-    )?;
-    fs::set_permissions(&ocr, fs::Permissions::from_mode(0o755))?;
+"#;
     let (base, server) = model()?;
     let palace_scene = "drawbox=color=0xc8c8c8:t=fill,drawbox=color=0x646464:t=fill:enable='eq(t,2)',drawbox=color=0x303030:t=fill:enable='eq(t,3)',drawbox=color=0xa0a0a0:t=fill:enable='between(t,4,5)',drawbox=color=blue:t=fill:enable='gte(t,6)'";
     let palace_headings = "0:00 動画開始\n0:01 旧市街の紹介\n0:02 宝石宮殿の紹介\n";
@@ -255,29 +269,20 @@ elif os.environ["TEST_SCENE"] in ("地名の検証", "早い地名の検証"):
                 .success()
         );
         let out = tmp.path().join(game);
-        let result = Command::new(env!("CARGO_BIN_EXE_gameplay-timestamps"))
-            .arg(game)
-            .arg(&video)
-            .args([
-                "--api-base",
-                &base,
-                "--model",
-                "fixture",
-                "--no-audio",
-                "--search",
-                "off",
-                "--ocr-command",
-            ])
-            .arg(&ocr)
-            .arg("-o")
-            .arg(&out)
-            .env("TEST_SCENE", game)
-            .output()?;
-        ensure!(
-            result.status.success(),
-            "{}",
-            String::from_utf8_lossy(&result.stderr)
-        );
+        let ocr = ocr_directory.join(game);
+        fs::write(&ocr, ocr_script)?;
+        fs::set_permissions(&ocr, fs::Permissions::from_mode(0o755))?;
+        let settings = AnalysisSettings {
+            use_ocr: true,
+            ocr_command: Some(ocr),
+            ..settings(&base, "fixture", tmp.path())
+        };
+        let detections = analyze_with_settings(game, &video, &out, settings)?;
+        let displayed: Vec<_> = detections
+            .iter()
+            .map(|detection| format!("{} {}\n", crate::clock(detection.start), detection.heading))
+            .collect();
+        assert_eq!(displayed.concat(), expected);
         assert_eq!(fs::read_to_string(out.join("timestamps.txt"))?, expected);
         if game.ends_with("地名の検証") {
             let seen = if game == "早い地名の検証" {
@@ -327,28 +332,11 @@ fn silent_recording_keeps_distinct_starts_and_links_later_evidence() -> Result<(
     let (base, server) = model()?;
     for name in ["first", "second"] {
         let out = tmp.path().join(name);
-        let result = Command::new(env!("CARGO_BIN_EXE_gameplay-timestamps"))
-            .arg("サンプル")
-            .arg(&video)
-            .args([
-                "--api-base",
-                &base,
-                "--model",
-                "test",
-                "--search",
-                "off",
-                "--no-ocr",
-                "--no-audio",
-            ])
-            .env("GAMEPLAY_INFERENCE_CACHE", tmp.path().join("cache"))
-            .arg("-o")
-            .arg(&out)
-            .output()?;
-        ensure!(
-            result.status.success(),
-            "{}",
-            String::from_utf8_lossy(&result.stderr)
-        );
+        let settings = AnalysisSettings {
+            inference_cache: Some(tmp.path().join("cache")),
+            ..settings(&base, "test", tmp.path())
+        };
+        analyze_with_settings("サンプル", &video, &out, settings)?;
         assert_eq!(
             fs::read_to_string(out.join("timestamps.txt"))?,
             "0:00 動画開始\n0:09 プレイ再開\n0:13 港の紹介\n3:16 時計職人の依頼\n"
@@ -411,29 +399,11 @@ fn cached_enemy_guesses_are_checked_at_their_original_frame_before_publication()
     let (base, server) = model()?;
     let cache = tmp.path().join("cache");
     let run = |name: &str| -> Result<()> {
-        let output = Command::new(env!("CARGO_BIN_EXE_gameplay-timestamps"))
-            .arg("敵役の検証")
-            .arg(&video)
-            .args([
-                "--api-base",
-                &base,
-                "--model",
-                "fixture",
-                "--search",
-                "off",
-                "--no-ocr",
-                "--no-audio",
-                "--inference-cache",
-            ])
-            .arg(&cache)
-            .arg("-o")
-            .arg(tmp.path().join(name))
-            .output()?;
-        ensure!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        let settings = AnalysisSettings {
+            inference_cache: Some(cache.clone()),
+            ..settings(&base, "fixture", tmp.path())
+        };
+        analyze_with_settings("敵役の検証", &video, &tmp.path().join(name), settings)?;
         Ok(())
     };
     run("seed")?;
@@ -644,30 +614,13 @@ if 185<r<225 and 150<g<195 and b>210: print("戦闘開始！")
     let (base, server) = model()?;
     let cache = tmp.path().join("cache");
     let run = |dir: &str| -> Result<()> {
-        let out = Command::new(env!("CARGO_BIN_EXE_gameplay-timestamps"))
-            .arg("敵役の検証")
-            .arg(&video)
-            .args([
-                "--api-base",
-                &base,
-                "--model",
-                "unreliable-hud-position",
-                "--search",
-                "off",
-                "--no-audio",
-                "--ocr-command",
-            ])
-            .arg(&ocr)
-            .arg("--inference-cache")
-            .arg(&cache)
-            .arg("-o")
-            .arg(tmp.path().join(dir))
-            .output()?;
-        ensure!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        let settings = AnalysisSettings {
+            use_ocr: true,
+            ocr_command: Some(ocr.clone()),
+            inference_cache: Some(cache.clone()),
+            ..settings(&base, "unreliable-hud-position", tmp.path())
+        };
+        analyze_with_settings("敵役の検証", &video, &tmp.path().join(dir), settings)?;
         Ok(())
     };
     run("seed")?;

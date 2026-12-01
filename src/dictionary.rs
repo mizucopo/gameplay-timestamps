@@ -145,21 +145,12 @@ fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Option<T>> {
     Ok(Some(serde_json::from_reader(file)?))
 }
 
-pub fn load(game: &str, edition: &str, cache: &Path, provider: &str) -> Result<Dictionary> {
+pub fn load(game: &str, edition: &str, cache: &Path, search_online: bool) -> Dictionary {
     let mut dictionary = Dictionary::default();
-    let selected = match provider {
-        "off" => return Ok(dictionary),
-        "cache" => None,
-        "auto" => PROVIDERS.into_iter().find(|name| configured(name)),
-        name if PROVIDERS.contains(&name) => {
-            if configured(name) {
-                Some(name)
-            } else {
-                eprintln!("{} が未設定です。取得済みの辞書で続行します", setting(name));
-                None
-            }
-        }
-        _ => bail!("辞書検索に指定できる値は auto, brave, tavily, command, cache, off です"),
+    let selected = if search_online {
+        PROVIDERS.into_iter().find(|name| configured(name))
+    } else {
+        None
     };
     // Hand-verified aliases and edition-specific context can coexist with fetched entries.
     match read_json::<Vec<Glossary>>(&cache.join("local.json")) {
@@ -218,7 +209,7 @@ pub fn load(game: &str, edition: &str, cache: &Path, provider: &str) -> Result<D
             }
         }
     }
-    Ok(dictionary)
+    dictionary
 }
 
 fn save(cache: &Path, path: &Path, glossary: &Glossary) -> Result<()> {
@@ -907,7 +898,7 @@ mod tests {
     }
 
     #[test]
-    fn cache_is_reusable_across_parts_and_off_disables_all_sources() {
+    fn cache_is_reusable_across_parts_of_the_same_edition() {
         let dir = tempfile::tempdir().unwrap();
         let game = "テスト/作品";
         let glossary = Glossary {
@@ -936,14 +927,11 @@ mod tests {
             },
         )
         .unwrap();
-        let load_for = |edition, mode| {
-            load(game, edition, dir.path(), mode)
-                .unwrap()
-                .resolve("暁塔で探索", &frame("場所：暁塔"))
+        let load_for = |edition| {
+            load(game, edition, dir.path(), false).resolve("暁塔で探索", &frame("場所：暁塔"))
         };
-        assert_eq!(load_for("移植版", "cache"), "夜明けの塔で探索");
-        assert_eq!(load_for("原作", "cache"), "暁塔で探索");
-        assert_eq!(load_for("移植版", "off"), "暁塔で探索");
+        assert_eq!(load_for("移植版"), "夜明けの塔で探索");
+        assert_eq!(load_for("原作"), "暁塔で探索");
     }
 
     #[test]
@@ -963,14 +951,14 @@ mod tests {
             )
         };
         save_entries(&entries)?;
-        let load_for = |edition| load("物語", edition, dir.path(), "cache");
-        let book = load_for("原作")?;
+        let load_for = |edition| load("物語", edition, dir.path(), false);
+        let book = load_for("原作");
         assert_eq!(book.chapter_title("3"), Some(("海の朝", source)));
         assert_eq!(book.chapter_title("2"), None);
-        assert_eq!(load_for("新版")?.chapter_title("3"), None);
+        assert_eq!(load_for("新版").chapter_title("3"), None);
         entries.push(json!({"name": "別の章名", "chapter": "３", "url": source}));
         save_entries(&entries)?;
-        assert_eq!(load_for("原作")?.chapter_title("3"), None);
+        assert_eq!(load_for("原作").chapter_title("3"), None);
         Ok(())
     }
 
