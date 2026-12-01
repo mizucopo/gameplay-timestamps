@@ -21,7 +21,8 @@ fn named_progress(event: &Event) -> bool {
     let Some(name) = event.screen_label.as_deref().filter(|s| !s.is_empty()) else {
         return false;
     };
-    map::movement_destination(&event.heading) == Some(name)
+    crate::visit::confirmed(event)
+        || map::movement_destination(&event.heading) == Some(name)
         || event.heading.strip_suffix("戦開始") == Some(name)
         || event
             .heading

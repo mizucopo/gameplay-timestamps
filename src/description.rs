@@ -583,7 +583,10 @@ fn select(events: &mut [Event]) -> Vec<bool> {
             if turn {
                 last_turn = Some((event.heading.as_str(), event.seen));
             }
-            let priority = if proof.is_some() || structure::boundary(event).is_some() {
+            let priority = if proof.is_some()
+                || structure::boundary(event).is_some()
+                || crate::visit::confirmed(event)
+            {
                 3
             } else {
                 editor::chapter_priority(event)

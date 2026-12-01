@@ -431,6 +431,7 @@ pub fn supplement(
     step: u32,
     scan: &mut Scan,
     drops: &mut crate::item::Drops,
+    visits: &mut crate::visit::Tracker,
 ) -> Result<(crate::phase::Candidates, Option<u64>)> {
     let mut phases = crate::phase::Candidates::default();
     if !a.use_ocr {
@@ -450,6 +451,7 @@ pub fn supplement(
             group.clear();
         }
         let img = image::load_from_memory_with_format(&frame.jpeg, ImageFormat::Jpeg)?;
+        visits.observe(&frame, &img, a.ocr_command, a.dir);
         phases.observe(frame.second, &img, a.ocr_command);
         if !scan.cursor_seconds.contains(&frame.second) {
             drops.observe(&frame, &img);
@@ -460,6 +462,7 @@ pub fn supplement(
         Ok(())
     })
     .and_then(|()| nominate_group(&group, a.ocr_command, &mut seeds));
+    visits.finish(a.ocr_command, a.dir);
     phases.flush(a.ocr_command);
     if let Err(error) = sweep {
         eprintln!("依頼通知の追加走査を続けられません ({error})");
@@ -618,6 +621,7 @@ if any(b > 150 and b > r + 60 for r, g, b in zip(pixels[::3], pixels[1::3], pixe
             1,
             &mut scan,
             &mut crate::item::Drops::default(),
+            &mut crate::visit::Tracker::default(),
         )?;
         assert_eq!(coverage, Some(21));
         let card = scan.events.last().unwrap();
@@ -654,6 +658,7 @@ print("クエスト完了\n北の渡し")
             1,
             &mut scan,
             &mut crate::item::Drops::default(),
+            &mut crate::visit::Tracker::default(),
         )?;
         assert!(adapter.with_extension("single").exists());
         assert_eq!(coverage, None);
