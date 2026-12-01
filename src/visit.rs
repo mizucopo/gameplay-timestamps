@@ -169,20 +169,27 @@ fn read_visit(
         return Ok(None);
     };
     let mut readings = Vec::new();
-    for frame in after.iter().map(|p| &p.frame).take(4) {
-        let text = read(frame, false)?;
-        let reading = place(&text);
-        readings.push((frame, text, reading));
-    }
-    if readings.iter().all(|(_, _, place)| place.is_none()) {
-        for (frame, text, label) in readings
-            .iter_mut()
-            .filter(|(_, text, _)| date(text).is_some())
-        {
-            let full = read(frame, true)?;
-            *label = place(&full);
-            text.push('\n');
-            text.push_str(&full);
+    // Keep the early caption even when its place name requires a full-screen
+    // reread. Only extend the search when the short interval supplies no name.
+    for batch in after.chunks(4) {
+        let offset = readings.len();
+        for picture in batch {
+            let text = read(&picture.frame, false)?;
+            let reading = place(&text);
+            readings.push((&picture.frame, text, reading));
+        }
+        let batch = &mut readings[offset..];
+        if batch.iter().all(|(_, _, place)| place.is_none()) {
+            for (frame, text, label) in batch.iter_mut().filter(|(_, text, _)| date(text).is_some())
+            {
+                let full = read(frame, true)?;
+                *label = place(&full);
+                text.push('\n');
+                text.push_str(&full);
+            }
+        }
+        if batch.iter().any(|(_, _, place)| place.is_some()) {
+            break;
         }
     }
     let Some((card, _, Some((area, name)))) = readings.iter().find(|(_, _, place)| place.is_some())
@@ -515,18 +522,22 @@ mod tests {
         }
     }
 
-    fn pictures(start: u64) -> Vec<Rc<Picture>> {
-        (start - 2..=start + 4)
+    fn pictures_with_fade(start: u64, dark_seconds: u64) -> Vec<Rc<Picture>> {
+        (start - 2..=start + FOLLOW)
             .map(|second| {
                 Rc::new(Picture {
                     frame: Frame {
                         second,
                         jpeg: vec![(second - (start - 2)) as u8],
                     },
-                    dark: (start..start + 3).contains(&second),
+                    dark: (start..start + dark_seconds).contains(&second),
                 })
             })
             .collect()
+    }
+
+    fn pictures(start: u64) -> Vec<Rc<Picture>> {
+        pictures_with_fade(start, 3)
     }
 
     #[test]
@@ -616,6 +627,42 @@ mod tests {
             Ok(text.into())
         })?;
         assert!(visit.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn a_caption_after_a_four_second_fade_uses_the_original_start() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        std::fs::create_dir(dir.path().join("frames"))?;
+        let visit = read_visit(20, &pictures_with_fade(20, 4), dir.path(), |frame, full| {
+            Ok(match (frame.second, full) {
+                (24 | 25, false) => "198X年7月2日午後\n《霧島》西の桟橋前",
+                _ => "",
+            }
+            .into())
+        })?
+        .unwrap();
+        assert_eq!((visit.start, visit.seen, visit.taken_from), (20, 24, 24));
+        assert_eq!(visit.place, "西の桟橋前");
+        assert_eq!(std::fs::read(dir.path().join(visit.card_image))?, [6]);
+        Ok(())
+    }
+
+    #[test]
+    fn full_screen_reread_can_keep_an_earlier_caption_than_the_later_crop() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        std::fs::create_dir(dir.path().join("frames"))?;
+        let visit = read_visit(20, &pictures(20), dir.path(), |frame, full| {
+            Ok(match (frame.second, full) {
+                (19, true) => "東門\n広場\n西の桟橋",
+                (21, false) => "198X年7月2日午後",
+                (21, true) | (24, false) => "《霧島》西の桟橋前",
+                _ => "",
+            }
+            .into())
+        })?
+        .unwrap();
+        assert_eq!((visit.start, visit.taken_from, visit.seen), (20, 21, 23));
         Ok(())
     }
 

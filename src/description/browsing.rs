@@ -46,27 +46,20 @@ fn reference_update(heading: &str) -> bool {
         ))
         .unwrap()
     });
+    static REFERENCE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?:入手|獲得|取得|手に入れる|受け取[りる])(?:方法|手順|条件|履歴|先|場所)")
+            .unwrap()
+    });
     // A model can repeat a reference-update heading after the notice has
     // disappeared. Archive the claim even if the visible page has moved on.
     UPDATE.captures(heading).is_some_and(|parts| {
         parts.name("topic").is_none_or(|topic| {
-            !mentions(
-                topic.as_str(),
-                &[
-                    "入手し",
-                    "取得し",
-                    "獲得し",
-                    "発見し",
-                    "解放し",
-                    "開始し",
-                    "入手と",
-                    "取得と",
-                    "獲得と",
-                    "発見と",
-                    "解放と",
-                    "開始と",
-                ],
-            )
+            let topic = topic.as_str();
+            !item::acquisition(&REFERENCE.replace_all(topic, ""))
+                && !mentions(
+                    topic,
+                    &["発見し", "解放し", "開始し", "発見と", "解放と", "開始と"],
+                )
         })
     })
 }
@@ -272,6 +265,31 @@ mod tests {
         let archived = std::fs::read(dir.path().join("evidence-full.jsonl"))?;
         assert_eq!(archived, expected_archive);
         Ok(())
+    }
+
+    #[test]
+    fn actual_acquisitions_and_reference_entries_have_different_publication_rules() {
+        for title in [
+            "貝殻を手に入れて帆船の資料が更新された",
+            "貝殻の入手に伴い帆船の資料が更新された",
+            "船員から貝殻を受け取って帆船の資料が更新された",
+        ] {
+            assert!(!browsing_only(&row(
+                title,
+                "貝殻の入手を確認",
+                "10 貝殻を入手しました"
+            )));
+        }
+        for title in [
+            "貝殻の入手方法の資料が更新された",
+            "貝殻の受け取り方法の資料が更新された",
+        ] {
+            assert!(browsing_only(&row(
+                title,
+                "画面に更新通知が表示される",
+                "10 《資料》が更新されました！"
+            )));
+        }
     }
 
     #[test]

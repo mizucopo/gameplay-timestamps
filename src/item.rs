@@ -160,7 +160,7 @@ fn repeated(
     Ok(result)
 }
 
-fn acquisition(heading: &str) -> bool {
+pub(crate) fn acquisition(heading: &str) -> bool {
     ["入手", "獲得", "取得", "手に入れ", "受け取"]
         .iter()
         .any(|term| heading.contains(term))
