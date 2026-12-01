@@ -24,7 +24,7 @@ const LEAD: usize = 4;
 const FOLLOW: u64 = 6;
 
 // The stamp can fade in over black before the destination becomes visible.
-fn dark(image: &DynamicImage) -> bool {
+pub(crate) fn dark(image: &DynamicImage) -> bool {
     let (w, h) = image.dimensions();
     let bright = (0..12)
         .flat_map(|y| (0..20).map(move |x| (x, y)))
@@ -34,7 +34,7 @@ fn dark(image: &DynamicImage) -> bool {
     bright <= 12
 }
 
-fn date(text: &str) -> Option<String> {
+pub(crate) fn date(text: &str) -> Option<String> {
     static DATE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"[0-9０-９]{2,3}[0-9０-９XxＸｘ✕×]年[0-9０-９]{1,2}月(?:[0-9０-９]{1,2}|某)日(?:未明|早朝|午前|正午|午後|夕方|深夜|夜)?")
             .unwrap()
@@ -66,7 +66,7 @@ fn place(text: &str) -> Option<(String, String)> {
     Some((found[1].to_owned(), found[2].to_owned()))
 }
 
-fn stamp(frame: &Frame, command: Option<&Path>) -> Result<String> {
+pub(crate) fn stamp(frame: &Frame, command: Option<&Path>) -> Result<String> {
     let img = image::load_from_memory_with_format(&frame.jpeg, ImageFormat::Jpeg)?;
     let (w, h) = img.dimensions();
     let (x, y) = (w * 55 / 100, h * 66 / 100);
@@ -299,14 +299,14 @@ fn read_visit(
     }))
 }
 
-fn actor_name(s: &str) -> bool {
+pub(crate) fn actor_name(s: &str) -> bool {
     (2..=10).contains(&s.chars().count())
         && s.chars().all(|c| matches!(c, '\u{4e00}'..='\u{9fff}'))
         && !["前回", "追想", "突然", "今日", "昨日", "今回"].contains(&s)
 }
 
 // The actor can be a separate field or the subject immediately after 「追想」.
-fn scenario_actor(event: &Event) -> Option<(u64, &str, Option<&str>)> {
+pub(crate) fn scenario_actor(event: &Event) -> Option<(u64, &str, Option<&str>)> {
     timed_lines(event.seen, &event.ocr)
         .filter(|(second, _)| second.abs_diff(event.seen) <= 1)
         .filter_map(|(second, line)| {

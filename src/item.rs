@@ -1,4 +1,5 @@
 //! Confirm field pickups and gifts from the recording's own HUD and receipt text.
+mod fishing;
 mod gift;
 mod hud;
 mod reread;
@@ -24,11 +25,13 @@ pub(crate) struct Drops {
     ribbons: BTreeSet<u64>,
     messages: BTreeSet<u64>,
     speakers: BTreeSet<u64>,
+    fishing: fishing::Candidates,
 }
 
 impl Drops {
     pub(crate) fn observe(&mut self, frame: &Frame, image: &DynamicImage) {
         let Some(rgb) = image.as_rgb8() else { return };
+        self.fishing.observe(frame.second, rgb);
         if hud::stacked_ribbons(rgb) {
             self.ribbons.insert(frame.second);
         }
@@ -42,7 +45,20 @@ impl Drops {
             None => (),
         }
     }
+
+    pub(crate) fn supplement_fishing(
+        &self,
+        events: &mut Vec<Event>,
+        a: &Analyzer<'_>,
+        video: &Path,
+    ) -> Result<()> {
+        fishing::supplement(events, a, video, &self.fishing)
+    }
 }
+
+pub(crate) use fishing::{
+    archive_only as fishing_archive_only, confirmed_ending as confirmed_fishing_ending,
+};
 
 fn recognize(img: &DynamicImage, command: Option<&Path>) -> Result<String> {
     let mut bytes = Vec::new();
@@ -272,15 +288,15 @@ pub(crate) fn supplement(
     events: &mut Vec<Event>,
     a: &Analyzer<'_>,
     video: &Path,
-    drops: Drops,
+    mut drops: Drops,
 ) -> Result<()> {
     if !a.use_ocr {
         return Ok(());
     }
-    let ribbons = hud::confirm(drops.ribbons, events, a, video)?;
+    let ribbons = hud::confirm(std::mem::take(&mut drops.ribbons), events, a, video)?;
     let gifts = gift::confirm(&drops.messages, &drops.speakers, a, video)?;
     merge(events, ribbons, gifts);
-    Ok(())
+    drops.supplement_fishing(events, a, video)
 }
 
 fn merge(events: &mut Vec<Event>, mut ribbons: Vec<Sighting>, gifts: Vec<Sighting>) {
