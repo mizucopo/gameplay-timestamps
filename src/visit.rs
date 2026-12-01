@@ -162,25 +162,31 @@ fn read_visit(
 ) -> Result<Option<Visit>> {
     let offset = pictures.partition_point(|p| p.frame.second < start);
     let after = &pictures[offset..];
-    let Some(first) = after.first().map(|p| &p.frame) else {
+    let Some(field_index) = after.iter().position(|p| !p.dark) else {
         return Ok(None);
     };
-    let Some(field) = after.iter().find(|p| !p.dark).map(|p| &p.frame) else {
-        return Ok(None);
-    };
+    let first = &after[0].frame;
     let mut readings = Vec::new();
-    // Keep the early caption even when its place name requires a full-screen
-    // reread. Only extend the search when the short interval supplies no name.
+    let mut known_place = false;
+    // Resolve early crops before later ones so a full-screen reread can
+    // supply an earlier caption. Keep later frames for corroboration.
     for batch in after.chunks(4) {
         let offset = readings.len();
-        for picture in batch {
-            let text = read(&picture.frame, false)?;
+        for (i, picture) in batch.iter().enumerate() {
+            let text = match read(&picture.frame, false) {
+                Ok(text) => text,
+                // A later, optional corroboration can fail while the early
+                // card and the first visible scene still prove the arrival.
+                Err(_) if known_place && offset + i != field_index => String::new(),
+                Err(error) => return Err(error),
+            };
             let reading = place(&text);
             readings.push((&picture.frame, text, reading));
         }
-        let batch = &mut readings[offset..];
-        if batch.iter().all(|(_, _, place)| place.is_none()) {
-            for (frame, text, label) in batch.iter_mut().filter(|(_, text, _)| date(text).is_some())
+        if readings.iter().all(|(_, _, place)| place.is_none()) {
+            for (frame, text, label) in readings[offset..]
+                .iter_mut()
+                .filter(|(_, text, _)| date(text).is_some())
             {
                 let full = read(frame, true)?;
                 *label = place(&full);
@@ -188,9 +194,7 @@ fn read_visit(
                 text.push_str(&full);
             }
         }
-        if batch.iter().any(|(_, _, place)| place.is_some()) {
-            break;
-        }
+        known_place = readings.iter().any(|(_, _, place)| place.is_some());
     }
     let Some((card, _, Some((area, name)))) = readings.iter().find(|(_, _, place)| place.is_some())
     else {
@@ -212,18 +216,7 @@ fn read_visit(
         return Ok(None);
     };
     let matches = |(a, p): &(String, String)| a == area && p == name;
-    let field_read = readings.iter().find(|(f, _, _)| f.second == field.second);
-    let extra_field = field_read
-        .is_none()
-        .then(|| read(field, false))
-        .transpose()?;
-    let field_text = field_read
-        .map(|(_, text, _)| text.as_str())
-        .or(extra_field.as_deref())
-        .unwrap_or("");
-    let field_place = field_read
-        .and_then(|(_, _, label)| label.clone())
-        .or_else(|| place(field_text));
+    let (field, field_text, field_place) = &readings[field_index];
     let different_date = |text: &str| {
         date(text).is_some_and(|d| !d.starts_with(&actual_date) && !actual_date.starts_with(&d))
     };
@@ -233,13 +226,11 @@ fn read_visit(
     {
         return Ok(None);
     }
-    let confirmed = (field.second > card.second && field_place.as_ref().is_some_and(matches))
-        || readings.iter().any(|(frame, text, found)| {
-            frame.second > card.second
-                && frame.jpeg != card.jpeg
-                && found.as_ref().is_some_and(matches)
-                && !different_date(text)
-        });
+    let confirmed = readings
+        .iter()
+        .filter(|(frame, _, _)| frame.second > card.second)
+        .take_while(|(_, text, found)| !different_date(text) && found.as_ref().is_none_or(matches))
+        .any(|(frame, _, found)| frame.jpeg != card.jpeg && found.as_ref().is_some_and(matches));
     if let Some(prior) = pictures[..offset].last() {
         let previous = read(&prior.frame, false)?;
         if place(&previous).as_ref().is_some_and(matches) && !different_date(&previous) {
@@ -287,7 +278,6 @@ fn read_visit(
                 .iter()
                 .map(|(frame, text, _)| (frame.second, text.as_str())),
         )
-        .chain([(field.second, extra_field.as_deref().unwrap_or(""))])
         .flat_map(|(second, text)| text.lines().map(move |line| format!("{second} {line}")))
         .collect::<Vec<_>>()
         .join("\n");
@@ -645,6 +635,43 @@ mod tests {
         assert_eq!((visit.start, visit.seen, visit.taken_from), (20, 24, 24));
         assert_eq!(visit.place, "西の桟橋前");
         assert_eq!(std::fs::read(dir.path().join(visit.card_image))?, [6]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_caption_with_no_picker_can_be_confirmed_across_the_reading_batches() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        std::fs::create_dir(dir.path().join("frames"))?;
+        let visit = read_visit(20, &pictures(20), dir.path(), |frame, full| {
+            Ok(match (frame.second, full) {
+                (23 | 24, false) => "198X年7月2日午後\n《霧島》西の桟橋前",
+                _ => "",
+            }
+            .into())
+        })?
+        .unwrap();
+        assert_eq!((visit.start, visit.taken_from, visit.seen), (20, 23, 23));
+        assert!(visit.words.contains("24 《霧島》西の桟橋前"));
+        assert!(visit.selection.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_later_crop_does_not_discard_a_confirmed_early_caption() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        std::fs::create_dir(dir.path().join("frames"))?;
+        let visit = read_visit(20, &pictures(20), dir.path(), |frame, full| {
+            if (frame.second, full) == (24, false) {
+                anyhow::bail!("later crop could not be read");
+            }
+            Ok(match (frame.second, full) {
+                (21 | 22, false) => "198X年7月2日午後\n《霧島》西の桟橋前",
+                _ => "",
+            }
+            .into())
+        })?
+        .unwrap();
+        assert_eq!((visit.start, visit.taken_from, visit.seen), (20, 21, 23));
         Ok(())
     }
 
