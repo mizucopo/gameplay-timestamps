@@ -210,19 +210,21 @@ fn read_visit(
     else {
         return Ok(None);
     };
+    let card = *card;
+    let (area, name) = (area.clone(), name.clone());
     let delayed = field_index < card_index;
     let adjacent_date = || {
         readings
             .iter()
             .filter(|(frame, _, found)| {
                 frame.second.abs_diff(card.second) <= 1
-                    && found.as_ref().is_none_or(|(a, p)| a == area && p == name)
+                    && found.as_ref().is_none_or(|(a, p)| a == &area && p == &name)
             })
             .find_map(|(frame, text, _)| date(text).map(|date| (*frame, date)))
     };
     let mut actual_date = if delayed {
         date(card_text)
-            .map(|date| (*card, date))
+            .map(|date| (card, date))
             .or_else(adjacent_date)
     } else {
         adjacent_date()
@@ -230,12 +232,12 @@ fn read_visit(
     let mut full_card = String::new();
     if actual_date.is_none() {
         full_card = read(card, true)?;
-        actual_date = date(&full_card).map(|date| (*card, date));
+        actual_date = date(&full_card).map(|date| (card, date));
     }
     let Some((date_frame, actual_date)) = actual_date else {
         return Ok(None);
     };
-    let matches = |(a, p): &(String, String)| a == area && p == name;
+    let matches = |(a, p): &(String, String)| a == &area && p == &name;
     let (field, field_text, field_place) = &readings[field_index];
     let different_date = |text: &str| {
         date(text).is_some_and(|d| !d.starts_with(&actual_date) && !actual_date.starts_with(&d))
@@ -249,13 +251,34 @@ fn read_visit(
     {
         return Ok(None);
     }
-    let corroboration = readings[card_index + 1..]
-        .iter()
-        .filter(|(frame, _, _)| frame.second > card.second)
-        .take_while(|(_, text, found)| !different_date(text) && found.as_ref().is_none_or(matches))
-        .find_map(|(frame, _, found)| {
-            (frame.jpeg != card.jpeg && found.as_ref().is_some_and(matches)).then_some(*frame)
-        });
+    let field = *field;
+    let mut corroboration = None;
+    for (frame, text, found) in &mut readings[card_index + 1..] {
+        if frame.second <= card.second {
+            continue;
+        }
+        if different_date(text) || found.as_ref().is_some_and(|place| !matches(place)) {
+            break;
+        }
+        // The crop may read the date but clip the destination. Check the
+        // whole frame before trusting any still later copy of this caption.
+        if delayed
+            && found.is_none()
+            && date(text).is_some()
+            && let Ok(full) = read(frame, true)
+        {
+            *found = place(&full);
+            text.push('\n');
+            text.push_str(&full);
+            if different_date(&full) || found.as_ref().is_some_and(|place| !matches(place)) {
+                break;
+            }
+        }
+        if frame.jpeg != card.jpeg && found.as_ref().is_some_and(matches) {
+            corroboration = Some(*frame);
+            break;
+        }
+    }
     // A destination picker cannot fill the gap between the scene becoming
     // visible and its caption appearing. Require a second reading in play.
     let late_corroboration = if delayed {
@@ -274,7 +297,7 @@ fn read_visit(
         }
     }
     // A map name can be shorter than its arrival caption, as in 「桟橋」 and 「桟橋前」.
-    let base = name.strip_suffix('前').unwrap_or(name);
+    let base = name.strip_suffix('前').unwrap_or(&name);
     let mut selected = None;
     for prior in pictures[..offset]
         .iter()
@@ -293,7 +316,7 @@ fn read_visit(
             })
             .collect();
         if labels.len() < 3
-            || !labels.iter().any(|label| label == name || label == base)
+            || !labels.iter().any(|label| label == &name || label == base)
             || date(&text).is_some()
         {
             continue;
@@ -337,8 +360,8 @@ fn read_visit(
         seen: evidence.second,
         taken_from: card.second,
         date: actual_date,
-        area: area.clone(),
-        place: name.clone(),
+        area,
+        place: name,
         selection,
         start_image: save(dir, first)?,
         evidence_image: save(dir, evidence)?,
@@ -824,6 +847,45 @@ mod tests {
                 .into())
             })?;
             assert!(visit.is_none(), "{field_text}, {next}, {later}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_late_date_only_crop_is_checked_against_the_whole_frame() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        fs::create_dir(dir.path().join("frames"))?;
+        let day = "198X年7月2日午後";
+        let west = "198X年7月2日午後\n《霧島》西の桟橋前";
+        let east = "198X年7月2日午後\n《霧島》東の桟橋前";
+        let other_day = "198X年7月3日午後\n《霧島》西の桟橋前";
+        for (full_caption, expected) in [
+            (Some(west), Some(24)),
+            (Some(east), None),
+            (Some(other_day), None),
+            (None, Some(25)),
+        ] {
+            let visit = read_visit(20, &pictures_with_fade(20, 2), dir.path(), |frame, full| {
+                Ok(match (frame.second, full) {
+                    (23 | 25, false) => west,
+                    (24, false) => day,
+                    (24, true) => full_caption
+                        .ok_or_else(|| anyhow::anyhow!("optional full-frame OCR failed"))?,
+                    _ => "",
+                }
+                .into())
+            })?;
+            assert_eq!(
+                visit
+                    .as_ref()
+                    .and_then(|visit| visit.late_caption.as_ref())
+                    .map(|caption| caption.corroboration.0),
+                expected
+            );
+            if let Some(visit) = visit.filter(|_| expected == Some(24)) {
+                assert!(visit.words.contains("24 《霧島》西の桟橋前"));
+                assert_eq!(fs::read(dir.path().join("frames/00000024.jpg"))?, [6]);
+            }
         }
         Ok(())
     }

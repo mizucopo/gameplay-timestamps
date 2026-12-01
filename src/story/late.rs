@@ -1,4 +1,4 @@
-use std::{collections::BTreeSet, path::Path, sync::LazyLock};
+use std::{collections::BTreeSet, ops::RangeInclusive, path::Path, sync::LazyLock};
 
 use anyhow::Result;
 use image::{DynamicImage, GrayImage, Luma, imageops};
@@ -178,6 +178,41 @@ fn resume_narration(text: &str) -> bool {
 
 type Reading<'a> = (&'a Frame, String);
 
+struct SceneWindow {
+    cut: Fade,
+    prior: Fade,
+    until: u64,
+}
+
+impl SceneWindow {
+    fn after(&self, seconds: u64) -> RangeInclusive<u64> {
+        self.cut.field..=self.cut.field.saturating_add(seconds).min(self.until - 1)
+    }
+}
+
+fn scene_windows(fades: &[Fade], chapter: u64, end: u64) -> impl Iterator<Item = SceneWindow> + '_ {
+    fades.iter().enumerate().filter_map(move |(i, &cut)| {
+        if cut.start <= chapter.saturating_add(12) || cut.field >= end {
+            return None;
+        }
+        let prior = i.checked_sub(1).map_or(
+            Fade {
+                start: chapter,
+                field: chapter,
+            },
+            |j| {
+                let previous = fades[j];
+                Fade {
+                    start: previous.start.max(chapter),
+                    field: previous.field.max(chapter),
+                }
+            },
+        );
+        let until = fades.get(i + 1).map_or(end, |next| next.start.min(end));
+        Some(SceneWindow { cut, prior, until })
+    })
+}
+
 fn narration<'a>(
     frames: impl Iterator<Item = &'a Frame>,
     a: &Analyzer<'_>,
@@ -202,7 +237,7 @@ fn narration<'a>(
 }
 
 fn memory_entry(
-    cut: Fade,
+    window: &SceneWindow,
     actor: &str,
     chapter: &Event,
     events: &[Event],
@@ -210,15 +245,18 @@ fn memory_entry(
     video: &Path,
     warned: &mut bool,
 ) -> Result<Option<Event>> {
+    let cut = window.cut;
+    let after = window.after(8);
     let play = events.iter().find(|e| {
-        (cut.field..=cut.field + 8).contains(&e.seen)
+        after.contains(&e.seen)
             && !visit::confirmed(e)
             && !scenario::confirmed(e)
             && timed_lines(e.seen, &e.ocr)
                 .any(|(t, line)| t == e.seen && line.contains("AUTO") && japanese(line))
     });
     let Some(play) = play else { return Ok(None) };
-    let frames = sample(video, (cut.start.saturating_sub(12)..=play.seen).collect())?;
+    let first = cut.start.saturating_sub(12).max(window.prior.field);
+    let frames = sample(video, (first..=play.seen).collect())?;
     let Some((summary, words)) = narration(
         frames
             .range(cut.start.saturating_sub(5)..cut.start)
@@ -276,17 +314,18 @@ fn memory_entry(
 }
 
 fn memory_exit(
-    cut: Fade,
+    window: &SceneWindow,
     actor: &str,
     entered: &Event,
     a: &Analyzer<'_>,
     video: &Path,
     warned: &mut bool,
 ) -> Result<Option<Event>> {
-    let frames = sample(
-        video,
-        (cut.start.saturating_sub(5)..=cut.field + 10).collect(),
-    )?;
+    let cut = window.cut;
+    // The notice can stay visible around a reference page. Keep its reading
+    // on the preceding fade, without using observations from an earlier cut.
+    let first = cut.start.saturating_sub(5).max(window.prior.start);
+    let frames = sample(video, (first..=*window.after(10).end()).collect())?;
     let Some((scene, words)) = narration(
         frames.range(cut.field..).map(|(_, f)| f),
         a,
@@ -351,17 +390,14 @@ pub(super) fn detect(
         };
         let end = chapters.peek().map_or(u64::MAX, |e| e.start);
         let mut entered = None;
-        for &cut in fades
-            .iter()
-            .filter(|cut| cut.start > chapter.seen + 12 && cut.field < end)
-        {
+        for window in scene_windows(fades, chapter.seen, end) {
             if let Some(memory) = &entered {
-                if let Some(exit) = memory_exit(cut, actor, memory, a, video, &mut warned)? {
+                if let Some(exit) = memory_exit(&window, actor, memory, a, video, &mut warned)? {
                     found.push(entered.take().unwrap());
                     found.push(exit);
                 }
             } else {
-                entered = memory_entry(cut, actor, chapter, events, a, video, &mut warned)?;
+                entered = memory_entry(&window, actor, chapter, events, a, video, &mut warned)?;
             }
         }
         found.extend(entered);
@@ -412,6 +448,30 @@ mod tests {
         assert_eq!(ending_card("「霧の港」"), None);
         assert_eq!(ending_card("次はエンディング #12 「霧の港」"), None);
         assert_eq!(ending_card("エンディング #12"), None);
+    }
+
+    #[test]
+    fn recall_proof_cannot_cross_the_next_cut_or_scenario() {
+        let cuts = [
+            Fade {
+                start: 100,
+                field: 101,
+            },
+            Fade {
+                start: 104,
+                field: 105,
+            },
+            Fade {
+                start: 150,
+                field: 151,
+            },
+        ];
+        let windows: Vec<_> = scene_windows(&cuts, 80, 108).collect();
+        assert_eq!(windows.len(), 2);
+        assert_eq!(windows[0].after(8), 101..=103);
+        assert!(!windows[0].after(10).contains(&106));
+        assert_eq!(windows[1].prior.field, 101);
+        assert_eq!(windows[1].after(10), 105..=107);
     }
 
     #[test]
