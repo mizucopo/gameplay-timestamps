@@ -22,6 +22,7 @@ fn named_progress(event: &Event) -> bool {
         return false;
     };
     crate::visit::confirmed(event)
+        || crate::scenario::confirmed(event)
         || map::movement_destination(&event.heading) == Some(name)
         || event.heading.strip_suffix("戦開始") == Some(name)
         || event

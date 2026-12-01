@@ -126,11 +126,17 @@ pub(super) fn registration(proof: &str) -> bool {
 }
 
 pub(super) fn browsing_only(event: &Event) -> bool {
-    if item::requirements_only(event) {
+    if item::requirements_only(event) || item::fishing_archive_only(event) {
         return true;
     }
     if event.screen_label.is_some() {
         return false;
+    }
+    if map::movement_destination(&event.heading).is_some()
+        && timed_lines(event.seen, &event.ocr)
+            .any(|(second, line)| second == event.seen && line.contains("移動先を選んでください"))
+    {
+        return true;
     }
     if reference_update(&event.heading) {
         return true;
@@ -193,6 +199,18 @@ mod tests {
         assert!(!browsing_only(&map));
         map.ocr = "10 青の森 青の森 青の森 メニュー".into();
         assert!(!browsing_only(&map));
+    }
+
+    #[test]
+    fn the_destination_prompt_keeps_only_the_independent_arrival_in_the_overview() {
+        let mut travel = row(
+            "岬の港へ移動",
+            "画面の地名表示",
+            "10 岬の港 移動先を選んでください。",
+        );
+        assert!(browsing_only(&travel));
+        travel.ocr = "9 岬の港 移動先を選んでください。\n10 198X年8月7日午後 《島》岬の港".into();
+        assert!(!browsing_only(&travel));
     }
 
     #[test]

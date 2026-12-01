@@ -24,6 +24,7 @@ mod opponent;
 mod phase;
 mod quest;
 pub mod review;
+mod scenario;
 mod scene;
 mod sheet;
 mod speech;
@@ -193,6 +194,7 @@ fn generate(game: &str, video: &Path, output: &Path, settings: AnalysisSettings)
     )?;
     let coverage = last_sample.filter(|_| scan.complete && phases_complete && chapters_complete);
     visit::merge(visits, &mut events, &analyzer, &video);
+    scenario::supplement(&mut events, &analyzer, &video)?;
     description::write(work.path(), events, coverage)?;
     fs::rename(work.path(), output).context("結果の出力先を確定できません")
 }
