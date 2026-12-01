@@ -691,6 +691,18 @@ jobs:
 
 
           }
+          verify_release_assets() {
+            jq -e --arg tag "$TAG" --argjson id "$release_id" \
+              --argjson draft "$1" --argjson prerelease "$IS_PRERELEASE" \
+              --arg names "$RELEASE_ASSET_NAMES" \
+              '.id == $id and .tag_name == $tag and .draft == $draft and
+               ($draft or .prerelease == $prerelease) and (.assets | type == "array") and
+               (.assets as $assets | all($names | split("|")[];
+                 . as $name | any($assets[];
+                   .name == $name and .state == "uploaded" and
+                   (.size | type == "number" and . > 0))))' \
+              "$RELEASE_RESPONSE" > /dev/null
+          }
           inspect_release_state
 
           if [ "$release_exists" != "true" ]; then
@@ -702,7 +714,6 @@ jobs:
             # Retain the created draft identity; it may not appear in the listing yet.
             gh api --method POST "/repos/$GITHUB_REPOSITORY/releases" \
               -f tag_name="$TAG" -f name="$TAG" \
-              -f body="Tauri application ZIPs for Windows x64, Windows ARM64, and macOS ARM64." \
               -F draft=true -F prerelease="$IS_PRERELEASE" -f make_latest=false \
               > "$RELEASE_RESPONSE"
             if ! release_id="$(jq -er '.id | select(type == "number" and . > 0 and floor == .)' "$RELEASE_RESPONSE")" \
@@ -747,21 +758,23 @@ jobs:
           done
 
           gh api "/repos/$GITHUB_REPOSITORY/releases/$release_id" > "$RELEASE_RESPONSE"
-          if ! jq -e --arg tag "$TAG" --argjson id "$release_id" \
-            --arg names "$RELEASE_ASSET_NAMES" \
-            '.id == $id and .tag_name == $tag and .draft == true and
-             (.assets as $assets | all($names | split("|")[];
-               . as $name | any($assets[];
-                 .name == $name and .state == "uploaded" and
-                 (.size | type == "number" and . > 0))))' \
-            "$RELEASE_RESPONSE" > /dev/null; then
+          if ! verify_release_assets true; then
             echo "::error::Draft GitHub Release $TAG is not ready for publication."
             exit 1
           fi
+          notes_file="$RUNNER_TEMP/tauri-release-notes.md"
+          python3 -I .github/scripts/release.py notes > "$notes_file"
           gh api --method PATCH "/repos/$GITHUB_REPOSITORY/releases/$release_id" \
+            -F "body=@$notes_file" \
             -F draft=false \
             -F prerelease="$IS_PRERELEASE" \
             -f make_latest=false
+
+          gh api "/repos/$GITHUB_REPOSITORY/releases/$release_id" > "$RELEASE_RESPONSE"
+          if ! verify_release_assets false; then
+            echo "::error::GitHub Release $TAG is not published with all required Tauri ZIPs."
+            exit 1
+          fi
 
   promote-latest:
     env:
