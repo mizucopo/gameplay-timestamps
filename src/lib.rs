@@ -29,6 +29,7 @@ mod scene;
 mod sheet;
 mod speech;
 mod spelling;
+mod story;
 mod visit;
 
 use std::path::{Path, PathBuf};
@@ -152,6 +153,7 @@ fn generate(game: &str, video: &Path, output: &Path, settings: AnalysisSettings)
     )?;
     let mut drops = item::Drops::default();
     let mut visits = visit::Tracker::default();
+    let mut story = story::Tracker::default();
     let (mut phases, last_sample) = notice::supplement(
         &analyzer,
         &video,
@@ -159,6 +161,7 @@ fn generate(game: &str, video: &Path, output: &Path, settings: AnalysisSettings)
         &mut scan,
         &mut drops,
         &mut visits,
+        &mut story,
     )?;
     speech::supplement(&analyzer, &video, &subtitles, &mut scan)?;
     let mut events = scan.events;
@@ -195,6 +198,7 @@ fn generate(game: &str, video: &Path, output: &Path, settings: AnalysisSettings)
     let coverage = last_sample.filter(|_| scan.complete && phases_complete && chapters_complete);
     visit::merge(visits, &mut events, &analyzer, &video);
     scenario::supplement(&mut events, &analyzer, &video)?;
+    story::supplement(story, &mut events, &analyzer, &video)?;
     description::write(work.path(), events, coverage)?;
     fs::rename(work.path(), output).context("結果の出力先を確定できません")
 }

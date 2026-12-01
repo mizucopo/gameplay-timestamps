@@ -587,6 +587,7 @@ fn select(events: &mut [Event]) -> Vec<bool> {
                 || structure::boundary(event).is_some()
                 || crate::visit::confirmed(event)
                 || crate::scenario::confirmed(event)
+                || crate::story::confirmed(event)
             {
                 3
             } else {
@@ -684,7 +685,8 @@ pub fn write(dir: &Path, events: Vec<Event>, last_sample: Option<u64>) -> Result
         .map(|(i, event)| {
             let publish = milestones.as_ref().is_none_or(|m| m[i])
                 && !browsing::browsing_only(&event)
-                && !crate::scenario::archive_only(&event);
+                && !crate::scenario::archive_only(&event)
+                && !crate::story::archive_only(&event);
             (event, publish)
         })
         .collect();
