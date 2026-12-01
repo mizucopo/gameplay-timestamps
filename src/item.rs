@@ -58,6 +58,7 @@ impl Drops {
 
 pub(crate) use fishing::{
     archive_only as fishing_archive_only, confirmed_ending as confirmed_fishing_ending,
+    underwater as diving_hud,
 };
 
 fn recognize(img: &DynamicImage, command: Option<&Path>) -> Result<String> {

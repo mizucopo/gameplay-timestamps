@@ -85,7 +85,14 @@ struct Visit {
     start_image: String,
     evidence_image: String,
     card_image: String,
+    late_caption: Option<LateCaption>,
     words: String,
+}
+
+struct LateCaption {
+    field: (u64, String),
+    corroboration: (u64, String),
+    date: Option<(u64, String)>,
 }
 
 struct Picture {
@@ -196,23 +203,36 @@ fn read_visit(
         }
         known_place = readings.iter().any(|(_, _, place)| place.is_some());
     }
-    let Some((card, _, Some((area, name)))) = readings.iter().find(|(_, _, place)| place.is_some())
+    let Some((card_index, (card, card_text, Some((area, name))))) = readings
+        .iter()
+        .enumerate()
+        .find(|(_, (_, _, place))| place.is_some())
     else {
         return Ok(None);
     };
-    let mut actual_date = readings
-        .iter()
-        .filter(|(frame, _, found)| {
-            frame.second.abs_diff(card.second) <= 1
-                && found.as_ref().is_none_or(|(a, p)| a == area && p == name)
-        })
-        .find_map(|(_, text, _)| date(text));
+    let delayed = field_index < card_index;
+    let adjacent_date = || {
+        readings
+            .iter()
+            .filter(|(frame, _, found)| {
+                frame.second.abs_diff(card.second) <= 1
+                    && found.as_ref().is_none_or(|(a, p)| a == area && p == name)
+            })
+            .find_map(|(frame, text, _)| date(text).map(|date| (*frame, date)))
+    };
+    let mut actual_date = if delayed {
+        date(card_text)
+            .map(|date| (*card, date))
+            .or_else(adjacent_date)
+    } else {
+        adjacent_date()
+    };
     let mut full_card = String::new();
     if actual_date.is_none() {
         full_card = read(card, true)?;
-        actual_date = date(&full_card);
+        actual_date = date(&full_card).map(|date| (*card, date));
     }
-    let Some(actual_date) = actual_date else {
+    let Some((date_frame, actual_date)) = actual_date else {
         return Ok(None);
     };
     let matches = |(a, p): &(String, String)| a == area && p == name;
@@ -220,17 +240,32 @@ fn read_visit(
     let different_date = |text: &str| {
         date(text).is_some_and(|d| !d.starts_with(&actual_date) && !actual_date.starts_with(&d))
     };
-    if field.second < card.second
-        || field_place.as_ref().is_some_and(|p| !matches(p))
+    if field_place.as_ref().is_some_and(|p| !matches(p))
         || different_date(field_text)
+        || delayed
+            && readings[field_index + 1..card_index]
+                .iter()
+                .any(|(_, text, _)| different_date(text))
     {
         return Ok(None);
     }
-    let confirmed = readings
+    let corroboration = readings[card_index + 1..]
         .iter()
         .filter(|(frame, _, _)| frame.second > card.second)
         .take_while(|(_, text, found)| !different_date(text) && found.as_ref().is_none_or(matches))
-        .any(|(frame, _, found)| frame.jpeg != card.jpeg && found.as_ref().is_some_and(matches));
+        .find_map(|(frame, _, found)| {
+            (frame.jpeg != card.jpeg && found.as_ref().is_some_and(matches)).then_some(*frame)
+        });
+    // A destination picker cannot fill the gap between the scene becoming
+    // visible and its caption appearing. Require a second reading in play.
+    let late_corroboration = if delayed {
+        let Some(frame) = corroboration else {
+            return Ok(None);
+        };
+        Some(frame)
+    } else {
+        None
+    };
     if let Some(prior) = pictures[..offset].last() {
         let previous = read(&prior.frame, false)?;
         if place(&previous).as_ref().is_some_and(matches) && !different_date(&previous) {
@@ -266,7 +301,7 @@ fn read_visit(
         selected = Some((prior, text));
         break;
     }
-    if selected.is_none() && !confirmed {
+    if selected.is_none() && corroboration.is_none() {
         return Ok(None);
     }
     let words = selected
@@ -284,17 +319,31 @@ fn read_visit(
     let selection = selected
         .map(|(f, _)| save(dir, f).map(|image| (f.second, image)))
         .transpose()?;
+    let late_caption = late_corroboration
+        .map(|frame| -> Result<LateCaption> {
+            let date = (![field.second, card.second, frame.second].contains(&date_frame.second))
+                .then(|| save(dir, date_frame).map(|image| (date_frame.second, image)))
+                .transpose()?;
+            Ok(LateCaption {
+                field: (field.second, save(dir, field)?),
+                corroboration: (frame.second, save(dir, frame)?),
+                date,
+            })
+        })
+        .transpose()?;
+    let evidence = if delayed { card } else { field };
     Ok(Some(Visit {
         start,
-        seen: field.second,
+        seen: evidence.second,
         taken_from: card.second,
         date: actual_date,
         area: area.clone(),
         place: name.clone(),
         selection,
         start_image: save(dir, first)?,
-        evidence_image: save(dir, field)?,
+        evidence_image: save(dir, evidence)?,
         card_image: save(dir, card)?,
+        late_caption,
         words,
     }))
 }
@@ -377,10 +426,23 @@ impl Visit {
 
     fn event(self, actor: Option<(&str, u64, &str)>) -> Event {
         let mut heading = self.date;
-        let mut basis = format!(
-            "{}秒の地名表示（{}）と{}秒の現地画面で到着を確認。",
-            self.taken_from, self.card_image, self.seen
-        );
+        let mut basis = if let Some(late) = self.late_caption {
+            let (field, field_image) = late.field;
+            let (repeat, repeat_image) = late.corroboration;
+            let mut basis = format!(
+                "{field}秒に現地が映り（{field_image}）、{}秒の地名表示（{}）を{repeat}秒の表示（{repeat_image}）で確認。",
+                self.taken_from, self.card_image
+            );
+            if let Some((second, image)) = late.date {
+                basis.push_str(&format!("{second}秒の作中日時（{image}）と照合。"));
+            }
+            basis
+        } else {
+            format!(
+                "{}秒の地名表示（{}）と{}秒の現地画面で到着を確認。",
+                self.taken_from, self.card_image, self.seen
+            )
+        };
         if let Some((t, image)) = self.selection {
             basis.push_str(&format!("{t}秒の移動先の候補表示（{image}）と照合。"));
         }
@@ -653,6 +715,116 @@ mod tests {
         assert_eq!((visit.start, visit.taken_from, visit.seen), (20, 23, 23));
         assert!(visit.words.contains("24 《霧島》西の桟橋前"));
         assert!(visit.selection.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn a_late_caption_keeps_the_fade_start_and_independent_revisits() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        fs::create_dir(dir.path().join("frames"))?;
+        let mut tracker = Tracker::default();
+        for (start, picker) in [(20, false), (47, true)] {
+            let visit = read_visit(
+                start,
+                &pictures_with_fade(start, 2),
+                dir.path(),
+                |frame, full| {
+                    Ok(match (frame.second as i64 - start as i64, full) {
+                        (-1, true) if picker => "東門\n広場\n西の桟橋",
+                        (3 | 4, false) => "198X年7月2日午後\n《霧島》西の桟橋前",
+                        _ => "",
+                    }
+                    .into())
+                },
+            )?
+            .unwrap();
+            tracker.visits.push(visit);
+        }
+        let mut events = vec![
+            event(22, "霧島西の桟橋に到着", ""),
+            event(51, "霧島西の桟橋前に到着", ""),
+        ];
+        merge_with(tracker, &mut events, |_, _, _, _| None);
+        assert_eq!(
+            events.iter().map(|event| event.start).collect::<Vec<_>>(),
+            [20, 47]
+        );
+        for event in &events {
+            let start = event.start;
+            assert_eq!(event.heading, "198X年7月2日午後 《霧島》西の桟橋前に到着");
+            assert_eq!(event.seen, start + 3);
+            assert!(confirmed(event));
+            let proof_images = [(start + 2, [4]), (start + 3, [5]), (start + 4, [6])];
+            for (second, bytes) in proof_images {
+                let path = format!("frames/{second:08}.jpg");
+                assert!(event.basis.contains(&path));
+                assert_eq!(fs::read(dir.path().join(path))?, bytes);
+            }
+            assert_eq!(event.evidence_image, format!("frames/{:08}.jpg", start + 3));
+            assert_eq!(
+                fs::read(dir.path().join(event.start_image.as_ref().unwrap()))?,
+                [2]
+            );
+            assert_eq!(event.basis.contains("移動先の候補表示"), start == 47);
+            if start == 47 {
+                let picker = format!("frames/{:08}.jpg", start - 1);
+                assert!(event.basis.contains(&picker));
+                assert_eq!(fs::read(dir.path().join(picker))?, [1]);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_late_caption_links_the_nearby_date_if_ocr_reads_it_separately() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        fs::create_dir(dir.path().join("frames"))?;
+        let visit = read_visit(20, &pictures_with_fade(20, 2), dir.path(), |frame, full| {
+            Ok(match (frame.second, full) {
+                (23, false) => "198X年7月2日午後",
+                (24 | 25, false) => "《霧島》西の桟橋前",
+                _ => "",
+            }
+            .into())
+        })?
+        .unwrap()
+        .event(None);
+        assert_eq!(visit.heading, "198X年7月2日午後 《霧島》西の桟橋前に到着");
+        assert_eq!(visit.evidence_image, "frames/00000024.jpg");
+        assert!(
+            visit
+                .basis
+                .contains("23秒の作中日時（frames/00000023.jpg）")
+        );
+        assert_eq!(fs::read(dir.path().join("frames/00000023.jpg"))?, [5]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_late_caption_needs_a_repeated_destination_and_compatible_date_in_play() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let west = "198X年7月2日午後\n《霧島》西の桟橋前";
+        let east = "198X年7月2日午後\n《霧島》東の桟橋前";
+        let other_day = "198X年7月3日午後\n《霧島》西の桟橋前";
+        for (field_text, next, later) in [
+            ("", "", ""),
+            ("", east, west),
+            ("", other_day, west),
+            ("198X年7月3日午後", west, ""),
+        ] {
+            let visit = read_visit(20, &pictures_with_fade(20, 2), dir.path(), |frame, full| {
+                Ok(match (frame.second, full) {
+                    (19, true) => "東門\n広場\n西の桟橋",
+                    (22, false) => field_text,
+                    (23, false) => west,
+                    (24, false) => next,
+                    (25, false) => later,
+                    _ => "",
+                }
+                .into())
+            })?;
+            assert!(visit.is_none(), "{field_text}, {next}, {later}");
+        }
         Ok(())
     }
 

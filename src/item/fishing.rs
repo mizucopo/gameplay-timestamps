@@ -172,7 +172,7 @@ pub(crate) fn archive_only(event: &Event) -> bool {
 
 // The underwater view has a dark mask and a short cyan or red air gauge
 // next to the fixed gray track. The record text alone is used in other games.
-fn underwater(image: &RgbImage) -> bool {
+pub(crate) fn underwater(image: &RgbImage) -> bool {
     let dark_corners = [(4, 4), (96, 4), (4, 96), (96, 96)]
         .into_iter()
         .all(|(x, y)| pixel(image, x, y).into_iter().all(|shade| shade < 60));
