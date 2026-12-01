@@ -1,4 +1,4 @@
-_commit: 83b1c0e
+_commit: aa6d7b4
 _src_path: git@github.com:mizucopo/repo-template.git
 author_email: mizu.copo@gmail.com
 author_name: みず
@@ -15,10 +15,15 @@ rust_quality_locked: false
 rust_quality_unittest: true
 rust_version: stable
 tauri_distribution_licenses: []
+tauri_distribution_smoke: false
 tauri_identifier: dev.mizu.gameplay-timestamps
 tauri_package_name: gameplay-timestamps-desktop
 tauri_product_name: Gameplay Timestamps
 tauri_release_commit: tag
+tauri_release_targets:
+- x86_64-pc-windows-msvc
+- aarch64-pc-windows-msvc
+- aarch64-apple-darwin
 tauri_version: 0.1.0
 use_chrome_extension: false
 use_dependabot_docker_compose: false

@@ -1435,6 +1435,81 @@ def intent(git, gh, run_id, control_commit=None):
     return {"publish": "true"}
 
 
+def uses_tauri_version_sources(policy):
+    version = policy["version"]
+    sources = version["sources"]
+    return (
+        version["scheme"] == "semver"
+        and {"path": "src-tauri/tauri.conf.json", "format": "json", "key": ["version"]}
+        in sources
+        and {
+            "path": "src-tauri/Cargo.toml",
+            "format": "toml",
+            "key": ["package", "version"],
+        }
+        in sources
+    )
+
+
+def chrome_to_semver(version):
+    major, minor, patch, fourth = version_key(version, "chrome")
+    require(
+        fourth == 0,
+        f"Cannot convert Chrome version {version} to SemVer: "
+        "the fourth component must be zero",
+    )
+    return f"{major}.{minor}.{patch}"
+
+
+def numbered_baseline_version(git, last, policy):
+    version = policy["version"]
+    tauri = uses_tauri_version_sources(policy)
+    use_recorded_sources = version.get("use_recorded_version_sources") is True
+    if tauri or use_recorded_sources:
+        recorded_policy = policy_at(git, last["commit"])
+        recorded_scheme = recorded_policy["version"]["scheme"]
+        if tauri and recorded_scheme == "chrome":
+            # records() already checked the numbered snapshot against the trailer.
+            # The Chrome source may predate that increment, but must also agree.
+            source = read_version(git, last["Source"], recorded_policy)
+            numbered = last["Version"]
+            require(
+                version_key(source, "chrome") <= version_key(numbered, "chrome"),
+                f"Chrome numbering record {numbered} precedes "
+                f"its source version {source}",
+            )
+            return chrome_to_semver(numbered)
+        if use_recorded_sources and recorded_scheme == version["scheme"]:
+            policy = recorded_policy
+    return read_version(git, last["commit"], policy)
+
+
+def initial_baseline_version(git, baseline, introduction, policy):
+    introductory_policy = (
+        policy_at(git, introduction) if uses_tauri_version_sources(policy) else None
+    )
+    chrome_to_tauri = (
+        introductory_policy is not None
+        and introductory_policy["version"]["scheme"] == "chrome"
+    )
+    version = read_version(
+        git,
+        baseline,
+        introductory_policy if chrome_to_tauri else policy,
+        allow_missing=True,
+        allow_legacy_prefix=baseline != introduction,
+    )
+    if version is None:
+        # Preserve the adoption value even when unlabeled PRs defer publication.
+        baseline = introduction
+        version = read_version(
+            git, baseline, introductory_policy or policy_at(git, baseline)
+        )
+    if chrome_to_tauri:
+        version = chrome_to_semver(version)
+    return baseline, version
+
+
 def prepare(git, gh, run_id, control_commit=None):
     for _ in range(3):
         candidate = preparation_input(git, gh, run_id, control_commit)
@@ -1467,28 +1542,12 @@ def prepare(git, gh, run_id, control_commit=None):
             numbers = [candidate["pr"]["number"]]
             level, last = candidate["level"], candidate["last"]
             baseline = candidate["baseline"]
-            baseline_policy = policy
-            if last and policy["version"].get("use_recorded_version_sources") is True:
-                recorded_policy = policy_at(git, baseline)
-                if recorded_policy["version"]["scheme"] == policy["version"]["scheme"]:
-                    baseline_policy = recorded_policy
-            base_version = (
-                read_version(
-                    git,
-                    baseline,
-                    baseline_policy,
-                    allow_missing=not last,
-                    allow_legacy_prefix=not last
-                    and baseline != candidate["introduction"],
+            if last:
+                base_version = numbered_baseline_version(git, last, policy)
+            else:
+                baseline, base_version = initial_baseline_version(
+                    git, baseline, candidate["introduction"], policy
                 )
-                if baseline
-                else None
-            )
-            if base_version is None:
-                # A newly introduced source has no parent value. Preserve its
-                # adoption value even when unlabeled PRs defer the first release.
-                baseline = candidate["introduction"]
-                base_version = read_version(git, baseline, policy_at(git, baseline))
             base_revision = (
                 (git.blob(baseline, revision_path, True) or b"r0").decode().strip()
                 if baseline and revision_path
@@ -1561,6 +1620,18 @@ def prepare(git, gh, run_id, control_commit=None):
         git.fetch_main()
         return prepared(git, record_at(git, commit))
     raise PreparationError("main changed during all three numbering attempts; rerun")
+
+
+def checkout_numbered(git, commit, run_id):
+    require(SHA.fullmatch(commit), "Prepared release SHA must be a full commit SHA")
+    record = record_at(git, commit)
+    require(record and record["Run"] == run_id, "Expected this run's numbering commit")
+    require(
+        numbering_source(record) in git.ancestors("refs/remotes/origin/main"),
+        "Release numbering must come from the first-parent history of origin/main",
+    )
+    prepared(git, record)
+    git.command("checkout", "--detach", commit)
 
 
 def checkout_plan(git):
@@ -2357,6 +2428,7 @@ def main():
         choices=[
             "intent",
             "prepare",
+            "checkout-numbered",
             "plan",
             "latest",
             "image-state",
@@ -2374,7 +2446,14 @@ def main():
     parser.add_argument("--image-tag")
     parser.add_argument("--verify-target-sha", action="store_true")
     args = parser.parse_args()
-    git, gh = Git(args.root), GitHub()
+    git = Git(args.root)
+    if args.action == "checkout-numbered":
+        require(
+            os.environ.get("GITHUB_REF") == "refs/heads/main", "Release requires main"
+        )
+        checkout_numbered(git, os.environ["RELEASE_SHA"], os.environ["GITHUB_RUN_ID"])
+        return
+    gh = GitHub()
     if args.action == "classification":
         if policy_at(git, "HEAD")["version"]["scheme"] == "upstream-revision":
             return
