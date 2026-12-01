@@ -194,6 +194,19 @@ pub(crate) fn recognize(img: &DynamicImage, command: Option<&Path>) -> Result<St
     ocr::read(&bytes, command)
 }
 
+pub(crate) fn supplemental_ocr(result: Result<String>, warned: &mut bool) -> String {
+    match result {
+        Ok(text) => text,
+        Err(error) => {
+            if !*warned {
+                *warned = true;
+                eprintln!("一部の追加 OCR を読み取れません ({error})");
+            }
+            String::new()
+        }
+    }
+}
+
 // The sheet only nominates source seconds. Its text can never supply a name
 // or a phase in an event; those must be read from individual source images.
 pub(crate) fn read_group(

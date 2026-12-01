@@ -11,8 +11,7 @@ use crate::{
     analyze::{Analyzer, Event, japanese, save},
     evidence::timed_lines,
     media::Frame,
-    notice::recognize,
-    ocr,
+    notice::{recognize, supplemental_ocr},
     speech::frames::sample,
     visit::{actor_name, dark, date, scenario_actor, stamp},
 };
@@ -51,7 +50,7 @@ fn fields(text: &str) -> Option<(String, Option<String>)> {
 }
 
 fn at_button(image: &DynamicImage, command: Option<&Path>, warned: &mut bool) -> bool {
-    ocr::supplemental(recognize(&crop(image, [34, 69, 66, 83]), command), warned)
+    supplemental_ocr(recognize(&crop(image, [34, 69, 66, 83]), command), warned)
         .lines()
         .any(|line| compact(line) == "はじめる")
 }
@@ -97,7 +96,7 @@ fn card(
     warned: &mut bool,
 ) -> Option<(String, Option<String>)> {
     let region = crop(image, [50, 14, 92, 35]);
-    let mut reading = fields(&ocr::supplemental(recognize(&region, command), warned));
+    let mut reading = fields(&supplemental_ocr(recognize(&region, command), warned));
     for refine in [
         |_: &DynamicImage, region: &DynamicImage| enlarged(region),
         |image: &DynamicImage, _: &DynamicImage| heading_region(image),
@@ -105,7 +104,7 @@ fn card(
         if reading.as_ref().is_some_and(|(_, actor)| actor.is_some()) {
             break;
         }
-        if let Some((label, actor)) = fields(&ocr::supplemental(
+        if let Some((label, actor)) = fields(&supplemental_ocr(
             recognize(&refine(image, &region), command),
             warned,
         )) {
@@ -183,7 +182,7 @@ fn scene_after_fade<'a>(
         // The chart lacks the in-play AUTO control. The control can become
         // visible while the scene is still dark, so check it on two seconds.
         if scene.is_none()
-            && ocr::supplemental(
+            && supplemental_ocr(
                 recognize(&enlarged(&crop(&image, [85, 88, 100, 100])), command),
                 warned,
             )
@@ -201,9 +200,9 @@ fn scene_after_fade<'a>(
         if dated.as_ref().is_some_and(|(day, _)| !day.ends_with('日')) {
             continue;
         }
-        let day = match date(&ocr::supplemental(stamp(frame, command), warned)) {
+        let day = match date(&supplemental_ocr(stamp(frame, command), warned)) {
             Some(day) if !day.ends_with('日') => Some(day),
-            short => date(&ocr::supplemental(
+            short => date(&supplemental_ocr(
                 recognize(&date_region(&image), command),
                 warned,
             ))

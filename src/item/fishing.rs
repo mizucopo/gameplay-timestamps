@@ -13,6 +13,7 @@ use crate::{
     analyze::{Analyzer, Event, save},
     evidence::timed_lines,
     media::Frame,
+    notice::supplemental_ocr,
     ocr,
     scene::Signal,
     speech::frames::sample,
@@ -215,7 +216,7 @@ pub(crate) fn confirmed_ending(event: &Event) -> bool {
 }
 
 fn read(frame: &Frame, a: &Analyzer<'_>, warned: &mut bool) -> String {
-    ocr::supplemental(ocr::read(&frame.jpeg, a.ocr_command), warned)
+    supplemental_ocr(ocr::read(&frame.jpeg, a.ocr_command), warned)
 }
 
 // The small, outlined text can be buried in a full-screen OCR reading.
@@ -254,7 +255,7 @@ fn read_text_region(
             0
         }
     });
-    Ok(ocr::supplemental(
+    Ok(supplemental_ocr(
         super::recognize(&DynamicImage::ImageLuma8(gray), a.ocr_command),
         warned,
     ))
