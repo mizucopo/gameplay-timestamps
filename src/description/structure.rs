@@ -1,5 +1,5 @@
 //! Prefer chapter and phase cards when they describe the recording as a whole.
-use crate::{analyze::Event, chapter_opening, map, phase};
+use crate::{analyze::Event, chapter_opening, item, map, phase};
 
 #[derive(PartialEq, Eq)]
 pub(super) enum Boundary<'a> {
@@ -16,13 +16,14 @@ pub(super) fn boundary(event: &Event) -> Option<Boundary<'_>> {
 }
 
 // Independently verified names from arrival cards, enemy gauges, item
-// receipts and quest offers can still be landmarks in a mixed recording.
+// receipts, fishing endings and quest offers can still be landmarks.
 fn named_progress(event: &Event) -> bool {
     let Some(name) = event.screen_label.as_deref().filter(|s| !s.is_empty()) else {
         return false;
     };
     crate::visit::confirmed(event)
         || crate::scenario::confirmed(event)
+        || item::confirmed_fishing_ending(event)
         || map::movement_destination(&event.heading) == Some(name)
         || event.heading.strip_suffix("戦開始") == Some(name)
         || event

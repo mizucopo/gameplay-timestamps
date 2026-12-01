@@ -56,7 +56,9 @@ impl Drops {
     }
 }
 
-pub(crate) use fishing::archive_only as fishing_archive_only;
+pub(crate) use fishing::{
+    archive_only as fishing_archive_only, confirmed_ending as confirmed_fishing_ending,
+};
 
 fn recognize(img: &DynamicImage, command: Option<&Path>) -> Result<String> {
     let mut bytes = Vec::new();

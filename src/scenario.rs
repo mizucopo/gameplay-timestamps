@@ -12,6 +12,7 @@ use crate::{
     evidence::timed_lines,
     media::Frame,
     notice::recognize,
+    ocr,
     speech::frames::sample,
     visit::{actor_name, dark, date, scenario_actor, stamp},
 };
@@ -49,10 +50,10 @@ fn fields(text: &str) -> Option<(String, Option<String>)> {
     Some((heading, actor))
 }
 
-fn at_button(image: &DynamicImage, command: Option<&Path>) -> Result<bool> {
-    Ok(recognize(&crop(image, [34, 69, 66, 83]), command)?
+fn at_button(image: &DynamicImage, command: Option<&Path>, warned: &mut bool) -> bool {
+    ocr::supplemental(recognize(&crop(image, [34, 69, 66, 83]), command), warned)
         .lines()
-        .any(|line| compact(line) == "はじめる"))
+        .any(|line| compact(line) == "はじめる")
 }
 
 fn enlarged(img: &DynamicImage) -> DynamicImage {
@@ -90,9 +91,13 @@ fn date_region(image: &DynamicImage) -> DynamicImage {
     DynamicImage::ImageLuma8(padded)
 }
 
-fn card(image: &DynamicImage, command: Option<&Path>) -> Result<Option<(String, Option<String>)>> {
+fn card(
+    image: &DynamicImage,
+    command: Option<&Path>,
+    warned: &mut bool,
+) -> Option<(String, Option<String>)> {
     let region = crop(image, [50, 14, 92, 35]);
-    let mut reading = fields(&recognize(&region, command)?);
+    let mut reading = fields(&ocr::supplemental(recognize(&region, command), warned));
     for refine in [
         |_: &DynamicImage, region: &DynamicImage| enlarged(region),
         |image: &DynamicImage, _: &DynamicImage| heading_region(image),
@@ -100,7 +105,10 @@ fn card(image: &DynamicImage, command: Option<&Path>) -> Result<Option<(String, 
         if reading.as_ref().is_some_and(|(_, actor)| actor.is_some()) {
             break;
         }
-        if let Some((label, actor)) = fields(&recognize(&refine(image, &region), command)?) {
+        if let Some((label, actor)) = fields(&ocr::supplemental(
+            recognize(&refine(image, &region), command),
+            warned,
+        )) {
             match &mut reading {
                 Some((expected, name)) if *expected == label => *name = actor,
                 None => reading = Some((label, actor)),
@@ -108,7 +116,7 @@ fn card(image: &DynamicImage, command: Option<&Path>) -> Result<Option<(String, 
             }
         }
     }
-    Ok(reading)
+    reading
 }
 
 fn nominations(events: &[Event]) -> Vec<(u64, u64)> {
@@ -156,6 +164,7 @@ fn scene_after_fade<'a>(
     frames: &'a BTreeMap<u64, Frame>,
     fade: u64,
     command: Option<&Path>,
+    warned: &mut bool,
 ) -> Result<Option<Scene<'a>>> {
     let mut scene = None;
     let mut last_control: Option<&Frame> = None;
@@ -174,9 +183,12 @@ fn scene_after_fade<'a>(
         // The chart lacks the in-play AUTO control. The control can become
         // visible while the scene is still dark, so check it on two seconds.
         if scene.is_none()
-            && recognize(&enlarged(&crop(&image, [85, 88, 100, 100])), command)?
-                .split(|c: char| !c.is_ascii_alphabetic())
-                .any(|word| word.eq_ignore_ascii_case("AUTO"))
+            && ocr::supplemental(
+                recognize(&enlarged(&crop(&image, [85, 88, 100, 100])), command),
+                warned,
+            )
+            .split(|c: char| !c.is_ascii_alphabetic())
+            .any(|word| word.eq_ignore_ascii_case("AUTO"))
         {
             if let Some(previous) = last_control.filter(|p| frame.second - p.second <= 2) {
                 scene = Some(previous);
@@ -189,9 +201,13 @@ fn scene_after_fade<'a>(
         if dated.as_ref().is_some_and(|(day, _)| !day.ends_with('日')) {
             continue;
         }
-        let day = match date(&stamp(frame, command)?) {
+        let day = match date(&ocr::supplemental(stamp(frame, command), warned)) {
             Some(day) if !day.ends_with('日') => Some(day),
-            short => date(&recognize(&date_region(&image), command)?).or(short),
+            short => date(&ocr::supplemental(
+                recognize(&date_region(&image), command),
+                warned,
+            ))
+            .or(short),
         };
         if let Some(day) = day
             && dated
@@ -209,6 +225,7 @@ fn played(
     fade: u64,
     events: &[Event],
     a: &Analyzer<'_>,
+    warned: &mut bool,
 ) -> Result<Option<Entry>> {
     let mut launch = None;
     let mut readings = Vec::new();
@@ -216,14 +233,14 @@ fn played(
     // a partially faded title without moving the start back to chart selection.
     for (_, frame) in frames.range(fade.saturating_sub(5)..fade).rev() {
         let image = image::load_from_memory(&frame.jpeg)?;
-        if dark(&image) || !at_button(&image, a.ocr_command)? {
+        if dark(&image) || !at_button(&image, a.ocr_command, warned) {
             if launch.is_some() || fade - frame.second > 2 {
                 break;
             }
             continue;
         }
         launch.get_or_insert(frame);
-        if let Some((title, name)) = card(&image, a.ocr_command)? {
+        if let Some((title, name)) = card(&image, a.ocr_command, warned) {
             readings.push((frame, title, name));
         }
     }
@@ -242,7 +259,7 @@ fn played(
     let Some(Scene {
         frame: scene,
         date: dated,
-    }) = scene_after_fade(frames, fade, a.ocr_command)?
+    }) = scene_after_fade(frames, fade, a.ocr_command, warned)?
     else {
         return Ok(None);
     };
@@ -372,6 +389,7 @@ pub(crate) fn supplement(events: &mut Vec<Event>, a: &Analyzer<'_>, video: &Path
         return Ok(());
     }
     let mut entries = Vec::new();
+    let mut warned = false;
     for (first, last) in nominations(events) {
         let frames = sample(video, (first..=last).collect())?;
         let mut previous: Option<(u64, bool)> = None;
@@ -379,7 +397,7 @@ pub(crate) fn supplement(events: &mut Vec<Event>, a: &Analyzer<'_>, video: &Path
             let is_dark = dark(&image::load_from_memory(&frame.jpeg)?);
             if is_dark
                 && previous.is_some_and(|(t, dark)| t + 1 == second && !dark)
-                && let Some(entry) = played(&frames, second, events, a)?
+                && let Some(entry) = played(&frames, second, events, a, &mut warned)?
             {
                 entries.push(entry);
             }
@@ -411,6 +429,42 @@ mod tests {
             evidence_image: format!("frames/{seen:08}.jpg"),
             screen_label: None,
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_date_read_preserves_the_scene_proven_during_the_fade() -> Result<()> {
+        use image::codecs::jpeg::JpegEncoder;
+        use std::{fs, os::unix::fs::PermissionsExt};
+
+        let dir = tempfile::tempdir()?;
+        let command = dir.path().join("read-control");
+        fs::write(
+            &command,
+            "#!/bin/sh\nwidth=$(ffprobe -v error -show_entries stream=width -of csv=p=0 -i pipe:0)\n[ \"$width\" = 30 ] || exit 1\nprintf 'AUTO\\n'\n",
+        )?;
+        fs::set_permissions(&command, fs::Permissions::from_mode(0o755))?;
+        let mut jpeg = Vec::new();
+        JpegEncoder::new(&mut jpeg).encode_image(&DynamicImage::new_rgb8(100, 100))?;
+        let frames = [11, 12]
+            .into_iter()
+            .map(|second| {
+                (
+                    second,
+                    Frame {
+                        second,
+                        jpeg: jpeg.clone(),
+                    },
+                )
+            })
+            .collect();
+        let mut warned = false;
+        let scene = scene_after_fade(&frames, 11, Some(&command), &mut warned)?
+            .expect("the two source frames confirm the control");
+        assert_eq!(scene.frame.second, 11);
+        assert!(scene.date.is_none());
+        assert!(warned);
+        Ok(())
     }
 
     #[test]

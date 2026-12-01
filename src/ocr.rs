@@ -45,6 +45,19 @@ pub fn read(jpeg: &[u8], command: Option<&Path>) -> Result<String> {
     tesseract_lines(text)
 }
 
+pub(crate) fn supplemental(result: Result<String>, warned: &mut bool) -> String {
+    match result {
+        Ok(text) => text,
+        Err(error) => {
+            if !*warned {
+                *warned = true;
+                eprintln!("一部の追加 OCR を読み取れません ({error})");
+            }
+            String::new()
+        }
+    }
+}
+
 fn tesseract_lines(tsv: &str) -> Result<String> {
     ensure!(
         tsv.starts_with("level\tpage_num\t"),

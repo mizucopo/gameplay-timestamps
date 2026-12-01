@@ -98,18 +98,41 @@ fn dive_tally(text: &str) -> bool {
                 || fishing_rank(text))
 }
 
-fn sticker_receipt(text: &str) -> Option<String> {
-    static STICKER: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(なめどり[#＃][0-9０-９]+)[》〉」』>＞]?を発見いたしました").unwrap()
-    });
-    STICKER.captures(&compact(text)).map(|m| m[1].to_owned())
+fn normalize_sticker(numbered_name: &str) -> String {
+    numbered_name
+        .chars()
+        .map(|c| match c {
+            '＃' => '#',
+            '０'..='９' => char::from(b'0' + (c as u32 - '０' as u32) as u8),
+            _ => c,
+        })
+        .collect()
 }
 
-fn named_receipt(event: &Event) -> Option<String> {
+fn sticker_id(text: &str) -> Option<String> {
+    static ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"なめどり[#＃][0-9０-９]+").unwrap());
+    let mut names = ID.find_iter(text);
+    let name = normalize_sticker(names.next()?.as_str());
+    names
+        .all(|found| normalize_sticker(found.as_str()) == name)
+        .then_some(name)
+}
+
+fn sticker_receipt(text: &str) -> Option<String> {
+    static NOTICE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(なめどり[#＃][0-9０-９]+)[》〉」』>＞]?を発見いたしました").unwrap()
+    });
+    NOTICE
+        .captures(&compact(text))
+        .map(|matched| normalize_sticker(&matched[1]))
+}
+
+fn named_receipt(event: &Event, name: &str) -> bool {
     timed_lines(event.seen, &event.ocr)
         .filter(|(second, _)| *second == event.seen)
         .find_map(|(_, line)| sticker_receipt(line))
-        .filter(|name| event.heading.contains(name))
+        .as_deref()
+        == Some(name)
 }
 
 pub(crate) fn archive_only(event: &Event) -> bool {
@@ -175,8 +198,24 @@ fn farewell_text(text: &str) -> bool {
             .any(|word| text.contains(word))
 }
 
-fn read(frame: &Frame, a: &Analyzer<'_>) -> Result<String> {
-    ocr::read(&frame.jpeg, a.ocr_command)
+pub(crate) fn confirmed_ending(event: &Event) -> bool {
+    if event.heading != EXIT
+        || event.screen_label.as_deref() != Some(EXIT)
+        || event.start >= event.seen
+    {
+        return false;
+    }
+    let proof = |second| {
+        timed_lines(event.seen, &event.ocr)
+            .filter(|(t, _)| *t == second)
+            .map(|(_, text)| compact(text))
+            .collect::<String>()
+    };
+    menu_text(&proof(event.start)) && farewell_text(&proof(event.seen))
+}
+
+fn read(frame: &Frame, a: &Analyzer<'_>, warned: &mut bool) -> String {
+    ocr::supplemental(ocr::read(&frame.jpeg, a.ocr_command), warned)
 }
 
 // The small, outlined text can be buried in a full-screen OCR reading.
@@ -187,6 +226,7 @@ fn read_text_region(
     [x, y, width, height]: [u32; 4],
     scale: u32,
     contrast: u16,
+    warned: &mut bool,
 ) -> Result<String> {
     let image = image::load_from_memory_with_format(&frame.jpeg, ImageFormat::Jpeg)?;
     let (w, h) = (image.width(), image.height());
@@ -214,7 +254,10 @@ fn read_text_region(
             0
         }
     });
-    super::recognize(&DynamicImage::ImageLuma8(gray), a.ocr_command)
+    Ok(ocr::supplemental(
+        super::recognize(&DynamicImage::ImageLuma8(gray), a.ocr_command),
+        warned,
+    ))
 }
 
 fn append_reading(ocr: &mut String, second: u64, text: &str) {
@@ -227,7 +270,12 @@ fn append_reading(ocr: &mut String, second: u64, text: &str) {
     }
 }
 
-fn exit(second: u64, frames: &BTreeMap<u64, Frame>, a: &Analyzer<'_>) -> Result<Option<Event>> {
+fn exit(
+    second: u64,
+    frames: &BTreeMap<u64, Frame>,
+    a: &Analyzer<'_>,
+    warned: &mut bool,
+) -> Result<Option<Event>> {
     let mut transition = None;
     for (&t, frame) in frames.range(second + 1..=second + 3) {
         if Signal::measure(frame, None)?.dark {
@@ -241,20 +289,27 @@ fn exit(second: u64, frames: &BTreeMap<u64, Frame>, a: &Analyzer<'_>) -> Result<
     let Some(menu) = frames.get(&second) else {
         return Ok(None);
     };
-    let mut words = read(menu, a)?;
+    let mut words = read(menu, a, warned);
     if !compact(&words).contains(EXIT) {
         words.push('\n');
-        words.push_str(&read_text_region(menu, a, [6, 89, 13, 5], 2, 50)?);
+        words.push_str(&read_text_region(menu, a, [6, 89, 13, 5], 2, 50, warned)?);
     }
     if !menu_text(&compact(&words)) {
         return Ok(None);
     }
     for frame in frames.range(dark + 1..=second + 10).map(|(_, f)| f) {
-        let mut farewell = read(frame, a)?;
+        let mut farewell = read(frame, a, warned);
         let compact_farewell = compact(&farewell);
         if !farewell_text(&compact_farewell) && compact_farewell.contains("おつかれ") {
             farewell.push('\n');
-            farewell.push_str(&read_text_region(frame, a, [27, 76, 49, 17], 2, 66)?);
+            farewell.push_str(&read_text_region(
+                frame,
+                a,
+                [27, 76, 49, 17],
+                2,
+                66,
+                warned,
+            )?);
         }
         if farewell_text(&compact(&farewell)) {
             let mut ocr = String::new();
@@ -298,34 +353,78 @@ fn pickup_dialogue(readings: &BTreeMap<u64, String>, result: u64) -> Option<[u64
     Some([start, cue, named])
 }
 
-fn sticker(event: &mut Event, a: &Analyzer<'_>, video: &Path) -> Result<()> {
+fn intervening_receipt(
+    readings: &BTreeMap<u64, String>,
+    receipts: &[(u64, String)],
+    start: u64,
+    seen: u64,
+    name: &str,
+) -> bool {
+    let span = start + 1..seen;
+    receipts
+        .iter()
+        .any(|(t, id)| span.contains(t) && id != name)
+        || readings
+            .range(span)
+            .any(|(_, text)| sticker_receipt(text).is_some_and(|id| id != name))
+}
+
+fn set_sticker_proof(
+    event: &mut Event,
+    mut proof: String,
+    notice: Option<(&Frame, String)>,
+    dir: &Path,
+) -> Result<()> {
+    for (second, line) in timed_lines(event.seen, &event.ocr) {
+        append_reading(&mut proof, second, line);
+    }
+    if let Some((frame, words)) = notice {
+        event.evidence_image = save(dir, frame)?;
+        event.seen = frame.second;
+        append_reading(&mut proof, frame.second, &words);
+    }
+    event.ocr = proof;
+    Ok(())
+}
+
+fn sticker(
+    event: &mut Event,
+    name: String,
+    receipts: &mut Vec<(u64, String)>,
+    a: &Analyzer<'_>,
+    video: &Path,
+    warned: &mut bool,
+) -> Result<()> {
     let frames = sample(
         video,
         (event.seen.saturating_sub(30)..=event.seen + 1).collect(),
     )?;
     let mut notice = None;
-    let name = if let Some(name) = named_receipt(event) {
-        name
-    } else {
-        for (&second, frame) in frames.range(event.seen..) {
-            let words = read_text_region(frame, a, [32, 63, 37, 9], 3, 55)?;
-            if let Some(name) = sticker_receipt(&words).filter(|name| event.heading.contains(name))
-            {
-                notice = Some((name, second, words));
-                break;
+    if !named_receipt(event, &name) {
+        for (_, frame) in frames.range(event.seen..) {
+            let words = read_text_region(frame, a, [32, 63, 37, 9], 3, 55, warned)?;
+            if let Some(id) = sticker_receipt(&words) {
+                let matches = id == name;
+                receipts.push((frame.second, id));
+                if matches {
+                    notice = Some((frame, words));
+                    break;
+                }
             }
         }
-        let Some((name, _, _)) = &notice else {
+        if notice.is_none() {
             return Ok(());
-        };
-        name.clone()
-    };
+        }
+    }
+    let seen = notice
+        .as_ref()
+        .map_or(event.seen, |(frame, _)| frame.second);
     let mut readings = BTreeMap::new();
     // Only a real dive result immediately followed by acquisition dialogue
     // can bring the notice back to the scene where the item was received.
     let mut result = None;
-    for (&t, frame) in frames.range(..event.seen).rev() {
-        let text = read(frame, a)?;
+    for (&t, frame) in frames.range(..seen).rev() {
+        let text = read(frame, a, warned);
         let tally = dive_tally(&compact(&text));
         readings.insert(t, text);
         if tally {
@@ -336,7 +435,7 @@ fn sticker(event: &mut Event, a: &Analyzer<'_>, video: &Path) -> Result<()> {
     let Some(result) = result else { return Ok(()) };
     if pickup_dialogue(&readings, result).is_none() {
         for (&second, text) in readings.range_mut(result + 1..=result + 15) {
-            let words = read_text_region(&frames[&second], a, [20, 76, 59, 15], 2, 66)?;
+            let words = read_text_region(&frames[&second], a, [20, 76, 59, 15], 2, 66, warned)?;
             text.push('\n');
             text.push_str(&words);
         }
@@ -344,14 +443,10 @@ fn sticker(event: &mut Event, a: &Analyzer<'_>, video: &Path) -> Result<()> {
     let Some([start, cue, named]) = pickup_dialogue(&readings, result) else {
         return Ok(());
     };
-    event.start = start;
-    event.start_image = Some(save(a.dir, &frames[&start])?);
-    event.heading = format!("「{name}」を入手");
-    event.screen_label = Some(name);
-    event.basis = format!(
-        "漁の結果表示の直後に船上でシールを手に入れたと話し、後続の発見通知が番号を示す。 {}",
-        event.basis
-    );
+    // A receipt for another sticker closes this dialogue's acquisition.
+    if intervening_receipt(&readings, receipts, start, seen, &name) {
+        return Ok(());
+    }
     let mut proof = String::new();
     for second in [result, start, cue, named]
         .into_iter()
@@ -359,13 +454,16 @@ fn sticker(event: &mut Event, a: &Analyzer<'_>, video: &Path) -> Result<()> {
     {
         append_reading(&mut proof, second, &readings[&second]);
     }
-    for (second, line) in timed_lines(event.seen, &event.ocr) {
-        append_reading(&mut proof, second, line);
-    }
-    if let Some((_, second, words)) = notice {
-        append_reading(&mut proof, second, &words);
-    }
-    event.ocr = proof;
+    let start_image = save(a.dir, &frames[&start])?;
+    set_sticker_proof(event, proof, notice, a.dir)?;
+    event.start = start;
+    event.start_image = Some(start_image);
+    event.heading = format!("「{name}」を入手");
+    event.screen_label = Some(name);
+    event.basis = format!(
+        "漁の結果表示の直後に船上でシールを手に入れたと話し、後続の発見通知が番号を示す。 {}",
+        event.basis
+    );
     Ok(())
 }
 
@@ -379,9 +477,10 @@ pub(super) fn supplement(
         return Ok(());
     }
     let mut changed = false;
+    let mut warned = false;
     for &second in &candidates.exits {
         let frames = sample(video, (second..=second + 10).collect())?;
-        if let Some(ending) = exit(second, &frames, a)? {
+        if let Some(ending) = exit(second, &frames, a, &mut warned)? {
             events.retain(|old| {
                 old.heading != EXIT || !(ending.start..=ending.seen).contains(&old.seen)
             });
@@ -389,6 +488,13 @@ pub(super) fn supplement(
             changed = true;
         }
     }
+    let mut receipts: Vec<_> = events
+        .iter()
+        .filter_map(|event| {
+            let name = sticker_id(&event.heading)?;
+            named_receipt(event, &name).then_some((event.seen, name))
+        })
+        .collect();
     for event in events.iter_mut() {
         if event.heading.trim_end_matches(['！', '!']) == "新記録"
             && candidates.dives.contains(&event.seen)
@@ -401,10 +507,9 @@ pub(super) fn supplement(
         }
         if event.start_image.is_some()
             && event.start == event.seen
-            && event.heading.contains("なめどり")
-            && event.heading.contains(['#', '＃'])
+            && let Some(name) = sticker_id(&event.heading)
         {
-            sticker(event, a, video)?;
+            sticker(event, name, &mut receipts, a, video, &mut warned)?;
             changed |= event.start != event.seen;
         }
     }
@@ -484,6 +589,15 @@ mod tests {
         assert!(!menu_text("ハイスコア 潜る 捕獲力 探索力"));
         assert!(menu_text("ハイスコア 潜る 漁を終える"));
         assert!(!farewell_text("潜る準備はええか"));
+        let mut ending = event(
+            EXIT,
+            "",
+            "50 ハイスコア 潜る 漁を終える\n57 しとこか。おつかれさん！",
+        );
+        ending.seen = 57;
+        assert!(!confirmed_ending(&ending));
+        ending.screen_label = Some(EXIT.to_owned());
+        assert!(confirmed_ending(&ending));
     }
 
     #[test]
@@ -499,12 +613,61 @@ mod tests {
         assert_eq!(pickup_dialogue(&readings, 10), None);
 
         let mut receipt = event(
-            "「なめどり#12」の発見と資料更新",
+            "「なめどり＃１２」の発見と資料更新",
             "",
             "49 なめどり シール\n50 《なめどり#12〉を発見いたしました！ 更新ページを開く",
         );
-        assert_eq!(named_receipt(&receipt).as_deref(), Some("なめどり#12"));
-        receipt.ocr = receipt.ocr.replace("#12", "#18");
-        assert_eq!(named_receipt(&receipt), None);
+        let name = sticker_id(&receipt.heading).unwrap();
+        assert_eq!(name, "なめどり#12");
+        assert!(named_receipt(&receipt, &name));
+        for id in ["#1", "#18", "#120"] {
+            receipt.ocr = format!("50 《なめどり{id}〉を発見いたしました！");
+            assert!(!named_receipt(&receipt, &name));
+        }
+    }
+
+    #[test]
+    fn an_intervening_sticker_receipt_keeps_a_later_sticker_at_its_own_notice() {
+        let mut readings = BTreeMap::from([(18, "《なめどり#12》を発見いたしました".to_owned())]);
+        let name = "なめどり#12";
+        assert!(!intervening_receipt(&readings, &[], 11, 24, name));
+        readings.insert(20, "《なめどり＃１》を発見いたしました".to_owned());
+        assert!(intervening_receipt(&readings, &[], 11, 24, name));
+        assert!(!intervening_receipt(&readings, &[], 11, 20, name));
+        readings.clear();
+        let archived = [(18, "なめどり#1".to_owned())];
+        assert!(intervening_receipt(&readings, &archived, 11, 24, name));
+    }
+
+    #[test]
+    fn a_later_numbered_proof_uses_its_own_image_and_preserves_old_ocr() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        std::fs::create_dir(dir.path().join("frames"))?;
+        let mut receipt = event("なめどり#12", "", "更新ページを開く");
+        let old = dir.path().join(&receipt.evidence_image);
+        std::fs::write(&old, b"old frame")?;
+        let frame = Frame {
+            second: 51,
+            jpeg: b"numbered proof frame".to_vec(),
+        };
+        let words = "《なめどり#12》を発見いたしました";
+        set_sticker_proof(
+            &mut receipt,
+            String::from("49 シールの会話"),
+            Some((&frame, words.to_owned())),
+            dir.path(),
+        )?;
+        assert_eq!(receipt.seen, 51);
+        assert_eq!(receipt.evidence_image, "frames/00000051.jpg");
+        assert_eq!(
+            std::fs::read(dir.path().join(&receipt.evidence_image))?,
+            frame.jpeg
+        );
+        assert_eq!(std::fs::read(old)?, b"old frame");
+        assert_eq!(
+            timed_lines(receipt.seen, &receipt.ocr).collect::<Vec<_>>(),
+            [(49, "シールの会話"), (50, "更新ページを開く"), (51, words)]
+        );
+        Ok(())
     }
 }

@@ -773,6 +773,35 @@ mod tests {
     }
 
     #[test]
+    fn phase_milestones_keep_only_the_confirmed_fishing_exit() -> Result<()> {
+        let mut exit = event(60, "漁を終える");
+        exit.seen = 66;
+        exit.screen_label = Some("漁を終える".into());
+        exit.basis =
+            "船上のメニューで「漁を終える」を選択し、暗転後に漁を切り上げる会話が始まる。".into();
+        exit.ocr = "60 ハイスコア 潜る 漁を終える\n66 今日はこのくらいにしておこう おつかれ".into();
+        exit.evidence_image = "frames/00000066.jpg".into();
+        let mut menu = event(30, "漁を終える");
+        menu.ocr = "30 ハイスコア 潜る 漁を終える".into();
+        let dir = tempdir()?;
+        write(
+            dir.path(),
+            vec![
+                event(0, "動画開始"),
+                phase_card(10, "調査フェーズ"),
+                menu,
+                exit,
+                phase_card(80, "全体議論フェーズ"),
+            ],
+            Some(100),
+        )?;
+        let text = fs::read_to_string(dir.path().join("timestamps.txt"))?;
+        assert!(text.lines().any(|line| line == "1:00 漁を終える"));
+        assert!(!text.lines().any(|line| line == "0:30 漁を終える"));
+        Ok(())
+    }
+
+    #[test]
     fn phase_headings_follow_verified_chapters_and_stop_at_an_unidentified_load() -> Result<()> {
         let mut opening = event(0, "動画開始");
         opening.basis = "録画の先頭".into();
