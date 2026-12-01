@@ -8,6 +8,8 @@
 - Docker Hub は DOCKERHUB_TOKEN、ECR は AWS_ROLE_ARN と OIDC の権限を設定する。採番時にも公開先を照会するため、image の照会権限が必要。
 - version source、lockfile、公開タグ・画像は .github/release.json の version と publication に宣言する。専用 App、署名鍵、CI 登録、初回移行 helper は不要。
 
+Tauri の配布ジョブは起動時の main コミットから検証スクリプトを読み込む。その run が予約した採番 SHA・タグ・main の first-parent 履歴を確認してから、採番コミットへ切り替える。配布ワークフローの共有 Actions キャッシュは `cache-mode: none` で読み書きともに無効にする。品質検証とビルドにはリポジトリの読み取り権限を与え、Git 認証情報は checkout 後に残さない。
+
 ## 通常の流れ
 
 PR 品質 CI → squash merge → 方式に応じて最新 main を採番 → 採番 commit を指すタグの push → 同じ Actions run 内でビルド・検証・公開。
@@ -29,6 +31,10 @@ PR 品質 CI → squash merge → 方式に応じて最新 main を採番 → �
 番号規則は SemVer、Chrome manifest version、upstream-revision を使う。SemVer 0.x の major は 1.0.0。prerelease patch は末尾数値を増やし、channel・core・安定版への変更は明示 version を必要とする。明示 version は分類に必要な更新幅以上の下限指定。Chrome の各成分は 0～65535で、上限到達時は停止する。upstream-revision は上流 version を保持して revision を進め、新しい上流 version では r0 から始める。
 
 SemVer の core を増やす場合、その core の prerelease も明示できる。例えば 0.2.3 から patch は 0.2.4-rc.1、minor は 0.3.0-rc.1、major は 1.0.0-rc.1 を開始できる。既存 prerelease の patch は次の番号以上を必要とし、同じ番号や前の番号への巻き戻しは拒否する。
+
+Chrome 拡張から Tauri へ移行した後の初回採番は、直近の Chrome 採番記録を SemVer に換算し、対象 PR の分類を適用する。Chrome 版 `2.1.1` から major に分類して移行すると `3.0.0` になる。移行 PR では、Tauri の全 version source を換算後の基準値か、分類の更新幅を満たす明示バージョンに揃える。省略された成分はゼロで埋め、第4成分はゼロの場合に除く。第4成分がゼロ以外の場合や旧ソースと記録に不整合がある場合は採番前に停止する。旧タグと採番履歴は保持する。
+
+初回公開設定が Chrome 方式で採番記録がまだない場合は、設定導入時の基準バージョンを同じ規則で換算する。
 
 Git tag、draft を含む Release、設定した image tag の未使用を確認する。衝突は次の番号へ進むが、認証・通信・照会の失敗を未作成と扱わない。latest は衝突対象にしない。version/manifest と既存 lockfile の version 項目だけを更新する。
 
@@ -146,6 +152,19 @@ copier update --trust --defaults --vcs-ref HEAD \
 ```
 
 `.copier-answers.yml`、`release.json`、通常または Docker Release、`release.py`、製品の依存導入 step・stage hook の差分と競合を確認する。旧 Linux 固定処理から更新すると checksum 添付と native build job が追加される。Linux 配布を維持する製品は Linux target を残す。生成・更新テスト、製品の品質 gate、選択した全 OS/CPU の archive 展開と起動を PR で検証し、未実機確認の範囲を記載する。認証・repository 設定・製品 release は更新 PR と別に扱う。
+
+### Tauri 配布
+
+`tauri_release_targets` が、ビルドする native runner と、検証・公開する ZIP を決める。既定は Windows x64・Windows ARM64・macOS ARM64。たとえば、最初に Apple Silicon 版だけを配布する場合は、clean な専用 branch で次のように適用する。
+
+```sh
+copier update --trust --defaults --vcs-ref HEAD \
+  -d use_gh_actions_tauri_build=true \
+  -d 'tauri_release_targets=["aarch64-apple-darwin"]' \
+  -d tauri_distribution_smoke=true
+```
+
+ZIP 名は `<repository>-<version>-<platform>.zip`。選択した ZIP がすべて揃い、整合性検査が成功してから公開する。`tauri_distribution_smoke=true` では、各 native runner が ZIP を別ディレクトリへ展開し、Windows の `.exe` または macOS の `.app` の実行ファイルを起動する。起動後 5 秒以内に終了した場合は build job が失敗し、公開へ進まない。既定ではこの起動検証は無効。
 
 ## 失敗と復旧
 

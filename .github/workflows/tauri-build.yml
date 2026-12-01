@@ -10,6 +10,8 @@ permissions:
   contents: read
   pull-requests: read
 
+cache-mode: none
+
 concurrency:
   group: release-main
   cancel-in-progress: false
@@ -66,11 +68,15 @@ jobs:
       release_tag: ${{ needs.prepare.outputs.release_tag }}
       tag_exists: ${{ steps.release-state.outputs.tag_exists }}
     steps:
-      - name: Checkout release commit
+      - name: Checkout main event commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.prepare.outputs.release_sha }}
+          # Pin the control code without moving the fetched origin/main ref.
+          ref: ${{ github.sha }}
           fetch-depth: 0
+          persist-credentials: true
+      - name: Verify and checkout numbering commit
+        run: python -I .github/scripts/release.py checkout-numbered
 
       - name: Verify numbering commit and read publication data
         env:
@@ -293,26 +299,25 @@ jobs:
       RELEASE_SHA: ${{ needs.preflight.outputs.release_sha }}
     needs: preflight
     if: needs.preflight.outputs.needs_build == 'true'
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout release commit
+      - name: Checkout main event commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.preflight.outputs.release_sha }}
+          # Pin the control code without moving the fetched origin/main ref.
+          ref: ${{ github.sha }}
           fetch-depth: 0
-
-      - name: Verify numbering commit and read publication data
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          export RELEASE_PLAN_OUTPUT="$RUNNER_TEMP/release-plan.json"
-          printf 'RELEASE_PLAN_OUTPUT=%s\n' "$RELEASE_PLAN_OUTPUT" >> "$GITHUB_ENV"
-          python3 -I .github/scripts/release.py plan
+          persist-credentials: false
+      - name: Verify and checkout numbering commit
+        run: python -I .github/scripts/release.py checkout-numbered
 
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: ".node-version"
+          package-manager-cache: false
 
       - name: Install Rust toolchain
         run: rustup show
@@ -348,6 +353,8 @@ jobs:
   build:
     needs: [preflight, quality]
     if: needs.preflight.outputs.needs_build == 'true'
+    permissions:
+      contents: read
     name: Build ${{ matrix.platform }}
     runs-on: ${{ matrix.runner }}
     strategy:
@@ -369,16 +376,21 @@ jobs:
       ARTIFACT_PLATFORM: ${{ matrix.platform }}
       ZIP_PREFIX: ${{ needs.preflight.outputs.zip_prefix }}
     steps:
-      - name: Checkout release commit
+      - name: Checkout main event commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.preflight.outputs.release_sha }}
+          # Pin the control code without moving the fetched origin/main ref.
+          ref: ${{ github.sha }}
           fetch-depth: 0
+          persist-credentials: false
+      - name: Verify and checkout numbering commit
+        run: python -I .github/scripts/release.py checkout-numbered
 
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: ".node-version"
+          package-manager-cache: false
 
       - name: Install Rust toolchain
         shell: bash
@@ -463,11 +475,15 @@ jobs:
     if: ${{ always() && needs.preflight.result == 'success' && ((needs.preflight.outputs.needs_build == 'false' && needs.quality.result == 'skipped' && needs.build.result == 'skipped') || (needs.preflight.outputs.needs_build == 'true' && needs.quality.result == 'success' && needs.build.result == 'success')) }}
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout release commit
+      - name: Checkout main event commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.preflight.outputs.release_sha }}
+          # Pin the control code without moving the fetched origin/main ref.
+          ref: ${{ github.sha }}
           fetch-depth: 0
+          persist-credentials: true
+      - name: Verify and checkout numbering commit
+        run: python -I .github/scripts/release.py checkout-numbered
 
       - name: Verify numbering commit and read publication data
         env:
@@ -494,7 +510,7 @@ jobs:
           set -euo pipefail
           artifact_dir="$RUNNER_TEMP/release-assets"
           if [ "$(find "$artifact_dir" -maxdepth 1 -type f | wc -l)" -ne 3 ]; then
-            echo "::error::Expected exactly three distribution ZIPs."
+            echo "::error::Unexpected number of distribution ZIPs."
             exit 1
           fi
           for platform in windows-x64 windows-arm64 macos-arm64; do
@@ -759,11 +775,15 @@ jobs:
     if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.publish.result == 'success' && needs.preflight.outputs.is_prerelease == 'false' }}
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
+      - name: Checkout main event commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.preflight.outputs.release_sha }}
+          # Pin the control code without moving the fetched origin/main ref.
+          ref: ${{ github.sha }}
           fetch-depth: 0
+          persist-credentials: true
+      - name: Verify and checkout numbering commit
+        run: python -I .github/scripts/release.py checkout-numbered
 
       - name: Verify numbering commit and read publication data
         env:
