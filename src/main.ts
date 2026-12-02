@@ -1,12 +1,15 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
+import { element, errorMessage } from "./lib/dom.js";
 import { composing, formatTime, parseTime, quantizeTime, Review, shortcut } from "./lib/review.js";
 import type { Marker, Session } from "./lib/review.js";
+import { ThumbnailPanel } from "./lib/thumbnails.js";
 
 interface VideoInfo {
   path: string;
   duration: number;
+  preview_url?: string;
 }
 
 interface Analysis {
@@ -16,14 +19,6 @@ interface Analysis {
 
 type GameLookup =
   { status: "no_matches" } | { status: "refine" } | { status: "choices"; candidates: string[] };
-
-function element<T extends HTMLElement>(id: string, type: new () => T): T {
-  const found = document.getElementById(id);
-  if (!(found instanceof type)) {
-    throw new Error(`Required editor element is missing: ${id}`);
-  }
-  return found;
-}
 
 const video = element("video", HTMLVideoElement);
 const game = element("game", HTMLInputElement);
@@ -78,15 +73,31 @@ let pendingPosition = 0;
 let refreshingClock = false;
 let menuAnchor: HTMLElement | null = null;
 const composingInputs = new Set<EventTarget>();
+const thumbnails = new ThumbnailPanel({
+  begin: () => {
+    if (busy) {
+      return false;
+    }
+    begin("");
+    return true;
+  },
+  end,
+  currentFrame: () => {
+    video.pause();
+    return position();
+  },
+  jump: (time) => {
+    video.pause();
+    seek(time);
+  },
+  hints: () =>
+    review.ordered.map((marker) => ({ time: marker.seen ?? marker.start, label: marker.heading })),
+});
 
 function notice(message: string, error = false): void {
   status.textContent = message;
   status.classList.toggle("error", error);
   status.title = message;
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 function duration(): number {
@@ -172,6 +183,7 @@ function controlState(): void {
   pins.inert = busy;
   copy.disabled = busy || review.markers.length === 0;
   saveText.disabled = copy.disabled;
+  thumbnails.update(source !== null, busy);
   transportState();
 }
 
@@ -222,6 +234,7 @@ function loadVideo(next: VideoInfo, session?: Session): void {
   sourceVersion++;
   playbackRevision++;
   source = next;
+  thumbnails.reset();
   pendingPosition = Math.max(0, Math.min(next.duration, session?.position ?? 0));
   review.reset(session?.markers ?? []);
   unreviewed.checked = false;
@@ -234,7 +247,7 @@ function loadVideo(next: VideoInfo, session?: Session): void {
   element("video-name", HTMLElement).title = next.path;
   element("preview-empty", HTMLElement).hidden = true;
   playhead.hidden = false;
-  video.src = convertFileSrc(next.path);
+  video.src = next.preview_url ?? convertFileSrc(next.path);
   video.load();
   applySpeed();
   renderMarkers();
@@ -778,6 +791,9 @@ function handleShortcut(event: KeyboardEvent): void {
     return;
   }
   const target = event.target;
+  if (target instanceof Element && target.closest("#thumbnail-panel, .sidebar-views")) {
+    return;
+  }
   const editing =
     target instanceof HTMLElement &&
     (target.isContentEditable ||

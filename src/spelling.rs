@@ -789,8 +789,8 @@ mod tests {
             dir.path().join("local.json"),
             r#"[{"game":"作品A","edition":"","entries":[{"name":"紅木公園","url":"https://example.org/park"}]}]"#,
         )?;
-        let known = crate::dictionary::load("作品A", "", dir.path(), "cache")?;
-        let other = crate::dictionary::load("作品B", "", dir.path(), "cache")?;
+        let known = crate::dictionary::load("作品A", "", dir.path(), false);
+        let other = crate::dictionary::load("作品B", "", dir.path(), false);
         let claim = Claim::Place("紅市公園");
         let mut reads = BTreeMap::from([
             (20, reading(&["紅木公園", "紅末公園"], None, "")),

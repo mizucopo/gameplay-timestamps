@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use anyhow::{Context, Result, ensure};
 use gameplay_timestamps::review::{self, Detection, ReviewRow, video};
@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_dialog::{DialogExt, FileDialogBuilder};
+
+use crate::thumbnail::{self, Thumbnails};
 
 const VIDEO_EXTENSIONS: &[&str] = &["mp4", "m4v", "mov", "webm", "mkv"];
 
@@ -20,13 +22,16 @@ struct Recording {
     path: PathBuf,
     origin: f64,
     duration: f64,
-    frames: Mutex<Option<Vec<f64>>>,
+    frames: Mutex<Vec<f64>>,
+    thumbnails: Mutex<Thumbnails>,
 }
 
 #[derive(Serialize)]
 pub struct Video {
     path: String,
     duration: f64,
+    #[cfg(target_os = "linux")]
+    preview_url: String,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -80,13 +85,23 @@ impl Editor {
             .context("動画パスを読み取れません")?
             .to_owned();
         let duration = recording.duration;
-        app.asset_protocol_scope().allow_file(&recording.path)?;
-        *self
+        let mut selected = self
             .0
             .lock()
-            .map_err(|_| anyhow::anyhow!("動画の状態を更新できません"))? =
-            Some(Arc::new(recording));
-        Ok(Video { path, duration })
+            .map_err(|_| anyhow::anyhow!("動画の状態を更新できません"))?;
+        #[cfg(target_os = "linux")]
+        let preview_url = app
+            .state::<crate::preview::Preview>()
+            .select(&recording.path)?;
+        #[cfg(not(target_os = "linux"))]
+        app.asset_protocol_scope().allow_file(&recording.path)?;
+        *selected = Some(Arc::new(recording));
+        Ok(Video {
+            path,
+            duration,
+            #[cfg(target_os = "linux")]
+            preview_url,
+        })
     }
 }
 
@@ -110,8 +125,20 @@ impl Recording {
             path,
             origin,
             duration,
-            frames: Mutex::new(None),
+            frames: Mutex::default(),
+            thumbnails: Mutex::default(),
         })
+    }
+
+    fn frame_times(&self) -> Result<MutexGuard<'_, Vec<f64>>> {
+        let mut frames = self
+            .frames
+            .lock()
+            .map_err(|_| anyhow::anyhow!("フレーム時刻を取得できません"))?;
+        if frames.is_empty() {
+            *frames = video::frame_times(&self.path, self.origin, self.duration)?;
+        }
+        Ok(frames)
     }
 
     fn frame_after_step(&self, position: f64, direction: i32) -> Result<f64> {
@@ -119,18 +146,22 @@ impl Recording {
             position.is_finite() && matches!(direction, -1 | 1),
             "無効なコマ送り位置です"
         );
-        let mut frames = self
-            .frames
-            .lock()
-            .map_err(|_| anyhow::anyhow!("フレーム時刻を取得できません"))?;
-        if frames.is_none() {
-            *frames = Some(video::frame_times(&self.path, self.origin, self.duration)?);
-        }
+        let frames = self.frame_times()?;
         Ok(video::stepped_time(
-            frames.as_deref().unwrap_or_default(),
+            &frames,
             position.clamp(0.0, self.duration),
             direction,
         ))
+    }
+
+    fn displayed_frame(&self, position: f64) -> Result<f64> {
+        ensure!(
+            (0.0..=self.duration).contains(&position),
+            "動画内の位置を指定してください"
+        );
+        let frames = self.frame_times()?;
+        video::displayed_frame_time(&frames, position)
+            .context("この位置に映像フレームがありません。動画が表示されている位置を選んでください")
     }
 }
 
@@ -302,6 +333,79 @@ pub async fn timeline_waveform(editor: State<'_, Editor>) -> Response<Vec<f32>> 
 pub async fn step_frame(editor: State<'_, Editor>, position: f64, direction: i32) -> Response<f64> {
     let recording = editor.get().map_err(error_message)?;
     background(move || recording.frame_after_step(position, direction)).await
+}
+
+#[tauri::command]
+pub fn configure_thumbnail(settings: State<'_, thumbnail::Settings>, key: String) -> Response<()> {
+    settings.set_key(&key).map_err(error_message)
+}
+
+#[tauri::command]
+pub async fn generate_thumbnail(
+    app: AppHandle,
+    source: thumbnail::Source,
+    hints: Vec<thumbnail::Hint>,
+) -> Response<Option<thumbnail::Preview>> {
+    let recording = app.state::<Editor>().get().map_err(error_message)?;
+    background(move || {
+        let mut thumbnails = recording
+            .thumbnails
+            .try_lock()
+            .map_err(|_| anyhow::anyhow!("生成処理が終わってから再試行してください"))?;
+        let gemini = app.state::<thumbnail::Settings>().client()?;
+        match source {
+            thumbnail::Source::Recommended => {
+                thumbnails.recommended(&recording.path, recording.duration, &hints, &gemini)
+            }
+            thumbnail::Source::Manual { position } => {
+                let time = recording.displayed_frame(position)?;
+                thumbnails
+                    .manual(&recording.path, time, &hints, &gemini)
+                    .map(Some)
+            }
+        }
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn save_thumbnail(
+    app: AppHandle,
+    id: usize,
+    format: thumbnail::Format,
+) -> Response<bool> {
+    let recording = app.state::<Editor>().get().map_err(error_message)?;
+    background(move || {
+        let bytes = recording
+            .thumbnails
+            .try_lock()
+            .map_err(|_| anyhow::anyhow!("生成処理が終わってから保存してください"))?
+            .export(id, format)?;
+        let extensions = format.extensions();
+        let dialog = app
+            .dialog()
+            .file()
+            .add_filter(format.label(), extensions)
+            .set_file_name(format!("サムネイル.{}", extensions[0]));
+        let Some(selection) = dialog.blocking_save_file() else {
+            return Ok(false);
+        };
+        let mut path = selection.into_path()?;
+        if let Some(extension) = path.extension() {
+            ensure!(
+                extensions
+                    .iter()
+                    .any(|allowed| extension.eq_ignore_ascii_case(allowed)),
+                "保存先には {} の拡張子を指定してください",
+                format.label()
+            );
+        } else {
+            path.set_extension(extensions[0]);
+        }
+        write_new_file(&path, |file| Ok(file.write_all(&bytes)?))?;
+        Ok(true)
+    })
+    .await
 }
 
 #[tauri::command]

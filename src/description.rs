@@ -583,7 +583,12 @@ fn select(events: &mut [Event]) -> Vec<bool> {
             if turn {
                 last_turn = Some((event.heading.as_str(), event.seen));
             }
-            let priority = if proof.is_some() || structure::boundary(event).is_some() {
+            let priority = if proof.is_some()
+                || structure::boundary(event).is_some()
+                || crate::visit::confirmed(event)
+                || crate::scenario::confirmed(event)
+                || crate::story::confirmed(event)
+            {
                 3
             } else {
                 editor::chapter_priority(event)
@@ -678,8 +683,10 @@ pub fn write(dir: &Path, events: Vec<Event>, last_sample: Option<u64>) -> Result
         .into_iter()
         .enumerate()
         .map(|(i, event)| {
-            let publish =
-                milestones.as_ref().is_none_or(|m| m[i]) && !browsing::browsing_only(&event);
+            let publish = milestones.as_ref().is_none_or(|m| m[i])
+                && !browsing::browsing_only(&event)
+                && !crate::scenario::archive_only(&event)
+                && !crate::story::archive_only(&event);
             (event, publish)
         })
         .collect();
@@ -765,6 +772,35 @@ mod tests {
         card.evidence_image = format!("frames/{seen:08}.jpg");
         card.ocr = format!("{start} {subject}\n{seen} {subject}\n{seen} 開始");
         card
+    }
+
+    #[test]
+    fn phase_milestones_keep_only_the_confirmed_fishing_exit() -> Result<()> {
+        let mut exit = event(60, "漁を終える");
+        exit.seen = 66;
+        exit.screen_label = Some("漁を終える".into());
+        exit.basis =
+            "船上のメニューで「漁を終える」を選択し、暗転後に漁を切り上げる会話が始まる。".into();
+        exit.ocr = "60 ハイスコア 潜る 漁を終える\n66 今日はこのくらいにしておこう おつかれ".into();
+        exit.evidence_image = "frames/00000066.jpg".into();
+        let mut menu = event(30, "漁を終える");
+        menu.ocr = "30 ハイスコア 潜る 漁を終える".into();
+        let dir = tempdir()?;
+        write(
+            dir.path(),
+            vec![
+                event(0, "動画開始"),
+                phase_card(10, "調査フェーズ"),
+                menu,
+                exit,
+                phase_card(80, "全体議論フェーズ"),
+            ],
+            Some(100),
+        )?;
+        let text = fs::read_to_string(dir.path().join("timestamps.txt"))?;
+        assert!(text.lines().any(|line| line == "1:00 漁を終える"));
+        assert!(!text.lines().any(|line| line == "0:30 漁を終える"));
+        Ok(())
     }
 
     #[test]

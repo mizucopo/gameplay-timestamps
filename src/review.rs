@@ -1,14 +1,12 @@
 //! Shared entry points for the desktop review editor.
-use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 
 use anyhow::{Result, ensure};
-use clap::Parser;
 use serde::{Deserialize, Serialize};
 
-use crate::{Args, description, generate};
+use crate::{AnalysisSettings, description, generate};
 
 #[derive(Deserialize, Serialize)]
 pub struct Detection {
@@ -24,16 +22,17 @@ pub struct ReviewRow {
 }
 
 pub fn analyze(game: &str, video: &Path, output: &Path) -> Result<Vec<Detection>> {
-    let args = Args::try_parse_from([
-        OsStr::new("gameplay-timestamps"),
-        OsStr::new("--output"),
-        output.as_os_str(),
-        OsStr::new("--"),
-        OsStr::new(game),
-        video.as_os_str(),
-    ])?;
-    let result = generate(args)?;
-    BufReader::new(File::open(result.join("evidence.jsonl"))?)
+    analyze_with_settings(game, video, output, AnalysisSettings::from_env()?)
+}
+
+fn analyze_with_settings(
+    game: &str,
+    video: &Path,
+    output: &Path,
+    settings: AnalysisSettings,
+) -> Result<Vec<Detection>> {
+    generate(game, video, output, settings)?;
+    BufReader::new(File::open(output.join("evidence.jsonl"))?)
         .lines()
         .map(|line| Ok(serde_json::from_str(&line?)?))
         .collect()
@@ -64,11 +63,14 @@ pub mod game;
 pub mod video;
 
 #[cfg(test)]
+mod analysis_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn reviewed_chapters_use_the_cli_format_and_keep_the_edited_rows() -> Result<()> {
+    fn reviewed_chapters_use_the_youtube_format_and_keep_the_edited_rows() -> Result<()> {
         let rows = serde_json::from_value(serde_json::json!([
             {"start": 3600.125, "heading": "手動<追加>"},
             {"start": 2.750, "heading": "編集済み"},

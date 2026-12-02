@@ -301,7 +301,7 @@ button.secondary-danger {
   text-align: center;
 }
 
-.marks {
+.sidebar {
   display: flex;
   min-width: 0;
   min-height: 0;
@@ -312,7 +312,89 @@ button.secondary-danger {
   background: var(--panel);
 }
 
-.marks-heading,
+.sidebar-views {
+  display: flex;
+  gap: 5px;
+}
+
+.sidebar-views button {
+  flex: 1;
+}
+
+.sidebar-views [aria-pressed="true"] {
+  border-color: #3e9d90;
+  color: var(--teal);
+}
+
+.marks,
+.thumbnail-panel {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.thumbnail-panel {
+  overflow: auto;
+  padding: 2px;
+}
+
+.thumbnail-disclosure,
+.thumbnail-status,
+#thumbnail-summary {
+  margin: 0;
+  line-height: 1.5;
+}
+
+.thumbnail-disclosure,
+#thumbnail-summary {
+  color: var(--muted);
+}
+
+.thumbnail-status.error {
+  color: #ffabb1;
+}
+
+#thumbnail-key-form,
+#thumbnail-drafts {
+  display: grid;
+  min-width: 0;
+  gap: 7px;
+}
+
+#thumbnail-key-form {
+  padding-top: 8px;
+}
+
+.thumbnail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+#thumbnail-key {
+  flex: 1;
+}
+
+.thumbnail-history {
+  justify-content: space-between;
+}
+
+#thumbnail-preview {
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #080b10;
+}
+
+#thumbnail-source {
+  justify-self: start;
+  font-family: var(--mono);
+}
+
 .list-tools,
 .export,
 .selected-actions {
@@ -320,11 +402,6 @@ button.secondary-danger {
   align-items: center;
   justify-content: space-between;
   gap: 5px;
-}
-
-.marks-heading h1 {
-  margin: 0;
-  font-size: 15px;
 }
 
 .list-tools label,

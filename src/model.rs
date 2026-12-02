@@ -73,14 +73,16 @@ impl Model {
                     request = request.bearer_auth(token);
                 }
                 let models = request.send().and_then(|r| r.error_for_status())
-                    .context("ローカル映像モデルに接続できません。サーバーの起動と --api-base を確認してください")?
+                    .context("ローカル映像モデルに接続できません。サーバーの起動と GAMEPLAY_VLM_BASE を確認してください")?
                     .json::<Value>()?;
                 match models["data"].as_array().map(Vec::as_slice) {
                     Some([model]) => model["id"]
                         .as_str()
                         .context("モデルの ID がありません")?
                         .to_owned(),
-                    _ => bail!("サーバーに読み込んだ視覚モデルを --model で指定してください"),
+                    _ => bail!(
+                        "サーバーに読み込んだ視覚モデルを GAMEPLAY_VLM_MODEL で指定してください"
+                    ),
                 }
             }
         };

@@ -1,0 +1,76 @@
+{
+  "version": {
+    "scheme": "semver",
+    "use_recorded_version_sources": true,
+
+    "sources": [
+      {
+        "path": "package.json",
+        "format": "json",
+        "key": ["version"]
+      },
+      {
+        "path": "src-tauri/tauri.conf.json",
+        "format": "json",
+        "key": ["version"]
+      },
+      {
+        "path": "src-tauri/Cargo.toml",
+        "format": "toml",
+        "key": ["package", "version"]
+      },
+      {
+        "path": "Cargo.toml",
+        "format": "toml",
+        "key": ["package", "version"]
+      }
+    ],
+    "locks": [
+      {
+        "path": "package-lock.json",
+        "format": "json",
+        "key": ["version"],
+        "optional": true
+      },
+      {
+        "path": "package-lock.json",
+        "format": "json",
+        "key": ["packages", "", "version"],
+        "optional": true
+      },
+      {
+        "path": "src-tauri/Cargo.lock",
+        "format": "toml-lock",
+        "package_manifest": "src-tauri/Cargo.toml",
+
+        "optional": true
+      },
+      {
+        "path": "Cargo.lock",
+        "format": "toml-lock",
+        "package_manifest": "Cargo.toml",
+        "optional": true
+      },
+      {
+        "path": "src-tauri/Cargo.lock",
+        "format": "toml-lock",
+        "package_manifest": "Cargo.toml",
+        "optional": true,
+        "optional_package": true
+      }
+    ]
+  },
+  "publication": {
+    "release_tag": "{version}",
+    "github_release": true,
+    "tauri_tag_numbering": true,
+    "release_paths": [
+      "package.json",
+      "src-tauri/tauri.conf.json",
+      "src-tauri/Cargo.toml",
+      "Cargo.toml"
+    ],
+    "latest_image": null,
+    "images": []
+  }
+}

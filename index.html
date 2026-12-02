@@ -70,75 +70,148 @@
             </div>
           </div>
         </section>
-        <section class="marks" aria-labelledby="markers-heading">
-          <div class="marks-heading">
-            <h1 id="markers-heading">タイムスタンプ</h1>
-            <button id="add" class="primary" type="button" title="現在位置に追加（M）">
-              ＋ 現在位置に追加
+        <aside class="sidebar">
+          <div class="sidebar-views" role="group" aria-label="編集パネル">
+            <button
+              id="show-markers"
+              type="button"
+              aria-controls="timestamps-panel"
+              aria-pressed="true"
+            >
+              タイムスタンプ
+            </button>
+            <button
+              id="show-thumbnails"
+              type="button"
+              aria-controls="thumbnail-panel"
+              aria-pressed="false"
+            >
+              サムネイル
             </button>
           </div>
-          <div class="list-tools">
-            <label for="unreviewed"><input id="unreviewed" type="checkbox" />未確認のみ</label>
-            <div class="history">
-              <button id="undo" type="button" title="元に戻す（⌘／Ctrl＋Z）" aria-label="元に戻す">
-                ↶
+          <section class="marks" id="timestamps-panel" aria-labelledby="show-markers">
+            <div class="list-tools">
+              <button id="add" class="primary" type="button" title="現在位置に追加（M）">
+                ＋ 現在位置に追加
               </button>
-              <button
-                id="redo"
-                type="button"
-                title="やり直す（⌘／Ctrl＋Shift＋Z）"
-                aria-label="やり直す"
-              >
-                ↷
-              </button>
-            </div>
-          </div>
-          <div class="list">
-            <p id="marks-empty"></p>
-            <ol id="markers"></ol>
-          </div>
-          <div class="inspector">
-            <p id="selection-empty">タイムスタンプを選択すると編集できます</p>
-            <div id="selected" hidden>
-              <div class="field">
-                <label for="start">時刻</label>
-                <input
-                  id="start"
-                  type="text"
-                  autocomplete="off"
-                  spellcheck="false"
-                  title="時:分:秒.ミリ秒。Enter で確定、Esc で取り消し"
-                />
-              </div>
-              <div class="field">
-                <label for="heading">ラベル</label>
-                <input
-                  id="heading"
-                  type="text"
-                  autocomplete="off"
-                  title="ラベル編集（E）。Enter で確定、Esc で取り消し"
-                />
-              </div>
-              <div class="selected-actions">
-                <button id="go-start" type="button">開始へ</button>
-                <button id="go-seen" type="button">根拠へ</button>
-                <label for="reviewed"><input id="reviewed" type="checkbox" />確認済み</label>
+              <label for="unreviewed"><input id="unreviewed" type="checkbox" />未確認のみ</label>
+              <div class="history">
                 <button
-                  id="remove"
-                  class="secondary-danger"
+                  id="undo"
                   type="button"
-                  title="選択中の行を除外（Delete／⌫）"
+                  title="元に戻す（⌘／Ctrl＋Z）"
+                  aria-label="元に戻す"
                 >
-                  除外
+                  ↶
+                </button>
+                <button
+                  id="redo"
+                  type="button"
+                  title="やり直す（⌘／Ctrl＋Shift＋Z）"
+                  aria-label="やり直す"
+                >
+                  ↷
                 </button>
               </div>
             </div>
-          </div>
-          <div class="export">
-            <button id="copy" type="button">概要欄をコピー</button>
-            <button id="save-text" type="button">テキストを保存…</button>
-          </div>
-        </section>
+            <div class="list">
+              <p id="marks-empty"></p>
+              <ol id="markers"></ol>
+            </div>
+            <div class="inspector">
+              <p id="selection-empty">タイムスタンプを選択すると編集できます</p>
+              <div id="selected" hidden>
+                <div class="field">
+                  <label for="start">時刻</label>
+                  <input
+                    id="start"
+                    type="text"
+                    autocomplete="off"
+                    spellcheck="false"
+                    title="時:分:秒.ミリ秒。Enter で確定、Esc で取り消し"
+                  />
+                </div>
+                <div class="field">
+                  <label for="heading">ラベル</label>
+                  <input
+                    id="heading"
+                    type="text"
+                    autocomplete="off"
+                    title="ラベル編集（E）。Enter で確定、Esc で取り消し"
+                  />
+                </div>
+                <div class="selected-actions">
+                  <button id="go-start" type="button">開始へ</button>
+                  <button id="go-seen" type="button">根拠へ</button>
+                  <label for="reviewed"><input id="reviewed" type="checkbox" />確認済み</label>
+                  <button
+                    id="remove"
+                    class="secondary-danger"
+                    type="button"
+                    title="選択中の行を除外（Delete／⌫）"
+                  >
+                    除外
+                  </button>
+                </div>
+              </div>
+            </div>
+            <div class="export">
+              <button id="copy" type="button">概要欄をコピー</button>
+              <button id="save-text" type="button">テキストを保存…</button>
+            </div>
+          </section>
+          <section
+            id="thumbnail-panel"
+            class="thumbnail-panel"
+            aria-labelledby="show-thumbnails"
+            hidden
+          >
+            <p class="thumbnail-disclosure">
+              送信先は Google Gemini API
+              です。候補探しには動画から抽出した最大24枚の画像と、その場面の字幕・マーカーを送ります。画像生成には選んだ場面の画像1枚と補足を送ります。動画ファイルや音声は送信しません。
+            </p>
+            <details id="thumbnail-settings">
+              <summary>Gemini API キーの設定</summary>
+              <form id="thumbnail-key-form">
+                <label for="thumbnail-key">Gemini API キー（起動中のみ）</label>
+                <div class="thumbnail-actions">
+                  <input
+                    id="thumbnail-key"
+                    type="password"
+                    autocomplete="off"
+                    maxlength="512"
+                    required
+                  />
+                  <button id="thumbnail-key-apply" type="submit">設定する</button>
+                </div>
+              </form>
+            </details>
+            <div class="thumbnail-actions">
+              <button id="recommend-thumbnail" type="button" class="primary" disabled>
+                おすすめから作成
+              </button>
+              <button id="manual-thumbnail" type="button" disabled>現在位置から作成</button>
+            </div>
+            <p id="thumbnail-status" class="thumbnail-status" role="status" hidden></p>
+            <p id="thumbnail-exhausted" class="thumbnail-status" role="status" hidden>
+              おすすめの候補がありません。タイムラインから場面を選んで作成できます。
+            </p>
+            <div id="thumbnail-drafts" hidden>
+              <div class="thumbnail-actions thumbnail-history">
+                <button id="previous-thumbnail" type="button">前の案</button>
+                <output id="thumbnail-index" aria-label="表示中の生成案"></output>
+                <button id="next-thumbnail" type="button">次の案</button>
+              </div>
+              <img id="thumbnail-preview" alt="生成したサムネイル" width="1280" height="720" />
+              <button id="thumbnail-source" type="button"></button>
+              <p id="thumbnail-summary"></p>
+              <div class="thumbnail-actions">
+                <button id="save-thumbnail-png" type="button">PNG を保存…</button>
+                <button id="save-thumbnail-jpeg" type="button">JPEG を保存…</button>
+              </div>
+            </div>
+          </section>
+        </aside>
       </div>
       <section class="timeline" aria-label="動画タイムライン">
         <div class="track-labels" aria-hidden="true">
