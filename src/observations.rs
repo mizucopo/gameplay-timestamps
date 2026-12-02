@@ -1,14 +1,39 @@
-use std::{collections::BTreeSet, fs, io, path::Path};
+use std::{
+    collections::BTreeSet,
+    fs,
+    io::{ErrorKind, Read},
+    path::Path,
+};
 
 use anyhow::{Context, Result, ensure};
 use sha2::{Digest, Sha256};
 
 use crate::analyze::{Analyzer, Event, Scan};
+use crate::hash::sha256_hex;
 
 fn file_hash(path: &Path) -> Result<String> {
+    let mut file = fs::File::open(path)?;
     let mut hash = Sha256::new();
-    io::copy(&mut fs::File::open(path)?, &mut hash)?;
-    Ok(format!("{:x}", hash.finalize()))
+    let mut buffer = [0; 8192];
+    loop {
+        match file.read(&mut buffer) {
+            Ok(0) => return Ok(sha256_hex(hash)),
+            Ok(count) => hash.update(&buffer[..count]),
+            Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error.into()),
+        }
+    }
+}
+
+fn model_source_for_cache(source: &str) -> String {
+    // The sha2 0.11 formatting change preserves response filenames. Hash its
+    // old spelling so existing observations remain valid; include all other
+    // source changes in the fingerprint as before.
+    source.replacen(
+        r#"dir.join(format!("{}.json", crate::hash::sha256_hex(hash)))"#,
+        r#"dir.join(format!("{:x}.json", hash.finalize()))"#,
+        1,
+    )
 }
 
 pub fn read_or_scan(
@@ -30,7 +55,7 @@ pub fn read_or_scan(
         include_str!("location.rs"),
         include_str!("map.rs"),
         include_str!("objective.rs"),
-        include_str!("model.rs"),
+        &model_source_for_cache(include_str!("model.rs")),
         include_str!("sheet.rs"),
         include_str!("scene.rs"),
         include_str!("media.rs"),
@@ -55,7 +80,7 @@ pub fn read_or_scan(
         a.use_ocr,
         adapter,
     ))?);
-    let dir = cache.join(format!("observations-{:x}", hash.finalize()));
+    let dir = cache.join(format!("observations-{}", sha256_hex(hash)));
     if dir.exists() {
         return load(&dir, a.dir);
     }
@@ -130,7 +155,111 @@ fn materialize(source: &Path, output: &Path, scan: Scan) -> Result<Scan> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::Model;
+    use std::time::Duration;
     use tempfile::tempdir;
+
+    const LEGACY_BASE: &str = "http://127.0.0.1:38471/v1";
+    const LEGACY_MODEL: &str = "sha2-legacy-fixture";
+
+    #[test]
+    fn file_hash_covers_empty_files_and_multiple_buffers() -> Result<()> {
+        let file = tempfile::NamedTempFile::new()?;
+        assert_eq!(
+            file_hash(file.path())?,
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        fs::write(file.path(), vec![b'a'; 16_385])?;
+        assert_eq!(
+            file_hash(file.path())?,
+            "608b801060d579a7b659a01755259a13dec8853b97d3d8062763c97ffac6ddae"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn analysis_source_changes_still_change_the_fingerprint() {
+        let source = include_str!("model.rs");
+        let changed = source.replace("max_tokens", "output_limit");
+        assert_ne!(
+            Sha256::digest(model_source_for_cache(source)),
+            Sha256::digest(model_source_for_cache(&changed))
+        );
+    }
+
+    #[test]
+    fn reuses_observations_written_by_sha2_010() -> Result<()> {
+        let root = tempdir()?;
+        let video = root.path().join("recording.mp4");
+        let cache = root.path().join("cache");
+        let output = root.path().join("output");
+        // The old application hashed the source files with checkout line endings.
+        let directory = if include_str!("model.rs").contains("\r\n") {
+            "observations-a122159462813f515adccd87ab9328194e54af2311cf5d255940e3447b2fb4d5"
+        } else {
+            "observations-b3b4ad664655048705a15b3a38e362c1a43b66c5777362d9df4e45fc31b88014"
+        };
+        let observations = cache.join(directory);
+        let frame = include_bytes!("../tests/fixtures/sha2-0.10/00000000.jpg");
+        let events = include_str!("../tests/fixtures/sha2-0.10/events.json");
+        fs::create_dir_all(observations.join("frames"))?;
+        fs::create_dir(&output)?;
+        fs::write(
+            &video,
+            include_bytes!("../tests/fixtures/sha2-0.10/recording.mp4"),
+        )?;
+        fs::write(observations.join("frames/00000000.jpg"), frame)?;
+        fs::write(observations.join("events.json"), events)?;
+        fs::write(
+            observations.join("map-cursor-seconds.json"),
+            include_bytes!("../tests/fixtures/sha2-0.10/map-cursor-seconds.json"),
+        )?;
+        let model = Model::connect_with_timeout(
+            LEGACY_BASE,
+            Some(LEGACY_MODEL.into()),
+            None,
+            Duration::from_secs(1),
+        )?;
+        let analyzer = Analyzer {
+            game: "旧キャッシュ回帰用",
+            edition: "",
+            model: &model,
+            dir: &output,
+            use_ocr: false,
+            ocr_command: None,
+        };
+        let scan = read_or_scan(&analyzer, &video, 1, Some(&cache))?;
+        assert!(scan.complete);
+        assert_eq!(scan.cursor_seconds, BTreeSet::new());
+        assert_eq!(
+            serde_json::to_value(scan.events)?,
+            serde_json::from_str::<serde_json::Value>(events)?
+        );
+        assert_eq!(fs::read(output.join("frames/00000000.jpg"))?, frame);
+        assert_eq!(fs::read_dir(&cache)?.count(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn reuses_model_response_written_by_sha2_010() -> Result<()> {
+        let cache = tempdir()?;
+        let response = include_str!("../tests/fixtures/sha2-0.10/response.json");
+        fs::write(
+            cache
+                .path()
+                .join("c7b283005f27a0106d3a0023808bf677067ae22523faa3d49510d5f65b8d6d5a.json"),
+            response,
+        )?;
+        let model = Model::connect_with_timeout(
+            LEGACY_BASE,
+            Some(LEGACY_MODEL.into()),
+            Some(cache.path()),
+            Duration::from_secs(1),
+        )?;
+        let value: serde_json::Value = model.infer("旧キャッシュ応答", b"legacy-image")?;
+        assert_eq!(value, serde_json::from_str::<serde_json::Value>(response)?);
+        Ok(())
+    }
 
     #[test]
     fn incomplete_scan_returns_evidence_but_cannot_replace_a_complete_scan() -> Result<()> {

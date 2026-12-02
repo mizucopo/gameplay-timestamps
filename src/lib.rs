@@ -9,6 +9,7 @@ mod description;
 mod dictionary;
 mod editor;
 mod evidence;
+mod hash;
 mod item;
 mod location;
 mod map;
