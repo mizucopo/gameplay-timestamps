@@ -136,7 +136,7 @@ impl Model {
             let mut hash = Sha256::new();
             hash.update(self.endpoint.as_str());
             hash.update(body.to_string());
-            dir.join(format!("{:x}.json", hash.finalize()))
+            dir.join(format!("{}.json", crate::hash::sha256_hex(hash)))
         });
         if let Some(path) = &cache_file
             && let Ok(bytes) = fs::read(path)
