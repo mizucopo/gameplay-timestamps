@@ -30,6 +30,8 @@ struct Recording {
 pub struct Video {
     path: String,
     duration: f64,
+    #[cfg(target_os = "linux")]
+    preview_url: String,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -83,13 +85,23 @@ impl Editor {
             .context("動画パスを読み取れません")?
             .to_owned();
         let duration = recording.duration;
-        app.asset_protocol_scope().allow_file(&recording.path)?;
-        *self
+        let mut selected = self
             .0
             .lock()
-            .map_err(|_| anyhow::anyhow!("動画の状態を更新できません"))? =
-            Some(Arc::new(recording));
-        Ok(Video { path, duration })
+            .map_err(|_| anyhow::anyhow!("動画の状態を更新できません"))?;
+        #[cfg(target_os = "linux")]
+        let preview_url = app
+            .state::<crate::preview::Preview>()
+            .select(&recording.path)?;
+        #[cfg(not(target_os = "linux"))]
+        app.asset_protocol_scope().allow_file(&recording.path)?;
+        *selected = Some(Arc::new(recording));
+        Ok(Video {
+            path,
+            duration,
+            #[cfg(target_os = "linux")]
+            preview_url,
+        })
     }
 }
 

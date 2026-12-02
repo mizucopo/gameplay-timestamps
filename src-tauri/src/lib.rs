@@ -1,4 +1,6 @@
 mod editor;
+#[cfg(target_os = "linux")]
+mod preview;
 mod thumbnail;
 
 use editor::Editor;
@@ -47,6 +49,8 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .setup(|app| {
             app.manage(Editor::default());
+            #[cfg(target_os = "linux")]
+            app.manage(preview::Preview::start()?);
             app.manage(thumbnail::Settings::default());
             Ok(())
         })
