@@ -75,6 +75,10 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: true
+      - name: Set up Python for release verification
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
       - name: Verify and checkout numbering commit
         run: python -I .github/scripts/release.py checkout-numbered
 
@@ -310,6 +314,10 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Set up Python for release verification
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
       - name: Verify and checkout numbering commit
         run: python -I .github/scripts/release.py checkout-numbered
 
@@ -323,6 +331,7 @@ jobs:
         run: rustup show
 
       - name: Install Tauri Linux dependencies
+        shell: bash
         run: |
           sudo apt-get update
           sudo apt-get install -y \
@@ -331,7 +340,6 @@ jobs:
             libwebkit2gtk-4.1-dev \
             libgtk-3-dev \
             libxdo-dev
-
       - name: Install dependencies
         run: |
           if [ -f package-lock.json ]; then
@@ -373,6 +381,7 @@ jobs:
     env:
       RELEASE_SHA: ${{ needs.preflight.outputs.release_sha }}
       RUST_TARGET: ${{ matrix.target }}
+      NATIVE_PR_TARGET: ${{ matrix.target }}
       ARTIFACT_PLATFORM: ${{ matrix.platform }}
       ZIP_PREFIX: ${{ needs.preflight.outputs.zip_prefix }}
     steps:
@@ -383,6 +392,10 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Set up Python for release verification
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
       - name: Verify and checkout numbering commit
         run: python -I .github/scripts/release.py checkout-numbered
 
@@ -482,6 +495,10 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: true
+      - name: Set up Python for release verification
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
       - name: Verify and checkout numbering commit
         run: python -I .github/scripts/release.py checkout-numbered
 
@@ -703,6 +720,15 @@ jobs:
                    (.size | type == "number" and . > 0))))' \
               "$RELEASE_RESPONSE" > /dev/null
           }
+          reject_unselected_distribution_assets() {
+            local unselected_names="$ZIP_PREFIX-linux-x86_64.zip"
+            if ! jq -e --arg names "$unselected_names" \
+              '.assets as $assets | all($names | split("|")[]; . as $name | all($assets[]; .name != $name))' \
+              "$RELEASE_RESPONSE" > /dev/null; then
+              echo "::error::Draft GitHub Release contains a ZIP for an unselected Tauri target."
+              exit 1
+            fi
+          }
           inspect_release_state
 
           if [ "$release_exists" != "true" ]; then
@@ -734,6 +760,7 @@ jobs:
             exit 0
           fi
 
+          reject_unselected_distribution_assets
           artifact_dir="$RUNNER_TEMP/release-assets"
           for platform in windows-x64 windows-arm64 macos-arm64; do
             asset_name="$ZIP_PREFIX-$platform.zip"
@@ -758,6 +785,7 @@ jobs:
           done
 
           gh api "/repos/$GITHUB_REPOSITORY/releases/$release_id" > "$RELEASE_RESPONSE"
+          reject_unselected_distribution_assets
           if ! verify_release_assets true; then
             echo "::error::Draft GitHub Release $TAG is not ready for publication."
             exit 1
@@ -795,6 +823,10 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: true
+      - name: Set up Python for release verification
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
       - name: Verify and checkout numbering commit
         run: python -I .github/scripts/release.py checkout-numbered
 
@@ -828,7 +860,7 @@ jobs:
     steps:
       - name: Create short-lived Tap notification token
         id: tap-token
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           # The pinned v3 action prefers client-id; app-id is deprecated.
           client-id: ${{ vars.HOMEBREW_TAP_APP_CLIENT_ID }}
