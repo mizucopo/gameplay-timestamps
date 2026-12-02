@@ -9,6 +9,7 @@ import { ThumbnailPanel } from "./lib/thumbnails.js";
 interface VideoInfo {
   path: string;
   duration: number;
+  preview_url?: string;
 }
 
 interface Analysis {
@@ -246,7 +247,7 @@ function loadVideo(next: VideoInfo, session?: Session): void {
   element("video-name", HTMLElement).title = next.path;
   element("preview-empty", HTMLElement).hidden = true;
   playhead.hidden = false;
-  video.src = convertFileSrc(next.path);
+  video.src = next.preview_url ?? convertFileSrc(next.path);
   video.load();
   applySpeed();
   renderMarkers();

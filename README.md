@@ -6,13 +6,33 @@
 
 [GitHub Releases](https://github.com/mizucopo/gameplay-timestamps/releases) から、お使いの PC に合う配布 ZIP をダウンロードしてください。
 
-| OS                     | ZIP の末尾          | 展開後に開くファイル      |
-| ---------------------- | ------------------- | ------------------------- |
-| Windows x64            | `windows-x64.zip`   | `.exe`                    |
-| Windows ARM64          | `windows-arm64.zip` | `.exe`                    |
-| macOS（Apple Silicon） | `macos-arm64.zip`   | `Gameplay Timestamps.app` |
+| OS                     | ZIP の末尾          | 展開後に開くファイル          |
+| ---------------------- | ------------------- | ----------------------------- |
+| Windows x64            | `windows-x64.zip`   | `.exe`                        |
+| Windows ARM64          | `windows-arm64.zip` | `.exe`                        |
+| macOS（Apple Silicon） | `macos-arm64.zip`   | `Gameplay Timestamps.app`     |
+| Linux x86_64           | `linux-x86_64.zip`  | `gameplay-timestamps-desktop` |
 
 録画を開くには、FFmpeg の `ffmpeg` と `ffprobe` をインストールし、アプリから参照できる `PATH` に追加してください。タイムスタンプの自動解析には、同じ PC で動く画像入力対応の OpenAI 互換サーバーも必要です。[ローカルモデルと OCR の設定](#解析環境の設定)
+
+### Linux x86_64 で起動する
+
+Linux 版は Ubuntu 22.04 x86_64 を基準にビルドしています。WebKitGTK 4.1 と GTK 3 が必要です。H.264／AAC の MP4 プレビューには GStreamer のデコーダーも使います。Ubuntu 22.04 のパッケージ名は次のとおりです。
+
+```sh
+sudo apt install unzip libwebkit2gtk-4.1-0 libgtk-3-0 \
+  gstreamer1.0-plugins-good gstreamer1.0-libav
+```
+
+解析には FFmpeg 6.1 以降の `ffmpeg` と `ffprobe` を用意してください。Ubuntu 22.04 標準の FFmpeg 4.4 には解析が使う `-fps_mode` がありません。[FFmpeg の配布元](https://ffmpeg.org/download.html)
+
+ダウンロードした `gameplay-timestamps-<version>-linux-x86_64.zip` を展開し、展開先で次を実行します。
+
+```sh
+./gameplay-timestamps-desktop
+```
+
+動画プレビューは `127.0.0.1` を使い、選択した録画を同じ PC のアプリ内で読み込みます。
 
 ## タイムスタンプを作成する
 
@@ -62,7 +82,7 @@ llama-server -m /path/to/Qwen3VL-8B-Instruct-Q4_K_M.gguf \
   --host 127.0.0.1 --port 8000 -c 16384
 ```
 
-環境変数で設定する場合は、変数と `PATH` を設定したターミナルから展開したアプリを起動してください。Windows は `.exe`、macOS は `.app` 内の `Contents/MacOS/gameplay-timestamps-desktop` を開きます。
+環境変数で設定する場合は、変数と `PATH` を設定したターミナルから展開したアプリを起動してください。Windows は `.exe`、macOS は `.app` 内の `Contents/MacOS/gameplay-timestamps-desktop`、Linux は `./gameplay-timestamps-desktop` を開きます。
 
 | 用途                       | 環境変数                                                                                                                                                          |
 | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |

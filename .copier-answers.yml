@@ -1,4 +1,4 @@
-_commit: 74571ef
+_commit: a91c74e
 _src_path: git@github.com:mizucopo/repo-template.git
 author_email: mizu.copo@gmail.com
 author_name: みず
@@ -17,14 +17,23 @@ rust_quality_gate: cargo
 rust_quality_locked: false
 rust_quality_unittest: true
 rust_version: stable
-tauri_distribution_licenses: []
+tauri_distribution_licenses:
+- licenses/THIRD-PARTY-NOTICES.txt
 tauri_distribution_smoke: false
-tauri_distribution_smoke_script: ''
+tauri_distribution_smoke_script: tests/gui-smoke.sh
 tauri_identifier: dev.mizu.gameplay-timestamps
+tauri_native_pr_distribution: true
+tauri_native_pr_targets:
+- x86_64-unknown-linux-gnu
+- x86_64-pc-windows-msvc
+- aarch64-pc-windows-msvc
+- aarch64-apple-darwin
 tauri_package_name: gameplay-timestamps-desktop
 tauri_product_name: Gameplay Timestamps
 tauri_release_commit: tag
+tauri_release_native_hook: true
 tauri_release_targets:
+- x86_64-unknown-linux-gnu
 - x86_64-pc-windows-msvc
 - aarch64-pc-windows-msvc
 - aarch64-apple-darwin
@@ -36,11 +45,12 @@ use_docker: false
 use_gh_actions_bandit: false
 use_gh_actions_cargo_audit: false
 use_gh_actions_codeql: false
-use_gh_actions_native_pr: false
+use_gh_actions_native_pr: true
 use_gh_actions_release: false
 use_gh_actions_tauri_build: true
 use_gh_actions_tauri_homebrew_notify: true
 use_mit_license: false
+use_native_pr_hook: true
 use_python: false
 use_repo_template_policy: true
 use_rust: true
