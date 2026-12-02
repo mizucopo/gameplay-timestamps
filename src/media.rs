@@ -5,7 +5,7 @@ use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use std::fs;
 use std::io::{BufRead, BufReader};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 pub struct Frame {
@@ -18,6 +18,54 @@ pub struct Cue {
     pub start: f64,
     pub end: f64,
     pub text: String,
+}
+
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct VideoTools {
+    pub ffmpeg: Option<PathBuf>,
+    pub ffprobe: Option<PathBuf>,
+}
+
+impl VideoTools {
+    pub(crate) fn source<'a>(&'a self, path: &'a Path) -> VideoSource<'a> {
+        VideoSource { path, tools: self }
+    }
+
+    pub(crate) fn ffprobe(&self) -> Command {
+        let mut cmd = Command::new(self.ffprobe.as_deref().unwrap_or(Path::new("ffprobe")));
+        cmd.args(["-v", "error", "-protocol_whitelist", "file,pipe"]);
+        cmd
+    }
+
+    pub(crate) fn ffmpeg(&self) -> Command {
+        let mut cmd = Command::new(self.ffmpeg.as_deref().unwrap_or(Path::new("ffmpeg")));
+        cmd.args([
+            "-nostdin",
+            "-v",
+            "error",
+            "-xerror",
+            "-protocol_whitelist",
+            "file,pipe",
+        ]);
+        cmd
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct VideoSource<'a> {
+    pub(crate) path: &'a Path,
+    pub(crate) tools: &'a VideoTools,
+}
+
+#[cfg(test)]
+impl<'a> VideoSource<'a> {
+    pub(crate) fn from_path(path: &'a Path) -> Self {
+        static PATH_TOOLS: VideoTools = VideoTools {
+            ffmpeg: None,
+            ffprobe: None,
+        };
+        PATH_TOOLS.source(path)
+    }
 }
 
 #[derive(Deserialize)]
@@ -45,14 +93,8 @@ struct Tags {
     language: Option<String>,
 }
 
-pub(crate) fn ffprobe() -> Command {
-    let mut cmd = Command::new("ffprobe");
-    cmd.args(["-v", "error", "-protocol_whitelist", "file,pipe"]);
-    cmd
-}
-
-fn probe(video: &Path, only_video: bool) -> Result<Probe> {
-    let mut cmd = ffprobe();
+fn probe(video: VideoSource<'_>, only_video: bool) -> Result<Probe> {
+    let mut cmd = video.tools.ffprobe();
     if only_video {
         cmd.args(["-select_streams", "V:0"]);
     }
@@ -64,7 +106,7 @@ fn probe(video: &Path, only_video: bool) -> Result<Probe> {
             "json",
             "-i",
         ])
-        .arg(video)
+        .arg(video.path)
         .output()
         .context("ffprobe を起動できません")?;
     ensure!(
@@ -75,7 +117,7 @@ fn probe(video: &Path, only_video: bool) -> Result<Probe> {
     serde_json::from_slice(&output.stdout).context("ffprobe の出力を読み取れません")
 }
 
-pub(crate) fn playback_range(video: &Path) -> Result<(f64, f64)> {
+pub(crate) fn playback_range(video: VideoSource<'_>) -> Result<(f64, f64)> {
     let info = probe(video, true)?;
     ensure!(!info.streams.is_empty(), "映像トラックがありません");
     let duration = info
@@ -95,42 +137,29 @@ pub(crate) fn playback_range(video: &Path) -> Result<(f64, f64)> {
     Ok((start_time, duration))
 }
 
-pub(crate) fn ffmpeg() -> Command {
-    let mut cmd = Command::new("ffmpeg");
-    cmd.args([
-        "-nostdin",
-        "-v",
-        "error",
-        "-xerror",
-        "-protocol_whitelist",
-        "file,pipe",
-    ]);
-    cmd
-}
-
-fn ffmpeg_input(video: &Path) -> Command {
-    let mut cmd = ffmpeg();
-    cmd.arg("-i").arg(video);
+fn ffmpeg_input(video: VideoSource<'_>) -> Command {
+    let mut cmd = video.tools.ffmpeg();
+    cmd.arg("-i").arg(video.path);
     cmd
 }
 
 pub const PLAYBACK_FPS: &str = "fps=1:round=up:eof_action=pass";
 pub const FRAME_SCALE: &str = "scale=w='min(iw,1920)':h='min(ih,1920)':force_original_aspect_ratio=decrease:force_divisible_by=2";
 
-pub fn playback_input(video: &Path, seek: Option<u64>) -> Command {
-    let mut cmd = ffmpeg();
+pub fn playback_input(video: VideoSource<'_>, seek: Option<u64>) -> Command {
+    let mut cmd = video.tools.ffmpeg();
     cmd.args(["-copyts", "-start_at_zero"]);
     if let Some(second) = seek {
         cmd.args(["-noaccurate_seek", "-ss", &second.to_string()]);
     }
-    cmd.arg("-i").arg(video);
+    cmd.arg("-i").arg(video.path);
     cmd
 }
 
 // The multipart JPEG stream has no PTS. Read the first filtered output PTS
 // once, in seconds, before streaming a delayed track. Container start_time
 // metadata can be absent or rounded and need not identify a displayed frame.
-fn first_playback_second(video: &Path) -> Result<u64> {
+fn first_playback_second(video: VideoSource<'_>) -> Result<u64> {
     let output = playback_input(video, None)
         .args([
             "-map",
@@ -173,7 +202,11 @@ fn first_playback_second(video: &Path) -> Result<u64> {
 /// Sample the screen at the first whole playback second containing video and
 /// every step seconds thereafter. A held VFR picture remains on screen until
 /// the following source PTS.
-pub fn scan(video: &Path, step: u32, mut on_frame: impl FnMut(Frame) -> Result<()>) -> Result<()> {
+pub fn scan(
+    video: VideoSource<'_>,
+    step: u32,
+    mut on_frame: impl FnMut(Frame) -> Result<()>,
+) -> Result<()> {
     ensure!(step > 0, "映像の走査間隔は 1 秒以上にしてください");
     let info = probe(video, true)?;
     let stream = info.streams.first().context("映像トラックがありません")?;
@@ -273,10 +306,10 @@ fn next_jpeg(source: &mut impl BufRead) -> Result<Option<Vec<u8>>> {
 /// embedded subtitle track, preferring Japanese. When enabled, the optional
 /// local speech recognizer receives the video as its sole argument and must
 /// emit SRT or WebVTT on stdout, relative to playback zero.
-pub fn cues(video: &Path, use_audio: bool, transcriber: Option<&Path>) -> Vec<Cue> {
+pub fn cues(video: VideoSource<'_>, use_audio: bool, transcriber: Option<&Path>) -> Vec<Cue> {
     let mut cues = ["ja.srt", "ja.vtt", "jpn.srt", "jpn.vtt", "srt", "vtt"]
         .iter()
-        .filter_map(|ext| fs::read_to_string(video.with_extension(ext)).ok())
+        .filter_map(|ext| fs::read_to_string(video.path.with_extension(ext)).ok())
         .map(|text| parse_cues(&text))
         .find(|cues| !cues.is_empty())
         .unwrap_or_default();
@@ -309,7 +342,7 @@ pub fn cues(video: &Path, use_audio: bool, transcriber: Option<&Path>) -> Vec<Cu
         && use_audio
         && streams.iter().any(|s| s.codec_type == "audio")
     {
-        match timed_output(Command::new(program).arg(video)) {
+        match timed_output(Command::new(program).arg(video.path)) {
             Ok(speech) => cues.extend(speech),
             Err(error) => eprintln!("文字起こしをスキップします: {error}"),
         }
@@ -527,7 +560,7 @@ mod tests {
             &video,
         )?;
         let mut frames = Vec::new();
-        scan(&video, 1, |frame| {
+        scan(VideoSource::from_path(&video), 1, |frame| {
             frames.push(frame);
             Ok(())
         })?;
@@ -537,12 +570,15 @@ mod tests {
         );
         assert_eq!(frames[0].jpeg, frames[2].jpeg);
         assert_ne!(frames[2].jpeg, frames[3].jpeg); // First blue PTS is 2.25 s.
-        assert!(cues(&video, true, None).is_empty());
+        assert!(cues(VideoSource::from_path(&video), true, None).is_empty());
         fs::write(
             video.with_extension("ja.vtt"),
             "WEBVTT\n\n00:01.000 --> 00:02.250\n洞窟へ\n",
         )?;
-        assert_eq!(cues(&video, false, None)[0].text, "洞窟へ");
+        assert_eq!(
+            cues(VideoSource::from_path(&video), false, None)[0].text,
+            "洞窟へ"
+        );
         Ok(())
     }
 
@@ -584,7 +620,7 @@ mod tests {
             &video,
         )?;
         let mut times = Vec::new();
-        scan(&video, 1, |frame| {
+        scan(VideoSource::from_path(&video), 1, |frame| {
             times.push(frame.second);
             Ok(())
         })?;
@@ -594,9 +630,13 @@ mod tests {
             end: 1.3,
             text: "出発".to_string(),
         }];
-        assert_eq!(cues(&video, false, None), expected);
+        assert_eq!(cues(VideoSource::from_path(&video), false, None), expected);
         assert_eq!(
-            cues(&video, true, Some(&dir.path().join("missing-transcriber"))),
+            cues(
+                VideoSource::from_path(&video),
+                true,
+                Some(&dir.path().join("missing-transcriber"))
+            ),
             expected
         );
         #[cfg(unix)]
@@ -608,8 +648,11 @@ mod tests {
                 "#!/bin/sh\ntest -f \"$1\" || exit 1\nprintf 'WEBVTT\\n\\n00:02.000 --> 00:02.750\\n発話です\\n'\n",
             )?;
             fs::set_permissions(&recognizer, fs::Permissions::from_mode(0o700))?;
-            assert_eq!(cues(&video, false, Some(&recognizer)), expected);
-            let with_speech = cues(&video, true, Some(&recognizer));
+            assert_eq!(
+                cues(VideoSource::from_path(&video), false, Some(&recognizer)),
+                expected
+            );
+            let with_speech = cues(VideoSource::from_path(&video), true, Some(&recognizer));
             assert_eq!(with_speech.len(), 2);
             assert_eq!(
                 with_speech[1],

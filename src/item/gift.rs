@@ -1,13 +1,14 @@
 //! A speaker's dialogue followed by a separate system message recording receipt.
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    path::Path,
-};
+use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::Result;
 use image::{DynamicImage, GrayImage, Luma, RgbImage};
 
-use crate::{analyze::Analyzer, media::Frame, speech::frames::sample};
+use crate::{
+    analyze::Analyzer,
+    media::{Frame, VideoSource},
+    speech::frames::sample,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Panel {
@@ -183,7 +184,7 @@ pub(super) fn confirm(
     messages: &BTreeSet<u64>,
     speakers: &BTreeSet<u64>,
     a: &Analyzer<'_>,
-    video: &Path,
+    video: VideoSource<'_>,
 ) -> Result<Vec<super::Sighting>> {
     // A recording can start on the receipt. Later in the recording a message
     // must directly follow on-screen dialogue to nominate a gift.

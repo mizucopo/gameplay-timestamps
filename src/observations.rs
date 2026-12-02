@@ -1,3 +1,5 @@
+mod legacy_source;
+
 use std::{
     collections::BTreeSet,
     fs,
@@ -10,6 +12,7 @@ use sha2::{Digest, Sha256};
 
 use crate::analyze::{Analyzer, Event, Scan};
 use crate::hash::sha256_hex;
+use crate::media::VideoSource;
 
 fn file_hash(path: &Path) -> Result<String> {
     let mut file = fs::File::open(path)?;
@@ -38,7 +41,7 @@ fn model_source_for_cache(source: &str) -> String {
 
 pub fn read_or_scan(
     a: &Analyzer<'_>,
-    video: &Path,
+    video: VideoSource<'_>,
     step: u32,
     cache: Option<&Path>,
 ) -> Result<Scan> {
@@ -62,6 +65,8 @@ pub fn read_or_scan(
     ] {
         hash.update(src);
     }
+    let custom_tools = video.tools.ffmpeg.is_some() || video.tools.ffprobe.is_some();
+    let legacy_prefixes = (!custom_tools).then(|| legacy_source::path_source_prefixes(&hash));
     // A command name may be resolved through PATH, or OCR may be unavailable. In
     // either case we can scan normally without reusing an unidentified adapter.
     let adapter = match a.ocr_command {
@@ -71,18 +76,32 @@ pub fn read_or_scan(
         },
         None => None,
     };
-    hash.update(serde_json::to_vec(&(
-        file_hash(video)?,
+    let inputs = serde_json::to_vec(&(
+        file_hash(video.path)?,
         a.game,
         a.edition,
         step,
         a.model.identity(),
         a.use_ocr,
         adapter,
-    ))?);
+    ))?;
+    hash.update(&inputs);
+    if custom_tools {
+        hash.update(serde_json::to_vec(&(
+            &video.tools.ffmpeg,
+            &video.tools.ffprobe,
+        ))?);
+    }
     let dir = cache.join(format!("observations-{}", sha256_hex(hash)));
     if dir.exists() {
         return load(&dir, a.dir);
+    }
+    for mut prefix in legacy_prefixes.into_iter().flatten() {
+        prefix.update(&inputs);
+        let prior = cache.join(format!("observations-{}", sha256_hex(prefix)));
+        if prior.exists() {
+            return load(&prior, a.dir);
+        }
     }
     let tmp = tempfile::tempdir_in(cache)?;
     let worker = Analyzer {
@@ -228,7 +247,7 @@ mod tests {
             use_ocr: false,
             ocr_command: None,
         };
-        let scan = read_or_scan(&analyzer, &video, 1, Some(&cache))?;
+        let scan = read_or_scan(&analyzer, VideoSource::from_path(&video), 1, Some(&cache))?;
         assert!(scan.complete);
         assert_eq!(scan.cursor_seconds, BTreeSet::new());
         assert_eq!(

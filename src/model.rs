@@ -35,36 +35,58 @@ pub struct Model {
     cache: Option<PathBuf>,
 }
 
+pub(crate) fn local_base_url(base: &str) -> Result<Url> {
+    let mut base = Url::parse(base).context("モデルの API URL を確認してください")?;
+    let host = base.host_str().unwrap_or("").trim_matches(['[', ']']);
+    ensure!(
+        base.scheme() == "http"
+            && (host == "localhost" || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback()))
+            && base.username().is_empty()
+            && base.password().is_none()
+            && base.query().is_none()
+            && base.fragment().is_none(),
+        "映像推論には同一 PC の HTTP ループバック URL を指定してください"
+    );
+    base.set_path(&format!("{}/", base.path().trim_end_matches('/')));
+    Ok(base)
+}
+
 impl Model {
+    #[cfg(test)]
     pub fn connect(base: &str, model: Option<String>, cache: Option<&Path>) -> Result<Self> {
         Self::connect_with_timeout(base, model, cache, Duration::from_secs(600))
     }
 
+    #[cfg(test)]
     pub(crate) fn connect_with_timeout(
         base: &str,
         model: Option<String>,
         cache: Option<&Path>,
         timeout: Duration,
     ) -> Result<Self> {
-        let mut base = Url::parse(base).context("モデルの API URL を確認してください")?;
-        let host = base.host_str().unwrap_or("").trim_matches(['[', ']']);
-        ensure!(
-            base.scheme() == "http"
-                && (host == "localhost" || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback()))
-                && base.username().is_empty()
-                && base.password().is_none()
-                && base.query().is_none()
-                && base.fragment().is_none(),
-            "映像推論には同一 PC の HTTP ループバック URL を指定してください"
-        );
-        base.set_path(&format!("{}/", base.path().trim_end_matches('/')));
+        Self::connect_configured(
+            base,
+            model,
+            std::env::var(crate::VLM_KEY_ENV).ok(),
+            cache,
+            timeout,
+        )
+    }
+
+    pub(crate) fn connect_configured(
+        base: &str,
+        model: Option<String>,
+        token: Option<String>,
+        cache: Option<&Path>,
+        timeout: Duration,
+    ) -> Result<Self> {
+        let base = local_base_url(base)?;
         let client = Client::builder()
             .no_proxy()
             .redirect(Policy::none())
             .connect_timeout(Duration::from_secs(5))
             .timeout(timeout)
             .build()?;
-        let token = std::env::var("GAMEPLAY_VLM_API_KEY").ok();
         let name = match model {
             Some(name) => name,
             None => {
@@ -203,12 +225,17 @@ mod tests {
     fn rejects_remote_and_credentialed_endpoints_before_connecting() {
         for base in [
             "https://example.org/v1",
+            "https://localhost/v1",
             "http://127.0.0.1.example.org/v1",
             "http://u:p@localhost/v1",
+            "http://localhost/v1?query=1",
+            "http://localhost/v1#fragment",
         ] {
             assert!(Model::connect(base, Some("model".into()), None).is_err());
+            assert!(crate::review::game::validate_model_url(base).is_err());
         }
         assert!(Model::connect("http://[::1]:8000/v1", Some("model".into()), None).is_ok());
+        assert!(crate::review::game::validate_model_url("http://[::1]:8000/v1").is_ok());
     }
 }
 

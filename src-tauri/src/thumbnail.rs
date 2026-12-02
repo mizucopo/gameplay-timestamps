@@ -1,10 +1,10 @@
 mod gemini;
 
-use std::{collections::VecDeque, io::Cursor, path::Path, sync::Mutex};
+use std::{collections::VecDeque, io::Cursor, path::Path};
 
 use anyhow::{Context, Result, anyhow, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use gameplay_timestamps::review::video::{ReferenceFrame, reference_frame_at, reference_frames};
+use gameplay_timestamps::review::video::{ReferenceFrame, VideoTools};
 use image::{DynamicImage, ImageFormat, ImageReader, Limits, imageops::FilterType};
 use reqwest::header::HeaderValue;
 use serde::{Deserialize, Serialize};
@@ -12,37 +12,16 @@ use serde::{Deserialize, Serialize};
 pub use gemini::Gemini;
 use gemini::Scene;
 
-#[derive(Default)]
-pub struct Settings(Mutex<Option<HeaderValue>>);
-
-impl Settings {
-    pub fn set_key(&self, key: &str) -> Result<()> {
-        *self
-            .0
-            .lock()
-            .map_err(|_| anyhow!("Gemini の設定を更新できません"))? = Some(api_key(key)?);
-        Ok(())
-    }
-
-    pub fn client(&self) -> Result<Gemini> {
-        let key = self
-            .0
-            .lock()
-            .map_err(|_| anyhow!("Gemini の設定を読み取れません"))?
-            .clone();
-        let key = match key {
-            Some(key) => key,
-            None => api_key(&std::env::var("GEMINI_API_KEY").unwrap_or_default())?,
-        };
-        Gemini::new(key)
-    }
+pub fn client(key: Option<String>) -> Result<Gemini> {
+    let key = key.unwrap_or_else(|| std::env::var("GEMINI_API_KEY").unwrap_or_default());
+    Gemini::new(api_key(&key)?)
 }
 
 fn api_key(key: &str) -> Result<HeaderValue> {
     let key = key.trim();
     ensure!(
         !key.is_empty(),
-        "サムネイルの設定で Gemini API キーを入力してください"
+        "右上の設定から Gemini API キーを入力してください"
     );
     ensure!(
         key.len() <= 512 && key.bytes().all(|byte| byte.is_ascii_graphic()),
@@ -136,6 +115,7 @@ struct Choice {
 #[derive(Default)]
 pub struct Thumbnails {
     pending: Option<VecDeque<Choice>>,
+    tools: VideoTools,
     drafts: Vec<Draft>,
 }
 
@@ -145,10 +125,12 @@ impl Thumbnails {
         path: &Path,
         duration: f64,
         hints: &[Hint],
+        tools: &VideoTools,
         gemini: &Gemini,
     ) -> Result<Option<Preview>> {
-        if self.pending.is_none() {
-            let frames: Vec<_> = reference_frames(path, &sample_positions(duration, hints))?
+        if self.pending.is_none() || self.tools != *tools {
+            let frames: Vec<_> = tools
+                .reference_frames(path, &sample_positions(duration, hints))?
                 .into_iter()
                 .filter(|frame| !frame.dark)
                 .map(|frame| Reference::new(frame, hints))
@@ -159,6 +141,7 @@ impl Thumbnails {
                 gemini.rank(&frames)?
             };
             self.pending = Some(shortlist(frames, ranked, duration)?);
+            self.tools = tools.clone();
         }
         self.next(duration, |choice| {
             gemini.generate(&choice.reference, &choice.summary)
@@ -201,9 +184,11 @@ impl Thumbnails {
         path: &Path,
         time: f64,
         hints: &[Hint],
+        tools: &VideoTools,
         gemini: &Gemini,
     ) -> Result<Preview> {
-        let frame = reference_frame_at(path, time)?
+        let frame = tools
+            .reference_frame_at(path, time)?
             .context("表示中のフレームを抽出できません。タイムラインで別の位置を選んでください")?;
         let reference = Reference::new(frame, hints);
         let bytes = gemini

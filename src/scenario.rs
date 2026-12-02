@@ -10,7 +10,7 @@ use image::{
 use crate::{
     analyze::{Analyzer, Event, japanese, save},
     evidence::timed_lines,
-    media::Frame,
+    media::{Frame, VideoSource},
     notice::{recognize, supplemental_ocr},
     speech::frames::sample,
     visit::{actor_name, dark, date, scenario_actor, stamp},
@@ -383,7 +383,11 @@ pub(crate) fn archive_only(event: &Event) -> bool {
     event.basis.ends_with(ARCHIVE)
 }
 
-pub(crate) fn supplement(events: &mut Vec<Event>, a: &Analyzer<'_>, video: &Path) -> Result<()> {
+pub(crate) fn supplement(
+    events: &mut Vec<Event>,
+    a: &Analyzer<'_>,
+    video: VideoSource<'_>,
+) -> Result<()> {
     if !a.use_ocr {
         return Ok(());
     }

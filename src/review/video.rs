@@ -7,13 +7,11 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 
 use crate::media;
 
+pub use media::VideoTools;
+
 const THUMBNAILS: usize = 12;
 const WAVEFORM_BINS: usize = 960;
 const SAMPLE_RATE: usize = 2000;
-
-pub fn range(path: &Path) -> Result<(f64, f64)> {
-    media::playback_range(path)
-}
 
 pub struct ReferenceFrame {
     pub time: f64,
@@ -22,11 +20,40 @@ pub struct ReferenceFrame {
     pub dark: bool,
 }
 
+pub fn range(path: &Path) -> Result<(f64, f64)> {
+    VideoTools::default().range(path)
+}
+
 pub fn reference_frames(path: &Path, positions: &[f64]) -> Result<Vec<ReferenceFrame>> {
-    let cues = media::cues(path, false, None);
-    let mut frames: Vec<ReferenceFrame> = Vec::new();
-    for position in positions {
-        let output = media::ffmpeg()
+    VideoTools::default().reference_frames(path, positions)
+}
+
+pub fn reference_frame_at(path: &Path, time: f64) -> Result<Option<ReferenceFrame>> {
+    VideoTools::default().reference_frame_at(path, time)
+}
+
+pub fn thumbnails(path: &Path, duration: f64) -> Result<Vec<Option<String>>> {
+    VideoTools::default().thumbnails(path, duration)
+}
+
+pub fn waveform(path: &Path, duration: f64) -> Result<Vec<f32>> {
+    VideoTools::default().waveform(path, duration)
+}
+
+pub fn frame_times(path: &Path, origin: f64, duration: f64) -> Result<Vec<f64>> {
+    VideoTools::default().frame_times(path, origin, duration)
+}
+
+impl VideoTools {
+    pub fn range(&self, path: &Path) -> Result<(f64, f64)> {
+        media::playback_range(self.source(path))
+    }
+
+    pub fn reference_frames(&self, path: &Path, positions: &[f64]) -> Result<Vec<ReferenceFrame>> {
+        let cues = media::cues(self.source(path), false, None);
+        let mut frames: Vec<ReferenceFrame> = Vec::new();
+        for position in positions {
+            let output = self.ffmpeg()
             .args([
                 "-v",
                 "info",
@@ -56,137 +83,185 @@ pub fn reference_frames(path: &Path, positions: &[f64]) -> Result<Vec<ReferenceF
             ])
             .output()
             .context("参照画像用の ffmpeg を起動できません")?;
-        ensure!(output.status.success(), "動画の参照画像を抽出できません");
-        if output.stdout.is_empty() {
-            continue;
+            ensure!(output.status.success(), "動画の参照画像を抽出できません");
+            if output.stdout.is_empty() {
+                continue;
+            }
+            // Read the first picture's playback PTS in microseconds. Unlike
+            // pts_time, the integer PTS retains precision in long recordings.
+            let log = String::from_utf8_lossy(&output.stderr);
+            let time = log
+                .lines()
+                .filter(|line| line.starts_with("[Parsed_showinfo_"))
+                .filter_map(|line| line.split_once(" pts:"))
+                .find_map(|(_, value)| value.split_whitespace().next()?.parse::<i64>().ok())
+                .filter(|pts| *pts >= 0)
+                .map(|pts| pts as f64 / 1_000_000.0)
+                .context("参照画像の再生時刻を取得できません")?;
+            if frames.last().is_some_and(|frame| frame.time == time) {
+                continue;
+            }
+            let caption = cues
+                .iter()
+                .find(|cue| cue.start <= time && time < cue.end)
+                .map(|cue| cue.text.chars().take(160).collect())
+                .unwrap_or_default();
+            let dark = crate::scene::Signal::measure_jpeg(&output.stdout, None)?.dark;
+            frames.push(ReferenceFrame {
+                time,
+                jpeg: output.stdout,
+                caption,
+                dark,
+            });
         }
-        // Read the first picture's playback PTS in microseconds. Unlike
-        // pts_time, the integer PTS retains precision in long recordings.
-        let log = String::from_utf8_lossy(&output.stderr);
-        let time = log
-            .lines()
-            .filter(|line| line.starts_with("[Parsed_showinfo_"))
-            .filter_map(|line| line.split_once(" pts:"))
-            .find_map(|(_, value)| value.split_whitespace().next()?.parse::<i64>().ok())
-            .filter(|pts| *pts >= 0)
-            .map(|pts| pts as f64 / 1_000_000.0)
-            .context("参照画像の再生時刻を取得できません")?;
-        if frames.last().is_some_and(|frame| frame.time == time) {
-            continue;
-        }
-        let caption = cues
-            .iter()
-            .find(|cue| cue.start <= time && time < cue.end)
-            .map(|cue| cue.text.chars().take(160).collect())
-            .unwrap_or_default();
-        let dark = crate::scene::Signal::measure_jpeg(&output.stdout, None)?.dark;
-        frames.push(ReferenceFrame {
-            time,
-            jpeg: output.stdout,
-            caption,
-            dark,
-        });
+        Ok(frames)
     }
-    Ok(frames)
-}
 
-pub fn reference_frame_at(path: &Path, time: f64) -> Result<Option<ReferenceFrame>> {
-    // Allow for the decimal rounding of the packet timestamp at the seek.
-    const MICROSECOND: f64 = 0.000_001;
-    Ok(reference_frames(path, &[(time - MICROSECOND).max(0.0)])?
-        .pop()
-        .filter(|frame| (frame.time - time).abs() <= 2.0 * MICROSECOND))
-}
+    pub fn reference_frame_at(&self, path: &Path, time: f64) -> Result<Option<ReferenceFrame>> {
+        // Allow for the decimal rounding of the packet timestamp at the seek.
+        const MICROSECOND: f64 = 0.000_001;
+        Ok(self
+            .reference_frames(path, &[(time - MICROSECOND).max(0.0)])?
+            .pop()
+            .filter(|frame| (frame.time - time).abs() <= 2.0 * MICROSECOND))
+    }
 
-pub fn thumbnails(path: &Path, duration: f64) -> Result<Vec<Option<String>>> {
-    let mut thumbnails = Vec::with_capacity(THUMBNAILS);
-    let mut failure = None;
-    for index in 0..THUMBNAILS {
-        let target = index as f64 * duration / THUMBNAILS as f64;
-        let output = media::ffmpeg()
-            .args(["-ss", &target.to_string(), "-i"])
+    pub fn thumbnails(&self, path: &Path, duration: f64) -> Result<Vec<Option<String>>> {
+        let mut thumbnails = Vec::with_capacity(THUMBNAILS);
+        let mut failure = None;
+        for index in 0..THUMBNAILS {
+            let target = index as f64 * duration / THUMBNAILS as f64;
+            let output = self
+                .ffmpeg()
+                .args(["-ss", &target.to_string(), "-i"])
+                .arg(path)
+                .args([
+                    "-map",
+                    "0:V:0",
+                    "-vf",
+                    "scale=192:108:force_original_aspect_ratio=decrease:force_divisible_by=2",
+                    "-frames:v",
+                    "1",
+                    "-c:v",
+                    "mjpeg",
+                    "-f",
+                    "image2pipe",
+                    "pipe:1",
+                ])
+                .output()
+                .context("サムネイル抽出用の ffmpeg を起動できません")?;
+            if !output.status.success() {
+                // A seek after the last video frame can fail when audio outlasts
+                // the picture. Keep the images extracted at the other positions.
+                failure.get_or_insert_with(|| String::from_utf8_lossy(&output.stderr).into_owned());
+                thumbnails.push(None);
+            } else if output.stdout.is_empty() {
+                thumbnails.push(None);
+            } else {
+                let jpeg = STANDARD.encode(&output.stdout);
+                thumbnails.push(Some(format!("data:image/jpeg;base64,{jpeg}")));
+            }
+        }
+        if thumbnails.iter().all(Option::is_none) {
+            anyhow::bail!(
+                "サムネイルを抽出できません: {}",
+                failure.as_deref().unwrap_or("映像フレームがありません")
+            );
+        }
+        Ok(thumbnails)
+    }
+
+    pub fn waveform(&self, path: &Path, duration: f64) -> Result<Vec<f32>> {
+        let audio = self
+            .ffprobe()
+            .args([
+                "-select_streams",
+                "a:0",
+                "-show_entries",
+                "stream=channels",
+                "-of",
+                "csv=p=0",
+                "-i",
+            ])
             .arg(path)
+            .output()
+            .context("音声トラックの有無を取得できません")?;
+        ensure!(audio.status.success(), "音声トラックを確認できません");
+        if audio.stdout.is_empty() {
+            return Ok(Vec::new());
+        }
+        let channels: usize = std::str::from_utf8(&audio.stdout)?
+            .trim()
+            .parse()
+            .context("音声のチャンネル数を読み取れません")?;
+        ensure!(channels > 0, "音声のチャンネル数が無効です");
+        let mut decoder = media::playback_input(self.source(path), None)
             .args([
                 "-map",
-                "0:V:0",
-                "-vf",
-                "scale=192:108:force_original_aspect_ratio=decrease:force_divisible_by=2",
-                "-frames:v",
-                "1",
-                "-c:v",
-                "mjpeg",
+                "0:a:0",
+                "-af",
+                &format!("aresample={SAMPLE_RATE}:async=1:first_pts=0"),
                 "-f",
-                "image2pipe",
+                "s16le",
                 "pipe:1",
             ])
-            .output()
-            .context("サムネイル抽出用の ffmpeg を起動できません")?;
-        if !output.status.success() {
-            // A seek after the last video frame can fail when audio outlasts
-            // the picture. Keep the images extracted at the other positions.
-            failure.get_or_insert_with(|| String::from_utf8_lossy(&output.stderr).into_owned());
-            thumbnails.push(None);
-        } else if output.stdout.is_empty() {
-            thumbnails.push(None);
-        } else {
-            let jpeg = STANDARD.encode(&output.stdout);
-            thumbnails.push(Some(format!("data:image/jpeg;base64,{jpeg}")));
+            .stdout(Stdio::piped())
+            .spawn()
+            .context("音声波形用の ffmpeg を起動できません")?;
+        let mut reader = BufReader::new(decoder.stdout.take().expect("piped audio samples"));
+        let result = read_peaks(&mut reader, duration, channels);
+        if result.is_err() {
+            let _ = decoder.kill();
         }
+        let status = decoder.wait()?;
+        let peaks = result?;
+        ensure!(status.success(), "音声波形の抽出に失敗しました");
+        Ok(peaks)
     }
-    if thumbnails.iter().all(Option::is_none) {
-        anyhow::bail!(
-            "サムネイルを抽出できません: {}",
-            failure.as_deref().unwrap_or("映像フレームがありません")
-        );
-    }
-    Ok(thumbnails)
-}
 
-pub fn waveform(path: &Path, duration: f64) -> Result<Vec<f32>> {
-    let audio = media::ffprobe()
-        .args([
-            "-select_streams",
-            "a:0",
-            "-show_entries",
-            "stream=channels",
-            "-of",
-            "csv=p=0",
-            "-i",
-        ])
-        .arg(path)
-        .output()
-        .context("音声トラックの有無を取得できません")?;
-    ensure!(audio.status.success(), "音声トラックを確認できません");
-    if audio.stdout.is_empty() {
-        return Ok(Vec::new());
+    pub fn frame_times(&self, path: &Path, origin: f64, duration: f64) -> Result<Vec<f64>> {
+        let mut probe = self
+            .ffprobe()
+            .args([
+                "-select_streams",
+                "V:0",
+                "-show_entries",
+                "packet=pts_time",
+                "-of",
+                "csv=p=0",
+                "-i",
+            ])
+            .arg(path)
+            .stdout(Stdio::piped())
+            .spawn()
+            .context("フレーム時刻用の ffprobe を起動できません")?;
+        let reader = BufReader::new(probe.stdout.take().expect("piped timestamps"));
+        let mut times = Vec::new();
+        let parsed = (|| -> Result<()> {
+            for line in reader.lines() {
+                let line = line?;
+                if let Ok(pts) = line.split(',').next().unwrap_or_default().parse::<f64>() {
+                    let time = pts - origin;
+                    if time.is_finite() && time >= -0.000_001 && time < duration {
+                        times.push(time.max(0.0));
+                    }
+                }
+            }
+            Ok(())
+        })();
+        if parsed.is_err() {
+            let _ = probe.kill();
+        }
+        let status = probe.wait()?;
+        parsed?;
+        ensure!(
+            status.success() && !times.is_empty(),
+            "フレーム時刻を取得できません"
+        );
+        times.sort_unstable_by(f64::total_cmp);
+        times.dedup();
+        Ok(times)
     }
-    let channels: usize = std::str::from_utf8(&audio.stdout)?
-        .trim()
-        .parse()
-        .context("音声のチャンネル数を読み取れません")?;
-    ensure!(channels > 0, "音声のチャンネル数が無効です");
-    let mut decoder = media::playback_input(path, None)
-        .args([
-            "-map",
-            "0:a:0",
-            "-af",
-            &format!("aresample={SAMPLE_RATE}:async=1:first_pts=0"),
-            "-f",
-            "s16le",
-            "pipe:1",
-        ])
-        .stdout(Stdio::piped())
-        .spawn()
-        .context("音声波形用の ffmpeg を起動できません")?;
-    let mut reader = BufReader::new(decoder.stdout.take().expect("piped audio samples"));
-    let result = read_peaks(&mut reader, duration, channels);
-    if result.is_err() {
-        let _ = decoder.kill();
-    }
-    let status = decoder.wait()?;
-    let peaks = result?;
-    ensure!(status.success(), "音声波形の抽出に失敗しました");
-    Ok(peaks)
 }
 
 fn read_peaks(reader: &mut impl Read, duration: f64, channels: usize) -> Result<Vec<f32>> {
@@ -218,49 +293,6 @@ fn read_peaks(reader: &mut impl Read, duration: f64, channels: usize) -> Result<
     Ok(peaks)
 }
 
-pub fn frame_times(path: &Path, origin: f64, duration: f64) -> Result<Vec<f64>> {
-    let mut probe = media::ffprobe()
-        .args([
-            "-select_streams",
-            "V:0",
-            "-show_entries",
-            "packet=pts_time",
-            "-of",
-            "csv=p=0",
-            "-i",
-        ])
-        .arg(path)
-        .stdout(Stdio::piped())
-        .spawn()
-        .context("フレーム時刻用の ffprobe を起動できません")?;
-    let reader = BufReader::new(probe.stdout.take().expect("piped timestamps"));
-    let mut times = Vec::new();
-    let parsed = (|| -> Result<()> {
-        for line in reader.lines() {
-            let line = line?;
-            if let Ok(pts) = line.split(',').next().unwrap_or_default().parse::<f64>() {
-                let time = pts - origin;
-                if time.is_finite() && time >= -0.000_001 && time < duration {
-                    times.push(time.max(0.0));
-                }
-            }
-        }
-        Ok(())
-    })();
-    if parsed.is_err() {
-        let _ = probe.kill();
-    }
-    let status = probe.wait()?;
-    parsed?;
-    ensure!(
-        status.success() && !times.is_empty(),
-        "フレーム時刻を取得できません"
-    );
-    times.sort_unstable_by(f64::total_cmp);
-    times.dedup();
-    Ok(times)
-}
-
 pub fn stepped_time(times: &[f64], position: f64, direction: i32) -> f64 {
     // Within a held frame, go one picture back from that frame or forward to
     // the start of the next one. Stay at the edges when no next image exists.
@@ -286,7 +318,8 @@ mod tests {
     fn references_use_picture_time_and_read_only_the_matching_caption() -> Result<()> {
         let directory = tempfile::tempdir()?;
         let path = directory.path().join("delayed.mp4");
-        let status = media::ffmpeg()
+        let status = VideoTools::default()
+            .ffmpeg()
             .args([
                 "-itsoffset",
                 "1",
@@ -337,7 +370,8 @@ mod tests {
     fn waveform_preserves_peaks_in_opposite_stereo_channels() -> Result<()> {
         let directory = tempfile::tempdir()?;
         let path = directory.path().join("stereo.wav");
-        let status = media::ffmpeg()
+        let status = VideoTools::default()
+            .ffmpeg()
             .args([
                 "-f",
                 "lavfi",
@@ -357,7 +391,8 @@ mod tests {
     fn thumbnail_slots_after_the_picture_track_do_not_drop_earlier_images() -> Result<()> {
         let directory = tempfile::tempdir()?;
         let path = directory.path().join("audio-tail.mp4");
-        let status = media::ffmpeg()
+        let status = VideoTools::default()
+            .ffmpeg()
             .args([
                 "-f",
                 "lavfi",

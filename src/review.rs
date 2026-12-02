@@ -22,7 +22,28 @@ pub struct ReviewRow {
 }
 
 pub fn analyze(game: &str, video: &Path, output: &Path) -> Result<Vec<Detection>> {
-    analyze_with_settings(game, video, output, AnalysisSettings::from_env()?)
+    analyze_with_overrides(
+        game,
+        video,
+        output,
+        &video::VideoTools::default(),
+        &game::ModelOverrides::default(),
+    )
+}
+
+pub fn analyze_with_overrides(
+    game: &str,
+    video: &Path,
+    output: &Path,
+    tools: &video::VideoTools,
+    model: &game::ModelOverrides,
+) -> Result<Vec<Detection>> {
+    analyze_with_settings(
+        game,
+        video,
+        output,
+        AnalysisSettings::resolve(tools, model)?,
+    )
 }
 
 fn analyze_with_settings(

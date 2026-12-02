@@ -1,12 +1,12 @@
 //! A single named drop can share a short, stacked loot feed with counted currency.
-use std::{collections::BTreeSet, path::Path};
+use std::collections::BTreeSet;
 
 use anyhow::Result;
 use image::{DynamicImage, GrayImage, Luma, RgbImage, imageops};
 
 use crate::{
     analyze::{Analyzer, Event},
-    media::Frame,
+    media::{Frame, VideoSource},
     ocr,
 };
 
@@ -215,7 +215,7 @@ pub(super) fn confirm(
     seeds: BTreeSet<u64>,
     events: &[Event],
     a: &Analyzer<'_>,
-    video: &Path,
+    video: VideoSource<'_>,
 ) -> Result<Vec<super::Sighting>> {
     let mut reader = super::reread::Reader::default();
     let words = events
@@ -321,13 +321,18 @@ print("+8" if width >= 300 else ("白い石" if width < 65 else "蒼い石"))
             model: &model,
         };
         let mut drops = crate::item::Drops::default();
-        crate::media::scan(&video, 1, |frame| {
+        crate::media::scan(VideoSource::from_path(&video), 1, |frame| {
             let img = image::load_from_memory(&frame.jpeg)?;
             drops.observe(&frame, &img);
             Ok(())
         })?;
         let mut events = Vec::new();
-        crate::item::supplement(&mut events, &analyzer, &video, drops)?;
+        crate::item::supplement(
+            &mut events,
+            &analyzer,
+            VideoSource::from_path(&video),
+            drops,
+        )?;
         let seen: Vec<_> = events
             .iter()
             .map(|e| {

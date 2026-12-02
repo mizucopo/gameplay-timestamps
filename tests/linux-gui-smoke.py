@@ -28,6 +28,7 @@ class ModelFixture(BaseHTTPRequestHandler):
             if isinstance(content := message["content"], list)
             for part in content
         ):
+            self.server.received_model = payload.get("model")
             self.server.received_frame.set()
         response = json.dumps({"choices": [{"message": {"content": '{"events":[]}'}}]}).encode()
         self.send_response(200)
@@ -41,6 +42,7 @@ class ModelFixture(BaseHTTPRequestHandler):
 def model():
     with ThreadingHTTPServer(("127.0.0.1", 0), ModelFixture) as server:
         server.received_frame = threading.Event()
+        server.received_model = None
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
@@ -99,12 +101,17 @@ def webview(executable, work, env):
             "/session",
             {"capabilities": {"alwaysMatch": {"webkitgtk:browserOptions": {"binary": str(executable)}}}},
         )["sessionId"]
+
+        def session_request(method, path, data=None):
+            return request(method, f"/session/{session}{path}", data)
+
+        def execute(script, *args):
+            return session_request("POST", "/execute/sync", {"script": script, "args": args})
+
         try:
-            yield lambda script: request(
-                "POST", f"/session/{session}/execute/sync", {"script": script, "args": []}
-            )
+            yield execute, session_request
         finally:
-            request("DELETE", f"/session/{session}")
+            session_request("DELETE", "")
     finally:
         try:
             os.killpg(driver.pid, signal.SIGTERM)
@@ -144,6 +151,69 @@ def enter_path(path):
     subprocess.run(["xdotool", "key", "--clearmodifiers", "Return"], check=True, timeout=5)
 
 
+def verify_settings(execute, request):
+    main = request("GET", "/window")
+
+    def open_settings():
+        def gear_ready():
+            return execute("""
+                if (!document.body.inert) {
+                    document.querySelector('#open-settings').click();
+                    return false;
+                }
+                const game = document.querySelector('#game');
+                game.focus();
+                return document.activeElement !== game;
+            """)
+
+        wait_for("the inert main window", gear_ready)
+        settings = wait_for(
+            "the settings WebView",
+            lambda: next(
+                (handle for handle in request("GET", "/window/handles") if handle != main), None
+            ),
+        )
+        request("POST", "/window", {"handle": settings})
+        wait_for(
+            "the loaded settings form",
+            lambda: execute("return document.querySelector('#analysis-model:enabled') !== null;"),
+        )
+        return settings
+
+    def edit_and_close(settings, value):
+        # Dispatch Escape in the same task as the input change, before the autosave debounce.
+        execute(
+            """
+            const model = document.querySelector('#analysis-model');
+            const value = arguments[0];
+            setTimeout(() => {
+                model.value = value;
+                model.dispatchEvent(new Event('input', { bubbles: true }));
+                model.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+            }, 0);
+            """,
+            value,
+        )
+        wait_for(
+            "the settings window to close",
+            lambda: settings not in request("GET", "/window/handles"),
+        )
+        request("POST", "/window", {"handle": main})
+        wait_for(
+            "focus restored to the settings button",
+            lambda: execute(
+                "return !document.body.inert && document.activeElement.id === 'open-settings';"
+            ),
+        )
+
+    saved_model = "linux-settings-smoke"
+    edit_and_close(open_settings(), saved_model)
+    settings = open_settings()
+    if execute("return document.querySelector('#analysis-model').value;") != saved_model:
+        raise RuntimeError("The settings window did not restore the model saved on Escape")
+    edit_and_close(settings, "")
+
+
 def verify(executable, work, fixture):
     video = work / "recording.mp4"
     output = work / "timestamps.txt"
@@ -166,8 +236,9 @@ def verify(executable, work, fixture):
         "XDG_DATA_HOME": str(work / "data"),
         "LC_ALL": "C.UTF-8",
     }
-    with webview(executable, work, env) as execute:
+    with webview(executable, work, env) as (execute, request):
         wait_for("the application controls", lambda: execute("return !!document.querySelector('#open-video');"))
+        verify_settings(execute, request)
         execute("document.querySelector('#open-video').click();")
         enter_path(video)
 
@@ -209,13 +280,15 @@ def verify(executable, work, fixture):
         markers = execute("return document.querySelector('#markers').textContent;")
         if "動画開始" not in markers or not fixture.received_frame.is_set():
             raise RuntimeError(f"Missing decoded evidence frame or opening timestamp: {markers!r}")
+        if fixture.received_model != env["GAMEPLAY_VLM_MODEL"]:
+            raise RuntimeError("Clearing the model setting did not restore the environment model")
         execute("document.querySelector('#save-text').click();")
         enter_path(output)
         wait_for("the exported timestamp file", output.is_file)
         saved = output.read_text(encoding="utf-8")
         if saved != "0:00 動画開始\n":
             raise RuntimeError(f"Unexpected timestamp export: {saved!r}")
-    print("Verified Linux WebView, MP4 preview, frame analysis, timestamp display and TXT export.")
+    print("Verified Linux settings, MP4 preview, frame analysis, timestamp display and TXT export.")
 
 
 if __name__ == "__main__":

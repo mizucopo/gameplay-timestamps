@@ -25,6 +25,11 @@ const server = tauriDevHost
     };
 
 export default defineConfig({
+  build: {
+    rolldownOptions: {
+      input: { index: "index.html", settings: "settings.html" },
+    },
+  },
   clearScreen: false,
   server,
 });

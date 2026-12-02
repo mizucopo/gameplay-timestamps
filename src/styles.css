@@ -1,19 +1,25 @@
 :root {
-  color-scheme: dark;
+  color-scheme: light;
   font-family:
     system-ui,
     -apple-system,
     "Hiragino Sans",
     sans-serif;
   font-size: 13px;
-  color: #eff2f6;
-  background: #15181e;
-  --panel: #1c212a;
-  --control: #282f3a;
-  --line: #38414e;
-  --muted: #a5b0bf;
-  --teal: #69dbcc;
-  --amber: #f7b46b;
+  color: #18283a;
+  background: #fff;
+  --panel: #f6f8fc;
+  --control: #fff;
+  --surface: #edf2f8;
+  --line: #cad5e3;
+  --control-line: #71869e;
+  --muted: #4c6077;
+  --blue: #1859a8;
+  --blue-hover: #134780;
+  --selected: #deebfb;
+  --teal: #146b60;
+  --amber: #805015;
+  --error: #a02536;
   --mono: ui-monospace, "SF Mono", Consolas, monospace;
 }
 
@@ -35,6 +41,14 @@ body {
   min-width: 690px;
 }
 
+body[data-settings-open]::after {
+  position: fixed;
+  z-index: 10;
+  inset: 0;
+  background: #17283c4d;
+  content: "";
+}
+
 button,
 input,
 summary {
@@ -43,7 +57,7 @@ summary {
 
 button,
 summary {
-  border: 1px solid var(--line);
+  border: 1px solid var(--control-line);
   border-radius: 5px;
   background: var(--control);
   color: inherit;
@@ -61,11 +75,11 @@ input:disabled {
 
 button:hover:not(:disabled),
 summary:hover {
-  background: #35424e;
+  background: var(--surface);
 }
 
 :focus-visible {
-  outline: 2px solid var(--teal);
+  outline: 2px solid var(--blue);
   outline-offset: 2px;
 }
 
@@ -74,25 +88,25 @@ input:not([type="checkbox"]) {
   min-width: 0;
   min-height: 30px;
   padding: 4px 8px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--control-line);
   border-radius: 5px;
-  background: #11151c;
+  background: var(--control);
   color: inherit;
 }
 
 input[type="checkbox"] {
   margin: 0;
-  accent-color: #43c9b5;
+  accent-color: var(--blue);
 }
 
 button.primary {
-  border-color: #3e9d90;
-  background: #22594f;
-  color: #e6fffa;
+  border-color: var(--blue);
+  background: var(--blue);
+  color: #fff;
 }
 
 button.primary:hover:not(:disabled) {
-  background: #2d776a;
+  background: var(--blue-hover);
 }
 
 .editor {
@@ -152,7 +166,7 @@ button.primary:hover:not(:disabled) {
 
 .status.error,
 button.secondary-danger {
-  color: #ffabb1;
+  color: var(--error);
 }
 
 .game-warning {
@@ -172,6 +186,38 @@ button.secondary-danger {
   display: list-item;
 }
 
+.settings-trigger {
+  position: relative;
+}
+
+#open-settings {
+  display: grid;
+  width: 34px;
+  padding: 5px;
+  font-size: 17px;
+  line-height: 1;
+  place-items: center;
+}
+
+.settings-tooltip {
+  position: absolute;
+  z-index: 6;
+  inset: calc(100% + 4px) 0 auto auto;
+  display: none;
+  padding: 4px 8px;
+  border-radius: 4px;
+  background: #22364f;
+  color: #fff;
+  font-size: 11px;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+#open-settings:hover + .settings-tooltip,
+#open-settings:focus-visible + .settings-tooltip {
+  display: block;
+}
+
 .menu {
   z-index: 5;
   display: grid;
@@ -180,10 +226,10 @@ button.secondary-danger {
   max-width: min(420px, 65vw);
   padding: 4px;
   overflow: auto;
-  background: #242e3a;
-  border: 1px solid #49586a;
+  background: var(--control);
+  border: 1px solid var(--line);
   border-radius: 6px;
-  box-shadow: 0 8px 18px #080a0d8c;
+  box-shadow: 0 8px 18px #22364f29;
 }
 
 .file-menu .menu {
@@ -223,6 +269,10 @@ button.secondary-danger {
   flex: 1;
   min-height: 0;
   background: #080b10;
+}
+
+.preview:has(.preview-empty:not([hidden])) {
+  background: var(--surface);
 }
 
 .preview video {
@@ -322,8 +372,9 @@ button.secondary-danger {
 }
 
 .sidebar-views [aria-pressed="true"] {
-  border-color: #3e9d90;
-  color: var(--teal);
+  border-color: var(--blue);
+  background: var(--selected);
+  color: var(--blue-hover);
 }
 
 .marks,
@@ -353,18 +404,13 @@ button.secondary-danger {
 }
 
 .thumbnail-status.error {
-  color: #ffabb1;
+  color: var(--error);
 }
 
-#thumbnail-key-form,
 #thumbnail-drafts {
   display: grid;
   min-width: 0;
   gap: 7px;
-}
-
-#thumbnail-key-form {
-  padding-top: 8px;
 }
 
 .thumbnail-actions {
@@ -372,10 +418,6 @@ button.secondary-danger {
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-}
-
-#thumbnail-key {
-  flex: 1;
 }
 
 .thumbnail-history {
@@ -387,7 +429,7 @@ button.secondary-danger {
   height: auto;
   border: 1px solid var(--line);
   border-radius: 6px;
-  background: #080b10;
+  background: var(--surface);
 }
 
 #thumbnail-source {
@@ -430,7 +472,7 @@ button.secondary-danger {
   overflow: auto;
   border: 1px solid var(--line);
   border-radius: 6px;
-  background: #12171e;
+  background: var(--control);
 }
 
 #marks-empty,
@@ -465,8 +507,8 @@ button.secondary-danger {
 }
 
 .marker-row[aria-pressed="true"] {
-  border-color: #3a766e;
-  background: #234139;
+  border-color: var(--blue);
+  background: var(--selected);
 }
 
 .row-time {
@@ -589,7 +631,7 @@ button.secondary-danger {
 .pins {
   position: relative;
   border-bottom: 1px solid var(--line);
-  background: #151a22;
+  background: var(--surface);
 }
 
 .pin {
@@ -615,21 +657,21 @@ button.secondary-danger {
 }
 
 .pin.cluster {
-  background: #333e4b;
-  color: #f0f3f7;
+  background: var(--selected);
+  color: var(--blue-hover);
   font: 11px var(--mono);
 }
 
 .pin[aria-pressed="true"] {
   border-color: currentColor;
-  background: #314d47;
+  background: var(--selected);
 }
 
 .frames {
   display: flex;
   min-width: 0;
   padding: 3px 0;
-  background: #10151b;
+  background: var(--control);
   color: var(--muted);
 }
 
@@ -638,7 +680,7 @@ button.secondary-danger {
   min-width: 0;
   overflow: hidden;
   border-right: 1px solid var(--line);
-  background: #0b0e13;
+  background: var(--surface);
 }
 
 .frames img {
@@ -652,7 +694,7 @@ button.secondary-danger {
   position: relative;
   border-top: 1px solid var(--line);
   border-bottom: 1px solid var(--line);
-  background: #151a22;
+  background: var(--surface);
 }
 
 #waveform {
@@ -675,7 +717,7 @@ button.secondary-danger {
   top: 21px;
   bottom: 0;
   width: 1px;
-  background: #ff777b;
+  background: #b72e42;
   pointer-events: none;
 }
 
@@ -699,7 +741,7 @@ dialog {
 }
 
 dialog::backdrop {
-  background: #0008;
+  background: #17283c63;
 }
 
 dialog h2 {
@@ -727,4 +769,86 @@ dialog h2 {
   white-space: normal;
   overflow-wrap: anywhere;
   text-align: left;
+}
+
+.settings-window {
+  min-width: 0;
+}
+
+.settings-dialog {
+  display: grid;
+  gap: 12px;
+  max-width: 650px;
+  margin-inline: auto;
+  padding: 14px 16px 16px;
+}
+
+.settings-body {
+  display: grid;
+  gap: 10px;
+}
+
+.settings-section {
+  display: grid;
+  min-width: 0;
+  gap: 9px;
+  margin: 0;
+  padding: 8px 12px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+}
+
+.settings-section legend {
+  padding-inline: 4px;
+  font-weight: 700;
+}
+
+.settings-field {
+  display: grid;
+  grid-template-columns: 11em minmax(0, 1fr);
+  align-items: center;
+  gap: 4px 10px;
+}
+
+.settings-field > label {
+  grid-column: 1;
+}
+
+.settings-field > :not(label) {
+  grid-column: 2;
+}
+
+.settings-file,
+.settings-key {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+}
+
+.settings-hint,
+.settings-error {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.settings-error {
+  color: var(--error);
+}
+
+.settings-window input[aria-invalid="true"] {
+  border-color: var(--error);
+}
+
+@media (max-width: 440px) {
+  .settings-field {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .settings-field > :not(label) {
+    grid-column: 1;
+  }
 }

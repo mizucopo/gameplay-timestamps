@@ -1165,9 +1165,14 @@ mod tests {
         rows[3].ocr = "9 スキップ\n10 水夫 直ったか？".into();
         rows[3].evidence_image = "frames/speech-00000009.jpg".into();
         rows[3].start_image = Some(rows[3].evidence_image.clone());
-        let frames = speech::frames::sample(&video, vec![9, 10])?;
+        let frames =
+            speech::frames::sample(crate::media::VideoSource::from_path(&video), vec![9, 10])?;
         fs::write(dir.path().join(&rows[3].evidence_image), &frames[&9].jpeg)?;
-        crate::chapters::save_report_proofs(&mut rows, &video, dir.path())?;
+        crate::chapters::save_report_proofs(
+            &mut rows,
+            crate::media::VideoSource::from_path(&video),
+            dir.path(),
+        )?;
         assert_eq!((rows[3].start, rows[3].seen), (9, 10));
         assert_eq!(
             fs::read(dir.path().join(&rows[3].evidence_image))?,

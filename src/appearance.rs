@@ -1,5 +1,5 @@
 //! Check a claimed character entrance against the scene before the name or portrait appeared.
-use std::{collections::BTreeMap, path::Path, sync::LazyLock};
+use std::{collections::BTreeMap, sync::LazyLock};
 
 use anyhow::{Context, Result, ensure};
 use regex::Regex;
@@ -7,7 +7,7 @@ use serde::Deserialize;
 
 use crate::{
     analyze::{Analyzer, Event, japanese, save},
-    media::Frame,
+    media::{Frame, VideoSource},
     sheet, speech,
 };
 
@@ -554,7 +554,7 @@ fn event_claim(event: &Event) -> Option<Claim<'_>> {
     Some(claim)
 }
 
-fn inspect(event: &Event, a: &Analyzer<'_>, video: &Path) -> Result<Edit> {
+fn inspect(event: &Event, a: &Analyzer<'_>, video: VideoSource<'_>) -> Result<Edit> {
     let Some(mut claim) = event_claim(event) else {
         return Ok(Edit::Keep);
     };
@@ -706,7 +706,11 @@ fn inspect(event: &Event, a: &Analyzer<'_>, video: &Path) -> Result<Edit> {
     }))
 }
 
-pub(crate) fn verify(events: &mut Vec<Event>, analyzer: &Analyzer<'_>, video: &Path) -> Result<()> {
+pub(crate) fn verify(
+    events: &mut Vec<Event>,
+    analyzer: &Analyzer<'_>,
+    video: VideoSource<'_>,
+) -> Result<()> {
     let edits = events
         .iter()
         .map(|event| {

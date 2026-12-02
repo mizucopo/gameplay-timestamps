@@ -3,6 +3,7 @@ use std::path::Path;
 
 use anyhow::Result;
 
+use crate::media::VideoSource;
 use crate::{analyze::Event, description, evidence::timed_lines, map, notice, speech};
 
 fn screen_at(row: &Event, second: u64) -> String {
@@ -230,7 +231,11 @@ pub(crate) fn consolidate(events: &mut Vec<Event>) {
     events.sort_by_key(|row| row.start);
 }
 
-pub(crate) fn save_report_proofs(events: &mut [Event], video: &Path, dir: &Path) -> Result<()> {
+pub(crate) fn save_report_proofs(
+    events: &mut [Event],
+    video: VideoSource<'_>,
+    dir: &Path,
+) -> Result<()> {
     let updates = description::report_proof_updates(events);
     if updates.is_empty() {
         return Ok(());
@@ -408,13 +413,13 @@ mod tests {
         reply.basis = "職人が「直ったか？」と尋ねる台詞".into();
         reply.ocr = "スキップ\n2 職人 直ったか？".into();
         let mut rows = [event(0, "修理完了", "職人に報告する"), reply];
-        save_report_proofs(&mut rows, &video, dir.path())?;
+        save_report_proofs(&mut rows, VideoSource::from_path(&video), dir.path())?;
         let row = &rows[1];
         assert_eq!((row.start, row.seen), (1, 2));
         assert_eq!(row.start_image.as_deref(), Some("frames/00000001.jpg"));
         assert_eq!(screen_at(row, 1), "スキップ");
         assert_eq!(screen_at(row, 2), "職人 直ったか？");
-        let frames = speech::frames::sample(&video, vec![2])?;
+        let frames = speech::frames::sample(VideoSource::from_path(&video), vec![2])?;
         assert_eq!(
             std::fs::read(dir.path().join(&row.evidence_image))?,
             frames[&2].jpeg

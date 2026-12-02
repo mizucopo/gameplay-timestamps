@@ -1,6 +1,7 @@
 //! Finish a reread only once when an animated panel redraws on the same shot.
 use super::scene::{background, same_shot};
 use super::*;
+use crate::media::VideoSource;
 
 fn matches_heading(e: &Event, place: &str, day: &str) -> bool {
     e.heading == format!("{place}（{day}）")
@@ -39,7 +40,7 @@ fn continuous(
     second: &Event,
     place: &str,
     day: &str,
-    video: &Path,
+    video: VideoSource<'_>,
     command: Option<&Path>,
 ) -> Result<bool> {
     if first.seen == second.seen && first.evidence_image == second.evidence_image {
@@ -92,7 +93,7 @@ fn continuous(
 pub(super) fn consolidate(
     events: &mut Vec<Event>,
     changed: &[bool],
-    video: &Path,
+    video: VideoSource<'_>,
     command: Option<&Path>,
 ) -> Result<()> {
     let mut sorted: Vec<_> = events.drain(..).zip(changed.iter().copied()).collect();
@@ -155,7 +156,12 @@ mod tests {
         existing.screen_label = None;
         existing.basis = "到着時の看板を確認".into();
         let mut rows = vec![reread, existing];
-        consolidate(&mut rows, &[true, false], Path::new("unused"), None)?;
+        consolidate(
+            &mut rows,
+            &[true, false],
+            VideoSource::from_path(Path::new("unused")),
+            None,
+        )?;
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].basis, "到着時の看板を確認");
         Ok(())

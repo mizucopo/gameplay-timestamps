@@ -14,6 +14,7 @@ use anyhow::Result;
 use image::{DynamicImage, ImageFormat, codecs::jpeg::JpegEncoder, imageops::FilterType};
 use regex::Regex;
 
+use crate::media::VideoSource;
 use crate::{
     analyze::{Analyzer, Event, japanese, save},
     dictionary::{Dictionary, Evidence},
@@ -469,7 +470,7 @@ fn verify_card(
     e: &mut Event,
     a: &Analyzer<'_>,
     dictionary: &Dictionary,
-    video: &Path,
+    video: VideoSource<'_>,
     previous: u64,
     next: u64,
 ) -> Result<()> {
@@ -561,7 +562,7 @@ pub(crate) fn refine(
     events: &mut Vec<Event>,
     dictionary: &Dictionary,
     a: &Analyzer<'_>,
-    video: &Path,
+    video: VideoSource<'_>,
 ) -> Result<()> {
     if a.use_ocr {
         let boundaries: BTreeSet<_> = events.iter().map(|e| e.seen).collect();

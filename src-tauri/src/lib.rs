@@ -1,11 +1,13 @@
 mod editor;
 #[cfg(target_os = "linux")]
 mod preview;
+mod settings;
+mod settings_window;
 mod thumbnail;
 
 use editor::Editor;
 use tauri::{
-    AppHandle, Manager, Wry,
+    AppHandle, Manager, WindowEvent, Wry,
     menu::{Menu, MenuItem, MenuItemKind, PredefinedMenuItem},
 };
 
@@ -39,19 +41,38 @@ pub fn run() {
         .menu(editor_menu)
         .on_menu_event(|app, event| {
             if event.id() == QUIT_EDITOR
-                && let Some(window) = app.get_webview_window("main")
+                && let Some(window) = app
+                    .get_webview_window(settings_window::LABEL)
+                    .or_else(|| app.get_webview_window("main"))
                 && let Err(error) = window.close()
             {
                 eprintln!("could not request main window close: {error}");
+            }
+        })
+        .on_window_event(|window, event| {
+            if window.label() == settings_window::LABEL && matches!(event, WindowEvent::Destroyed) {
+                settings_window::restore_main(window.app_handle());
+            }
+            if window.label() == "main"
+                && let WindowEvent::CloseRequested { api, .. } = event
+                && let Some(settings) = window
+                    .app_handle()
+                    .get_webview_window(settings_window::LABEL)
+            {
+                api.prevent_close();
+                let _ = settings.set_focus();
             }
         })
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .setup(|app| {
             app.manage(Editor::default());
+            app.manage(settings::Settings::new(
+                app.path().app_config_dir()?,
+                app.config().identifier.clone(),
+            ));
             #[cfg(target_os = "linux")]
             app.manage(preview::Preview::start()?);
-            app.manage(thumbnail::Settings::default());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -65,9 +86,13 @@ pub fn run() {
             editor::step_frame,
             editor::copy_description,
             editor::save_description,
-            editor::configure_thumbnail,
             editor::generate_thumbnail,
             editor::save_thumbnail,
+            settings_window::open_settings,
+            settings_window::close_settings,
+            settings_window::read_settings,
+            settings_window::update_setting,
+            settings_window::choose_tool,
         ])
         .run(tauri::generate_context!())
         .expect("failed to run Gameplay Timestamps");

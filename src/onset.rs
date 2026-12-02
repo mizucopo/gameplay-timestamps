@@ -1,14 +1,13 @@
 //! Locate the interaction that began a conversation whose outcome was only
 //! identifiable later. Keep the original proof and the time on its picture.
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 
 use anyhow::Result;
 use image::{ImageFormat, codecs::jpeg::JpegEncoder, imageops::FilterType};
 
 use crate::{
     analyze::{Analyzer, Event, save},
-    media::{Cue, Frame},
+    media::{Cue, Frame, VideoSource},
     speech::frames::sample,
 };
 
@@ -308,7 +307,13 @@ pub(crate) fn same_request_dialogue(
     Ok(connected && interaction(frames, start + 1..=seen, a)?.is_none())
 }
 
-fn revise(e: &mut Event, a: &Analyzer<'_>, video: &Path, cues: &[Cue], floor: u64) -> Result<()> {
+fn revise(
+    e: &mut Event,
+    a: &Analyzer<'_>,
+    video: VideoSource<'_>,
+    cues: &[Cue],
+    floor: u64,
+) -> Result<()> {
     let floor = floor.max(e.seen.saturating_sub(LOOKBACK));
     if floor >= e.start || floor + 6 >= e.seen {
         return Ok(());
@@ -413,7 +418,7 @@ fn revise(e: &mut Event, a: &Analyzer<'_>, video: &Path, cues: &[Cue], floor: u6
     Ok(())
 }
 
-pub(crate) fn refine(events: &mut [Event], a: &Analyzer<'_>, video: &Path, cues: &[Cue]) {
+pub(crate) fn refine(events: &mut [Event], a: &Analyzer<'_>, video: VideoSource<'_>, cues: &[Cue]) {
     if !a.use_ocr {
         return;
     }
@@ -522,7 +527,7 @@ if r<80 and b>125:
             use_ocr: true,
             ocr_command: Some(&ocr),
         };
-        let originals = sample(&video, vec![8, 10, 33, 34])?;
+        let originals = sample(VideoSource::from_path(&video), vec![8, 10, 33, 34])?;
         let evidence = save(dir.path(), &originals[&34])?;
         let event = |heading: &str| Event {
             start: 34,
@@ -535,7 +540,13 @@ if r<80 and b>125:
             evidence_image: evidence.clone(),
         };
         let mut unrelated = event("港の船長との和解");
-        revise(&mut unrelated, &analyzer, &video, &[], 0)?;
+        revise(
+            &mut unrelated,
+            &analyzer,
+            VideoSource::from_path(&video),
+            &[],
+            0,
+        )?;
         assert_eq!(unrelated.start, 34);
         let mut partial = event("セナとの感謝の会話");
         partial.start = 33;
@@ -544,7 +555,7 @@ if r<80 and b>125:
         earlier.start = 8;
         earlier.start_image = Some(save(dir.path(), &originals[&8])?);
         let mut rows = [partial, earlier];
-        refine(&mut rows, &analyzer, &video, &[]);
+        refine(&mut rows, &analyzer, VideoSource::from_path(&video), &[]);
         assert_eq!((rows[0].start, rows[0].seen), (8, 34));
         assert_eq!((rows[1].start, rows[1].seen), (10, 34));
         assert_eq!(
@@ -572,9 +583,15 @@ if r<80 and b>125:
                 .success()
         );
         let mut last_speaker = event("セナとの感謝の会話");
-        revise(&mut last_speaker, &analyzer, &second, &[], 0)?;
+        revise(
+            &mut last_speaker,
+            &analyzer,
+            VideoSource::from_path(&second),
+            &[],
+            0,
+        )?;
         assert_eq!((last_speaker.start, last_speaker.seen), (22, 34));
-        let scenes = sample(&second, (10..=34).collect())?;
+        let scenes = sample(VideoSource::from_path(&second), (10..=34).collect())?;
         assert!(!same_request_dialogue(&scenes, 10, 34, "リオ", &analyzer)?);
         assert!(!same_request_dialogue(&scenes, 22, 34, "リオ", &analyzer)?);
         assert!(same_request_dialogue(&scenes, 22, 34, "セナ", &analyzer)?);

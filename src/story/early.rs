@@ -11,7 +11,7 @@ use crate::{
     analyze::{Analyzer, Event, japanese, save},
     evidence::timed_lines,
     item::diving_hud,
-    media::Frame,
+    media::{Frame, VideoSource},
     notice::{recognize, supplemental_ocr},
     ocr,
     scene::Signal,
@@ -122,7 +122,7 @@ fn operating_instruction(text: &str) -> bool {
 fn tutorial(
     events: &[Event],
     a: &Analyzer<'_>,
-    video: &Path,
+    video: VideoSource<'_>,
     ocr: &mut Reader<'_>,
 ) -> Result<Option<Event>> {
     let instructions = seconds(events, operating_instruction);
@@ -206,7 +206,7 @@ fn disclaimer(text: &str) -> bool {
 fn first_scene(
     events: &[Event],
     a: &Analyzer<'_>,
-    video: &Path,
+    video: VideoSource<'_>,
     ocr: &mut Reader<'_>,
 ) -> Result<Option<Event>> {
     let Some(arrival) = events
@@ -306,7 +306,7 @@ fn game_title(text: &str, game: &str, archived: &Event) -> bool {
 fn opening(
     events: &[Event],
     a: &Analyzer<'_>,
-    video: &Path,
+    video: VideoSource<'_>,
     ocr: &mut Reader<'_>,
 ) -> Result<Option<Event>> {
     for candidate in events
@@ -360,7 +360,11 @@ fn opening(
     Ok(None)
 }
 
-pub(super) fn detect(events: &[Event], a: &Analyzer<'_>, video: &Path) -> Result<Vec<Event>> {
+pub(super) fn detect(
+    events: &[Event],
+    a: &Analyzer<'_>,
+    video: VideoSource<'_>,
+) -> Result<Vec<Event>> {
     if !a.use_ocr {
         return Ok(Vec::new());
     }

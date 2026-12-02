@@ -1,14 +1,17 @@
-use std::{collections::BTreeMap, fs, path::Path};
+use std::{collections::BTreeMap, fs};
 
 use anyhow::{Context, Result, ensure};
 
-use crate::media::{self, Frame};
+use crate::media::{self, Frame, VideoSource};
 
 /// Read only the requested whole playback seconds. Keep the keyframe before
 /// each target: an accurately input-trimmed seek could discard a picture that
 /// is still on screen during a VFR gap. FFmpeg names each JPEG by its output
 /// PTS, so missing video at the beginning or end never shifts another label.
-pub(crate) fn sample(video: &Path, mut seconds: Vec<u64>) -> Result<BTreeMap<u64, Frame>> {
+pub(crate) fn sample(
+    video: VideoSource<'_>,
+    mut seconds: Vec<u64>,
+) -> Result<BTreeMap<u64, Frame>> {
     seconds.sort_unstable();
     seconds.dedup();
     let tmp = tempfile::tempdir()?;
@@ -105,7 +108,7 @@ mod tests {
             .status()?;
         ensure!(status.success(), "long interval fixture");
         let seconds: Vec<_> = (8..=188).collect();
-        let frames = sample(&video, seconds.clone())?;
+        let frames = sample(VideoSource::from_path(&video), seconds.clone())?;
         assert_eq!(frames.keys().copied().collect::<Vec<_>>(), seconds);
         assert!(pixel(&frames[&139])?[0] > 230);
         assert!(pixel(&frames[&140])?[2] > 230);
@@ -127,17 +130,17 @@ mod tests {
                    "-enc_time_base", "1:4", "-fps_mode", "vfr", "-output_ts_offset", "7"])
             .arg(&video).status()?;
         ensure!(status.success(), "offset/VFR fixture");
-        let frames = sample(&video, vec![1, 2, 3, 4, 5, 30])?;
+        let frames = sample(VideoSource::from_path(&video), vec![1, 2, 3, 4, 5, 30])?;
         assert_eq!(frames.keys().copied().collect::<Vec<_>>(), [2, 3, 4]);
         assert_eq!(frames[&2].jpeg, frames[&3].jpeg);
         let mut full = Vec::new();
-        media::scan(&video, 1, |frame| {
+        media::scan(VideoSource::from_path(&video), 1, |frame| {
             assert_eq!(pixel(&frame)?, pixel(&frames[&frame.second])?);
             full.push(frame.second);
             Ok(())
         })?;
         assert_eq!(full, [2, 3, 4]);
-        let sought = sample(&video, vec![3, 4])?;
+        let sought = sample(VideoSource::from_path(&video), vec![3, 4])?;
         assert!(pixel(&sought[&3])?[0] > 210);
         assert!(pixel(&sought[&4])?[2] > 210);
         Ok(())
@@ -163,7 +166,7 @@ mod tests {
             "-map","[v]","-map","3:a","-c:a","aac","-c:v","mpeg4","-g","1","-enc_time_base","1:4","-fps_mode","vfr",
         ]).arg(&video).status()?;
         ensure!(status.success(), "fractional start fixture");
-        let isolated = sample(&video, vec![0, 1, 2, 3, 4])?;
+        let isolated = sample(VideoSource::from_path(&video), vec![0, 1, 2, 3, 4])?;
         assert_eq!(isolated.keys().copied().collect::<Vec<_>>(), [1, 2, 3]);
         for (step, expected) in [
             (1, vec![(1, 0), (2, 2), (3, 1)]),
@@ -171,7 +174,7 @@ mod tests {
             (60, vec![(1, 0)]),
         ] {
             let mut pictures = Vec::new();
-            media::scan(&video, step, |frame| {
+            media::scan(VideoSource::from_path(&video), step, |frame| {
                 let rgb = pixel(&frame)?;
                 assert_eq!(rgb, pixel(&isolated[&frame.second])?);
                 let channel = rgb.iter().position(|&v| v > 210).expect("a primary color");
@@ -216,12 +219,12 @@ mod tests {
             .arg(&video)
             .status()?;
         ensure!(status.success(), "subsecond fixture");
-        let error = media::scan(&video, 1, |_| {
+        let error = media::scan(VideoSource::from_path(&video), 1, |_| {
             panic!("no frame exists on the sampling grid")
         })
         .unwrap_err();
         assert!(error.to_string().contains("整数の再生秒"), "{error}");
-        assert!(sample(&video, vec![0, 1, 2])?.is_empty());
+        assert!(sample(VideoSource::from_path(&video), vec![0, 1, 2])?.is_empty());
         Ok(())
     }
 }

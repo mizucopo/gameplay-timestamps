@@ -14,7 +14,7 @@ use serde_json::json;
 
 use crate::{
     analyze::{Analyzer, Event, Scan, japanese},
-    media::{Cue, Frame},
+    media::{Cue, Frame, VideoSource},
     sheet,
 };
 
@@ -59,7 +59,12 @@ struct Confirmation {
     existing: Option<usize>,
 }
 
-pub fn supplement(a: &Analyzer<'_>, video: &Path, cues: &[Cue], scan: &mut Scan) -> Result<()> {
+pub fn supplement(
+    a: &Analyzer<'_>,
+    video: VideoSource<'_>,
+    cues: &[Cue],
+    scan: &mut Scan,
+) -> Result<()> {
     inspect(
         a,
         video,
@@ -72,7 +77,7 @@ pub fn supplement(a: &Analyzer<'_>, video: &Path, cues: &[Cue], scan: &mut Scan)
 
 fn inspect(
     a: &Analyzer<'_>,
-    video: &Path,
+    video: VideoSource<'_>,
     cues: &[Cue],
     scan: &mut Scan,
     mut propose: impl FnMut(&str) -> Result<Proposals>,
@@ -146,7 +151,7 @@ struct View {
 const MAP_LOOKBACK: u64 = 12;
 
 fn fill_pictures(
-    video: &Path,
+    video: VideoSource<'_>,
     pictures: &mut BTreeMap<u64, Frame>,
     seconds: impl IntoIterator<Item = u64>,
 ) -> Result<()> {
@@ -179,7 +184,7 @@ fn arrival_start(start: u64, seen: u64, playing: impl Fn(u64) -> bool) -> Option
 
 fn verify(
     a: &Analyzer<'_>,
-    video: &Path,
+    video: VideoSource<'_>,
     intervals: &[Moment],
     scan: &mut Scan,
     confirm: &mut impl FnMut(&str, &[u8]) -> Result<Confirmations>,
@@ -442,7 +447,7 @@ mod tests {
         let mut calls = 0;
         inspect(
             &a,
-            &tmp.path().join("unused.mp4"),
+            VideoSource::from_path(&tmp.path().join("unused.mp4")),
             &cues,
             &mut base(),
             |prompt| {
@@ -484,7 +489,7 @@ mod tests {
         let mut silent = base();
         inspect(
             &a,
-            &video,
+            VideoSource::from_path(&video),
             &[],
             &mut silent,
             |_| panic!("no timed language"),
@@ -520,57 +525,64 @@ mod tests {
             })
         };
         let mut visually_checked = 0;
-        inspect(&a, &video, &cues, &mut events, propose, |prompt, image| {
-            assert!(!cues.iter().any(|cue| prompt.contains(&cue.text)));
-            let rows: Vec<serde_json::Value> =
-                serde_json::from_str(prompt.lines().last().unwrap())?;
-            let labels: BTreeSet<_> = rows
-                .iter()
-                .flat_map(|row| {
-                    row["starts"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .chain(row["proofs"].as_array().unwrap())
-                        .map(|v| v.as_u64().unwrap())
-                        .chain(
-                            row["known"]
-                                .as_array()
-                                .unwrap()
-                                .iter()
-                                .map(|e| e["seen"].as_u64().unwrap()),
-                        )
+        inspect(
+            &a,
+            VideoSource::from_path(&video),
+            &cues,
+            &mut events,
+            propose,
+            |prompt, image| {
+                assert!(!cues.iter().any(|cue| prompt.contains(&cue.text)));
+                let rows: Vec<serde_json::Value> =
+                    serde_json::from_str(prompt.lines().last().unwrap())?;
+                let labels: BTreeSet<_> = rows
+                    .iter()
+                    .flat_map(|row| {
+                        row["starts"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .chain(row["proofs"].as_array().unwrap())
+                            .map(|v| v.as_u64().unwrap())
+                            .chain(
+                                row["known"]
+                                    .as_array()
+                                    .unwrap()
+                                    .iter()
+                                    .map(|e| e["seen"].as_u64().unwrap()),
+                            )
+                    })
+                    .collect();
+                let pixels = image::load_from_memory(image)?.into_rgb8();
+                let color = |second| {
+                    let i = labels.iter().position(|&s| s == second).unwrap() as u32;
+                    pixels.get_pixel((i % 3) * 448 + 224, (i / 3) * 272 + 146).0
+                };
+                visually_checked += 1;
+                if labels.contains(&33) {
+                    assert!(color(33)[0] > 220); // Gameplay stays red throughout this cue.
+                    return Ok(Confirmations { events: Vec::new() });
+                }
+                assert!(color(3)[2] > 220 && color(4)[2] > 220);
+                assert!(color(6)[1] > 100 && color(9)[1] > 100);
+                let found = |id, start, seen, heading: &str, existing| Confirmation {
+                    id,
+                    start,
+                    seen,
+                    heading: heading.into(),
+                    basis: "画面に切り替わった色付きの表示".into(),
+                    existing,
+                };
+                Ok(Confirmations {
+                    events: vec![
+                        found(0, 3, 4, "町長の手紙", None),
+                        found(0, 3, 4, "町長の手紙", None), // Repeated finding.
+                        found(1, 6, 9, "門を開く依頼", Some(1)),
+                        found(0, 3, 39, "架空の撃破", None), // No such proof panel.
+                    ],
                 })
-                .collect();
-            let pixels = image::load_from_memory(image)?.into_rgb8();
-            let color = |second| {
-                let i = labels.iter().position(|&s| s == second).unwrap() as u32;
-                pixels.get_pixel((i % 3) * 448 + 224, (i / 3) * 272 + 146).0
-            };
-            visually_checked += 1;
-            if labels.contains(&33) {
-                assert!(color(33)[0] > 220); // Gameplay stays red throughout this cue.
-                return Ok(Confirmations { events: Vec::new() });
-            }
-            assert!(color(3)[2] > 220 && color(4)[2] > 220);
-            assert!(color(6)[1] > 100 && color(9)[1] > 100);
-            let found = |id, start, seen, heading: &str, existing| Confirmation {
-                id,
-                start,
-                seen,
-                heading: heading.into(),
-                basis: "画面に切り替わった色付きの表示".into(),
-                existing,
-            };
-            Ok(Confirmations {
-                events: vec![
-                    found(0, 3, 4, "町長の手紙", None),
-                    found(0, 3, 4, "町長の手紙", None), // Repeated finding.
-                    found(1, 6, 9, "門を開く依頼", Some(1)),
-                    found(0, 3, 39, "架空の撃破", None), // No such proof panel.
-                ],
-            })
-        })?;
+            },
+        )?;
         assert_eq!(visually_checked, 2);
         let events = events.events;
         let headings: Vec<_> = events
