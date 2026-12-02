@@ -30,5 +30,7 @@ parser.feed(notice.read_text(encoding="utf-8"))
 document = "".join(parser.body_parts)
 if "Copyright notices for The Rust Standard Library" not in document:
     raise SystemExit(f"Could not read the Rust standard library notices: {notice}")
+# Git Bash redirects the notice to a file, where Python can default to a Windows code page.
+sys.stdout.reconfigure(encoding="utf-8", newline="\n")
 print(f"\n{'=' * 72}\n")
 print("\n".join(line.rstrip() for line in document.strip().splitlines()))
