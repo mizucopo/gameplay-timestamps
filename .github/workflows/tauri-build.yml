@@ -121,7 +121,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.prepare.outputs.release_tag }}
-          RELEASE_ASSET_NAMES: "${{ steps.metadata.outputs.zip_prefix }}-windows-x64.zip|${{ steps.metadata.outputs.zip_prefix }}-windows-arm64.zip|${{ steps.metadata.outputs.zip_prefix }}-macos-arm64.zip"
+          RELEASE_ASSET_NAMES: "${{ steps.metadata.outputs.zip_prefix }}-linux-x86_64.zip|${{ steps.metadata.outputs.zip_prefix }}-windows-x64.zip|${{ steps.metadata.outputs.zip_prefix }}-windows-arm64.zip|${{ steps.metadata.outputs.zip_prefix }}-macos-arm64.zip"
           INSPECT_DRAFT_RELEASES: "true"
         run: |
           set -euo pipefail
@@ -147,46 +147,35 @@ jobs:
           RELEASE_RESPONSE="$(mktemp)"
           trap 'rm -f "$RELEASE_RESPONSE"' EXIT
 
-          set +e
-          RELEASE_HTTP_STATUS="$(
-            curl --silent --show-error --location \
-              --output "$RELEASE_RESPONSE" \
-              --write-out '%{http_code}' \
-              --header "Accept: application/vnd.github+json" \
-              --header "Authorization: Bearer $GH_TOKEN" \
-              --header "X-GitHub-Api-Version: 2022-11-28" \
-              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/tags/$TAG"
-          )"
-          CURL_STATUS=$?
-          set -e
+          github_release_read() {
+            python3 -I .github/scripts/release.py read-api "$@"
+          }
 
-          if [ "$CURL_STATUS" -ne 0 ]; then
-            echo "::error::Could not inspect GitHub Release $TAG."
-            exit "$CURL_STATUS"
-          fi
-
-          case "$RELEASE_HTTP_STATUS" in
-            200)
-              release_exists=true
-              ;;
-            404)
-              ;;
-            *)
-              echo "::error::Could not inspect GitHub Release $TAG: HTTP $RELEASE_HTTP_STATUS."
+          github_release_read --missing --path "/releases/tags/$TAG" > "$RELEASE_RESPONSE"
+          tag_release_id=
+          if jq -e '. != null' "$RELEASE_RESPONSE" > /dev/null; then
+            if ! tag_release_id="$(jq -er --arg tag "$TAG" '
+              select(.tag_name == $tag and (.draft | type == "boolean") and
+                (.assets | type == "array" and all(.[]; (.name | type == "string" and length > 0)))) |
+              .id | select(type == "number" and . > 0 and floor == .)
+            ' "$RELEASE_RESPONSE")"; then
+              echo "::error::GitHub Release $TAG returned invalid release metadata."
               exit 1
-              ;;
-          esac
+            fi
+            release_exists=true
+          fi
 
           if [ "${INSPECT_DRAFT_RELEASES:-false}" = "true" ]; then
             # The tag endpoint returns published releases only. Always include every page
             # of the authenticated listing to detect drafts and duplicate matching tags.
-            if ! gh api --paginate --slurp \
-              "/repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            if ! github_release_read --paginate --path "/releases" \
               | jq --arg tag "$TAG" \
-                '[.[][] | select(.tag_name == $tag)] |
-                 if length == 0 then null
-                 elif length == 1 then .[0]
-                 else error("Multiple GitHub Releases match the tag") end' \
+                'if all(.[]; (.tag_name | type) == "string") then
+                   map(select(.tag_name == $tag)) |
+                   if length == 0 then null
+                   elif length == 1 then .[0]
+                   else error("Multiple GitHub Releases match the tag") end
+                 else error("Invalid GitHub Release listing") end' \
                 > "$RELEASE_RESPONSE"; then
               echo "::error::Could not inspect draft GitHub Releases for $TAG."
               exit 1
@@ -198,7 +187,7 @@ jobs:
                 echo "::error::Listed GitHub Release differs from retained ID."
                 exit 1
               fi
-              gh api "/repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" > "$RELEASE_RESPONSE"
+              github_release_read --path "/releases/$RELEASE_ID" > "$RELEASE_RESPONSE"
               if ! jq -e --argjson id "$RELEASE_ID" '.id == $id' "$RELEASE_RESPONSE" > /dev/null; then
                 echo "::error::GitHub Release ID differs from retained ID."
                 exit 1
@@ -211,8 +200,14 @@ jobs:
             if [ "$release_exists" = "true" ]; then
               if ! release_id="$(jq -er '.id | select(type == "number" and . > 0 and floor == .)' "$RELEASE_RESPONSE")" \
                 || ! release_is_draft="$(jq -er '.draft | select(type == "boolean") | tostring' "$RELEASE_RESPONSE")" \
-                || ! jq -e --arg tag "$TAG" '.tag_name == $tag and (.assets | type == "array")' "$RELEASE_RESPONSE" > /dev/null; then
+                || ! jq -e --arg tag "$TAG" '.tag_name == $tag and
+                  (.assets | type == "array" and all(.[]; (.name | type == "string" and length > 0)))' \
+                  "$RELEASE_RESPONSE" > /dev/null; then
                 echo "::error::GitHub Release $TAG returned invalid release metadata."
+                exit 1
+              fi
+              if [ -n "$tag_release_id" ] && [ "$release_id" != "$tag_release_id" ]; then
+                echo "::error::GitHub Release $TAG differs from the tag lookup."
                 exit 1
               fi
               if [ "$release_is_draft" = "false" ]; then
@@ -301,6 +296,7 @@ jobs:
   quality:
     env:
       RELEASE_SHA: ${{ needs.preflight.outputs.release_sha }}
+      NATIVE_PR_TARGET: x86_64-unknown-linux-gnu
     needs: preflight
     if: needs.preflight.outputs.needs_build == 'true'
     permissions:
@@ -340,6 +336,11 @@ jobs:
             libwebkit2gtk-4.1-dev \
             libgtk-3-dev \
             libxdo-dev
+      - name: Run project preflight
+        timeout-minutes: 5
+        shell: bash
+        run: bash scripts/native-pr-hook.sh before
+
       - name: Install dependencies
         run: |
           if [ -f package-lock.json ]; then
@@ -369,6 +370,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - platform: linux-x86_64
+            runner: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
           - platform: windows-x64
             runner: windows-latest
             target: x86_64-pc-windows-msvc
@@ -411,6 +415,22 @@ jobs:
           rustup show
           rustup target add "$RUST_TARGET"
 
+      - name: Install Tauri Linux dependencies
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            libxdo-dev xvfb xauth
+      - name: Run project preflight
+        timeout-minutes: 5
+        shell: bash
+        run: bash scripts/native-pr-hook.sh before
+
       - name: Install dependencies
         shell: bash
         run: |
@@ -420,8 +440,18 @@ jobs:
             npm install
           fi
 
+      - name: Run project native verification
+        timeout-minutes: 20
+        shell: bash
+        run: bash scripts/native-pr-hook.sh after
+
       - name: Build Windows application
         if: runner.os == 'Windows'
+        shell: bash
+        run: npm run tauri -- build --target "$RUST_TARGET" --no-bundle
+
+      - name: Build Linux application
+        if: runner.os == 'Linux'
         shell: bash
         run: npm run tauri -- build --target "$RUST_TARGET" --no-bundle
 
@@ -445,7 +475,14 @@ jobs:
           $artifactDir = Join-Path $env:RUNNER_TEMP "tauri-artifacts"
           New-Item -ItemType Directory -Force -Path $artifactDir | Out-Null
           $zipPath = Join-Path $artifactDir "$($env:ZIP_PREFIX)-$($env:ARTIFACT_PLATFORM).zip"
-          Compress-Archive -LiteralPath $applications[0].FullName -DestinationPath $zipPath
+          $distributionFiles = @(
+            $applications[0].FullName,
+            "licenses/THIRD-PARTY-NOTICES.txt"
+          )
+          foreach ($path in $distributionFiles) {
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing Windows distribution file: $path" }
+          }
+          Compress-Archive -LiteralPath $distributionFiles -DestinationPath $zipPath
           "path=$zipPath" >> $env:GITHUB_OUTPUT
 
       - name: Create macOS distribution ZIP
@@ -468,14 +505,132 @@ jobs:
           fi
           artifact_dir="$RUNNER_TEMP/tauri-artifacts"
           mkdir -p "$artifact_dir"
+
+
+
+
+          for license in "THIRD-PARTY-NOTICES.txt"; do
+            resource="${applications[0]}/Contents/Resources/licenses/$license"
+            if [ ! -f "$resource" ] || ! cmp -s "licenses/$license" "$resource"; then
+              echo "::error::Missing or different macOS license resource: $resource"
+              exit 1
+            fi
+          done
           ditto -c -k --keepParent "${applications[0]}" \
             "$artifact_dir/$ZIP_PREFIX-$ARTIFACT_PLATFORM.zip"
           echo "path=$artifact_dir/$ZIP_PREFIX-$ARTIFACT_PLATFORM.zip" >> "$GITHUB_OUTPUT"
 
+      - name: Create Linux distribution ZIP
+        if: runner.os == 'Linux'
+        id: linux-zip
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo_target_dir="$(
+            cd src-tauri
+            cargo metadata --no-deps --format-version 1 |
+              node -p 'JSON.parse(require("node:fs").readFileSync(0, "utf8")).target_directory'
+          )"
+          release_dir="$cargo_target_dir/$RUST_TARGET/release"
+          applications=()
+          for candidate in "$release_dir"/*; do
+            if [[ -f "$candidate" && -x "$candidate" && ! -L "$candidate" ]]; then
+              applications+=("$candidate")
+            fi
+          done
+          if [ "${#applications[@]}" -ne 1 ]; then
+            echo "::error::Expected exactly one executable in $release_dir."
+            exit 1
+          fi
+          executable="${applications[0]}"
+          header="$(LC_ALL=C readelf --file-header "$executable")"
+          if ! grep -Eq 'Machine:[[:space:]]+Advanced Micro Devices X86-64$' <<< "$header"; then
+            echo "::error::Expected an x86_64 ELF executable."
+            exit 1
+          fi
+          staging="$(mktemp -d "$RUNNER_TEMP/tauri-stage.XXXXXX")"
+          trap 'rm -rf "$staging"' EXIT
+          install -m 755 "$executable" "$staging/"
+          for license in "licenses/THIRD-PARTY-NOTICES.txt"; do
+            if [ -e "$staging/${license##*/}" ]; then
+              echo "::error::Linux distribution filename collision: $license"
+              exit 1
+            fi
+            install -m 644 "$license" "$staging/"
+          done
+          artifact_dir="$RUNNER_TEMP/tauri-artifacts"
+          mkdir -p "$artifact_dir"
+          zip_path="$artifact_dir/$ZIP_PREFIX-$ARTIFACT_PLATFORM.zip"
+          zip -q -j "$zip_path" "$staging"/*
+          unzip -tq "$zip_path"
+          echo "path=$zip_path" >> "$GITHUB_OUTPUT"
+
+      - name: Extract Windows distribution ZIP
+        if: runner.os == 'Windows'
+        id: windows-extracted
+        shell: pwsh
+        timeout-minutes: 5
+        env:
+          ZIP_PATH: ${{ steps.windows-zip.outputs.path }}
+        run: |
+          $destination = Join-Path $env:RUNNER_TEMP "tauri-smoke"
+          Expand-Archive -LiteralPath $env:ZIP_PATH -DestinationPath $destination
+          $applications = @(Get-ChildItem -LiteralPath $destination -Filter "*.exe" -File)
+          if ($applications.Count -ne 1) { throw "Expected exactly one extracted Windows application." }
+          "path=$($applications[0].FullName)" >> $env:GITHUB_OUTPUT
+
+      - name: Smoke test Windows distribution ZIP
+        if: runner.os == 'Windows'
+        shell: bash
+        timeout-minutes: 5
+        env:
+          ZIP_PATH: ${{ steps.windows-zip.outputs.path }}
+          EXECUTABLE: ${{ steps.windows-extracted.outputs.path }}
+        run: bash "tests/gui-smoke.sh" "$RUST_TARGET" "$EXECUTABLE" "$ZIP_PATH"
+      - name: Smoke test macOS distribution ZIP
+        if: runner.os == 'macOS'
+        shell: bash
+        timeout-minutes: 5
+        env:
+          ZIP_PATH: ${{ steps.macos-zip.outputs.path }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob dotglob
+          destination="$(mktemp -d "$RUNNER_TEMP/tauri-smoke.XXXXXX")"
+          ditto -x -k "$ZIP_PATH" "$destination"
+          applications=("$destination"/*.app)
+          if [ "${#applications[@]}" -ne 1 ]; then
+            echo "::error::Expected exactly one extracted macOS application."
+            exit 1
+          fi
+          executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "${applications[0]}/Contents/Info.plist")"
+          bash "tests/gui-smoke.sh" "$RUST_TARGET" "${applications[0]}/Contents/MacOS/$executable" "$ZIP_PATH"
+      - name: Smoke test Linux distribution ZIP
+        if: runner.os == 'Linux'
+        shell: bash
+        timeout-minutes: 5
+        env:
+          ZIP_PATH: ${{ steps.linux-zip.outputs.path }}
+          WEBKIT_DISABLE_DMABUF_RENDERER: "1"
+        run: |
+          set -euo pipefail
+          destination="$(mktemp -d "$RUNNER_TEMP/tauri-smoke.XXXXXX")"
+          unzip -q "$ZIP_PATH" -d "$destination"
+          applications=()
+          for candidate in "$destination"/*; do
+            if [[ -f "$candidate" && -x "$candidate" && ! -L "$candidate" ]]; then
+              applications+=("$candidate")
+            fi
+          done
+          if [ "${#applications[@]}" -ne 1 ]; then
+            echo "::error::Expected exactly one extracted Linux application."
+            exit 1
+          fi
+          dbus-run-session -- xvfb-run -a bash "tests/gui-smoke.sh" "$RUST_TARGET" "${applications[0]}" "$ZIP_PATH"
       - name: Upload distribution ZIP
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          path: ${{ steps.windows-zip.outputs.path || steps.macos-zip.outputs.path }}
+          path: ${{ steps.windows-zip.outputs.path || steps.macos-zip.outputs.path || steps.linux-zip.outputs.path }}
           archive: false
           if-no-files-found: error
 
@@ -526,11 +681,11 @@ jobs:
         run: |
           set -euo pipefail
           artifact_dir="$RUNNER_TEMP/release-assets"
-          if [ "$(find "$artifact_dir" -maxdepth 1 -type f | wc -l)" -ne 3 ]; then
+          if [ "$(find "$artifact_dir" -maxdepth 1 -type f | wc -l)" -ne 4 ]; then
             echo "::error::Unexpected number of distribution ZIPs."
             exit 1
           fi
-          for platform in windows-x64 windows-arm64 macos-arm64; do
+          for platform in linux-x86_64 windows-x64 windows-arm64 macos-arm64; do
             zip_path="$artifact_dir/$ZIP_PREFIX-$platform.zip"
             if [ ! -s "$zip_path" ]; then
               echo "::error::Missing distribution ZIP: $zip_path"
@@ -547,7 +702,7 @@ jobs:
           IS_PRERELEASE: ${{ needs.preflight.outputs.is_prerelease }}
           INSPECT_DRAFT_RELEASES: "true"
         run: |
-          RELEASE_ASSET_NAMES="$ZIP_PREFIX-windows-x64.zip|$ZIP_PREFIX-windows-arm64.zip|$ZIP_PREFIX-macos-arm64.zip"
+          RELEASE_ASSET_NAMES="$ZIP_PREFIX-linux-x86_64.zip|$ZIP_PREFIX-windows-x64.zip|$ZIP_PREFIX-windows-arm64.zip|$ZIP_PREFIX-macos-arm64.zip"
           inspect_release_state() {
             set -euo pipefail
 
@@ -572,46 +727,35 @@ jobs:
             RELEASE_RESPONSE="$(mktemp)"
             trap 'rm -f "$RELEASE_RESPONSE"' EXIT
 
-            set +e
-            RELEASE_HTTP_STATUS="$(
-              curl --silent --show-error --location \
-                --output "$RELEASE_RESPONSE" \
-                --write-out '%{http_code}' \
-                --header "Accept: application/vnd.github+json" \
-                --header "Authorization: Bearer $GH_TOKEN" \
-                --header "X-GitHub-Api-Version: 2022-11-28" \
-                "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/tags/$TAG"
-            )"
-            CURL_STATUS=$?
-            set -e
+            github_release_read() {
+              python3 -I .github/scripts/release.py read-api "$@"
+            }
 
-            if [ "$CURL_STATUS" -ne 0 ]; then
-              echo "::error::Could not inspect GitHub Release $TAG."
-              exit "$CURL_STATUS"
-            fi
-
-            case "$RELEASE_HTTP_STATUS" in
-              200)
-                release_exists=true
-                ;;
-              404)
-                ;;
-              *)
-                echo "::error::Could not inspect GitHub Release $TAG: HTTP $RELEASE_HTTP_STATUS."
+            github_release_read --missing --path "/releases/tags/$TAG" > "$RELEASE_RESPONSE"
+            tag_release_id=
+            if jq -e '. != null' "$RELEASE_RESPONSE" > /dev/null; then
+              if ! tag_release_id="$(jq -er --arg tag "$TAG" '
+                select(.tag_name == $tag and (.draft | type == "boolean") and
+                  (.assets | type == "array" and all(.[]; (.name | type == "string" and length > 0)))) |
+                .id | select(type == "number" and . > 0 and floor == .)
+              ' "$RELEASE_RESPONSE")"; then
+                echo "::error::GitHub Release $TAG returned invalid release metadata."
                 exit 1
-                ;;
-            esac
+              fi
+              release_exists=true
+            fi
 
             if [ "${INSPECT_DRAFT_RELEASES:-false}" = "true" ]; then
               # The tag endpoint returns published releases only. Always include every page
               # of the authenticated listing to detect drafts and duplicate matching tags.
-              if ! gh api --paginate --slurp \
-                "/repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+              if ! github_release_read --paginate --path "/releases" \
                 | jq --arg tag "$TAG" \
-                  '[.[][] | select(.tag_name == $tag)] |
-                   if length == 0 then null
-                   elif length == 1 then .[0]
-                   else error("Multiple GitHub Releases match the tag") end' \
+                  'if all(.[]; (.tag_name | type) == "string") then
+                     map(select(.tag_name == $tag)) |
+                     if length == 0 then null
+                     elif length == 1 then .[0]
+                     else error("Multiple GitHub Releases match the tag") end
+                   else error("Invalid GitHub Release listing") end' \
                   > "$RELEASE_RESPONSE"; then
                 echo "::error::Could not inspect draft GitHub Releases for $TAG."
                 exit 1
@@ -623,7 +767,7 @@ jobs:
                   echo "::error::Listed GitHub Release differs from retained ID."
                   exit 1
                 fi
-                gh api "/repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" > "$RELEASE_RESPONSE"
+                github_release_read --path "/releases/$RELEASE_ID" > "$RELEASE_RESPONSE"
                 if ! jq -e --argjson id "$RELEASE_ID" '.id == $id' "$RELEASE_RESPONSE" > /dev/null; then
                   echo "::error::GitHub Release ID differs from retained ID."
                   exit 1
@@ -636,8 +780,14 @@ jobs:
               if [ "$release_exists" = "true" ]; then
                 if ! release_id="$(jq -er '.id | select(type == "number" and . > 0 and floor == .)' "$RELEASE_RESPONSE")" \
                   || ! release_is_draft="$(jq -er '.draft | select(type == "boolean") | tostring' "$RELEASE_RESPONSE")" \
-                  || ! jq -e --arg tag "$TAG" '.tag_name == $tag and (.assets | type == "array")' "$RELEASE_RESPONSE" > /dev/null; then
+                  || ! jq -e --arg tag "$TAG" '.tag_name == $tag and
+                    (.assets | type == "array" and all(.[]; (.name | type == "string" and length > 0)))' \
+                    "$RELEASE_RESPONSE" > /dev/null; then
                   echo "::error::GitHub Release $TAG returned invalid release metadata."
+                  exit 1
+                fi
+                if [ -n "$tag_release_id" ] && [ "$release_id" != "$tag_release_id" ]; then
+                  echo "::error::GitHub Release $TAG differs from the tag lookup."
                   exit 1
                 fi
                 if [ "$release_is_draft" = "false" ]; then
@@ -713,21 +863,13 @@ jobs:
               --argjson draft "$1" --argjson prerelease "$IS_PRERELEASE" \
               --arg names "$RELEASE_ASSET_NAMES" \
               '.id == $id and .tag_name == $tag and .draft == $draft and
-               ($draft or .prerelease == $prerelease) and (.assets | type == "array") and
+               ($draft or .prerelease == $prerelease) and
+               (.assets | type == "array" and all(.[]; (.name | type == "string" and length > 0))) and
                (.assets as $assets | all($names | split("|")[];
                  . as $name | any($assets[];
                    .name == $name and .state == "uploaded" and
                    (.size | type == "number" and . > 0))))' \
               "$RELEASE_RESPONSE" > /dev/null
-          }
-          reject_unselected_distribution_assets() {
-            local unselected_names="$ZIP_PREFIX-linux-x86_64.zip"
-            if ! jq -e --arg names "$unselected_names" \
-              '.assets as $assets | all($names | split("|")[]; . as $name | all($assets[]; .name != $name))' \
-              "$RELEASE_RESPONSE" > /dev/null; then
-              echo "::error::Draft GitHub Release contains a ZIP for an unselected Tauri target."
-              exit 1
-            fi
           }
           inspect_release_state
 
@@ -736,7 +878,13 @@ jobs:
               echo "::error::Git tag $TAG must exist before creating a GitHub Release."
               exit 1
             fi
-            gh api --silent "/repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG"
+            tag_oid="$(git rev-parse --verify "refs/tags/$TAG")"
+            if ! github_release_read --path "/git/ref/tags/$TAG" |
+              jq -e --arg ref "refs/tags/$TAG" --arg sha "$tag_oid" \
+                '.ref == $ref and .object.sha == $sha' > /dev/null; then
+              echo "::error::Could not confirm the remote Git tag $TAG."
+              exit 1
+            fi
             # Retain the created draft identity; it may not appear in the listing yet.
             gh api --method POST "/repos/$GITHUB_REPOSITORY/releases" \
               -f tag_name="$TAG" -f name="$TAG" \
@@ -760,9 +908,8 @@ jobs:
             exit 0
           fi
 
-          reject_unselected_distribution_assets
           artifact_dir="$RUNNER_TEMP/release-assets"
-          for platform in windows-x64 windows-arm64 macos-arm64; do
+          for platform in linux-x86_64 windows-x64 windows-arm64 macos-arm64; do
             asset_name="$ZIP_PREFIX-$platform.zip"
             if [ "$(jq -r --arg name "$asset_name" \
               'any(.assets[]; .name == $name and .state == "uploaded" and
@@ -784,8 +931,7 @@ jobs:
             fi
           done
 
-          gh api "/repos/$GITHUB_REPOSITORY/releases/$release_id" > "$RELEASE_RESPONSE"
-          reject_unselected_distribution_assets
+          github_release_read --path "/releases/$release_id" > "$RELEASE_RESPONSE"
           if ! verify_release_assets true; then
             echo "::error::Draft GitHub Release $TAG is not ready for publication."
             exit 1
@@ -798,7 +944,7 @@ jobs:
             -F prerelease="$IS_PRERELEASE" \
             -f make_latest=false
 
-          gh api "/repos/$GITHUB_REPOSITORY/releases/$release_id" > "$RELEASE_RESPONSE"
+          github_release_read --path "/releases/$release_id" > "$RELEASE_RESPONSE"
           if ! verify_release_assets false; then
             echo "::error::GitHub Release $TAG is not published with all required Tauri ZIPs."
             exit 1
