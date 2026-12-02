@@ -9,15 +9,19 @@ import os
 import platform
 import re
 import shutil
+import signal
 
 # Release commands use argument lists, never a shell.
 import subprocess  # nosec B404
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import tomllib
 import zipfile
+from contextlib import contextmanager, nullcontext
+from http.client import HTTPException
 from pathlib import Path
 from urllib import error, parse, request
 
@@ -651,27 +655,112 @@ def update_versions(git, tree, policy, version, revision):
     return git.patch_tree(tree, changes)
 
 
+GITHUB_REQUEST_TIMEOUT = 30
+GITHUB_READ_ATTEMPTS = 3
+GITHUB_READ_FAILURE_LIMIT = 12
+GITHUB_TEMPORARY_STATUSES = {502, 503, 504}
+
+
 class GitHubTemporaryError(PreparationError):
     """A gateway failure or network timeout."""
 
 
-class GitHub:
-    ASSOCIATION_BATCH_SIZE = 50
-    ASSOCIATION_SMALL_BATCH_SIZE = 10
-    ASSOCIATION_PAGE_SIZE = 100
-    ASSOCIATION_SMALL_PAGE_SIZE = 25
-    ASSOCIATION_FAILURE_LIMIT = 12
-    ASSOCIATION_RECOVERY_LIMIT = 100
+class GitHubReadBudget:
+    def __init__(self):
+        self.deadline = None
+        self.failures = 0
+
+    def record_failure(self, started):
+        if self.deadline is None:
+            delays = sum(range(1, GITHUB_READ_ATTEMPTS))
+            self.deadline = (
+                started + GITHUB_REQUEST_TIMEOUT * GITHUB_READ_ATTEMPTS + delays
+            )
+        self.failures += 1
+
+    def timeout_at(self, now):
+        if self.deadline is None:
+            return GITHUB_REQUEST_TIMEOUT
+        return min(GITHUB_REQUEST_TIMEOUT, self.deadline - now)
+
+
+class GitHubRedirect(request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        old = parse.urlsplit(req.full_url)
+        new = parse.urlsplit(newurl)
+        require(
+            new.scheme == "https"
+            and new.hostname == old.hostname
+            and (new.port or 443) == (old.port or 443)
+            and new.username is None
+            and new.password is None,
+            "GitHub API redirect changed the HTTPS origin",
+        )
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def github_open(req, *, timeout):
+    # Keep authentication for same-origin repository renames only.
+    return request.build_opener(GitHubRedirect()).open(req, timeout=timeout)
+
+
+def github_read_failure(operation, exc, attempt):
+    print(
+        f"::warning::{operation}: {exc} (attempt {attempt}/{GITHUB_READ_ATTEMPTS})",
+        file=sys.stderr,
+        flush=True,
+    )
+
+
+def github_read_recovered(operation, attempt):
+    print(
+        f"{operation}: GitHub API responded on attempt "
+        f"{attempt}/{GITHUB_READ_ATTEMPTS}",
+        file=sys.stderr,
+        flush=True,
+    )
+
+
+def github_read_timeout(_signum, _frame):
+    raise TimeoutError
+
+
+@contextmanager
+def github_request_timeout(seconds):
+    # API reads in Actions run on the main thread on Linux. Bound the entire
+    # attempt, including a server that sends data before each socket timeout.
+    if (
+        not hasattr(signal, "setitimer")
+        or threading.current_thread() is not threading.main_thread()
+    ):
+        yield
+        return
+    previous = signal.signal(signal.SIGALRM, github_read_timeout)
+    try:
+        signal.setitimer(signal.ITIMER_REAL, seconds)
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+
+
+class GitHubAPI:
+    API_VERSION = "2022-11-28"
 
     def __init__(self, repository=None):
         self.repository = repository or os.environ["GITHUB_REPOSITORY"]
         self.root = os.environ.get("GITHUB_API_URL", "https://api.github.com")
-        self.association_batch_size = self.ASSOCIATION_BATCH_SIZE
-        self.association_page_size = self.ASSOCIATION_PAGE_SIZE
-        self.association_failures = 0
-        self.association_recovery_requests = 0
 
-    def api(self, path, method="GET", payload=None, missing=False, raw=False):
+    def api(
+        self,
+        path,
+        method="GET",
+        payload=None,
+        missing=False,
+        raw=False,
+        *,
+        budget=None,
+    ):
         url = (
             os.environ.get("GITHUB_GRAPHQL_URL", self.root + path)
             if path == "/graphql"
@@ -688,55 +777,145 @@ class GitHub:
         headers = {
             "Authorization": f"Bearer {os.environ['GH_TOKEN']}",
             "Accept": "application/vnd.github+json",
-            "X-GitHub-Api-Version": "2026-03-10",
+            "X-GitHub-Api-Version": self.API_VERSION,
             "Content-Type": "application/json",
         }
         data = canonical(payload) if payload is not None else None
         req = request.Request(url, headers=headers, data=data, method=method)
+        if method != "GET":
+            return self._request(req, path, missing, raw, False, GITHUB_REQUEST_TIMEOUT)
+
+        paged = budget is not None
+        budget = budget or GitHubReadBudget()
+        operation = f"GitHub REST GET {path}"
+        exhausted = f"{operation}: retry budget exhausted"
+        for attempt in range(1, GITHUB_READ_ATTEMPTS + 1):
+            started = time.monotonic()
+            timeout = budget.timeout_at(started)
+            require(timeout > 0, exhausted)
+            try:
+                value = self._request(req, path, missing, raw, paged, timeout)
+            except GitHubTemporaryError as exc:
+                github_read_failure(operation, exc, attempt)
+                budget.record_failure(started)
+                if (
+                    attempt == GITHUB_READ_ATTEMPTS
+                    or budget.failures >= GITHUB_READ_FAILURE_LIMIT
+                    or budget.timeout_at(time.monotonic() + attempt) <= 0
+                ):
+                    raise PreparationError(exhausted) from None
+                time.sleep(attempt)
+            else:
+                if attempt > 1:
+                    github_read_recovered(operation, attempt)
+                return value
+
+    def _request(self, req, path, missing, raw, paged, timeout):
+        deadline = (
+            github_request_timeout(timeout)
+            if req.method == "GET" or path == "/graphql"
+            else nullcontext()
+        )
         try:
-            # The configured GitHub API URL is validated as HTTPS above.
-            with request.urlopen(req, timeout=30) as response:  # nosec B310
+            with deadline, github_open(req, timeout=timeout) as response:
+                if req.method == "GET":
+                    require(
+                        response.status == 200,
+                        f"Unexpected GitHub HTTP {response.status} for {path}",
+                    )
                 body = response.read()
+                has_next = paged and bool(
+                    re.search(
+                        r';\s*rel="next"(?:\s*[,;]|\s*$)',
+                        response.headers.get("Link", ""),
+                    )
+                )
         except error.HTTPError as exc:
             exc.close()
             if missing and exc.code == 404:
                 return None
-            if exc.code in {502, 503, 504}:
-                raise GitHubTemporaryError(
-                    f"GitHub API {method} {path}: HTTP {exc.code}"
-                ) from None
+            if exc.code in GITHUB_TEMPORARY_STATUSES:
+                raise GitHubTemporaryError(f"HTTP {exc.code}") from None
             raise PreparationError(
-                f"GitHub API {method} {path}: HTTP {exc.code}; "
+                f"GitHub API {req.method} {path}: HTTP {exc.code}; "
                 "check token and permissions"
             ) from None
         except error.URLError as exc:
             if isinstance(exc.reason, TimeoutError):
-                raise GitHubTemporaryError("GitHub API communication timeout") from None
+                raise GitHubTemporaryError("communication timeout") from None
             raise PreparationError(
                 f"GitHub API unavailable: {type(exc.reason).__name__}"
             ) from None
         except TimeoutError:
-            raise GitHubTemporaryError("GitHub API communication timeout") from None
+            raise GitHubTemporaryError("communication timeout") from None
+        except HTTPException:
+            raise PreparationError(f"Invalid GitHub HTTP response for {path}") from None
         if raw:
             return body.decode()
-        if not body:
-            return None
-        return json.loads(body)
+        if req.method != "GET":
+            return json.loads(body) if body else None
+
+        try:
+            value = json.loads(body)
+        except ValueError:
+            raise PreparationError(f"Invalid GitHub JSON for {path}") from None
+        require(isinstance(value, (dict, list)), f"Invalid GitHub response for {path}")
+        return (value, has_next) if paged else value
 
     def repo(self, path="", **kwargs):
         return self.api(f"/repos/{self.repository}{path}", **kwargs)
 
     def pages(self, path, key=None):
         result = []
+        # Resume the failed page while sharing this listing's recovery budget.
+        budget = GitHubReadBudget()
+        separator = "&" if "?" in path else "?"
         for page in range(1, 1001):
-            value = self.repo(
-                f"{path}{'&' if '?' in path else '?'}per_page=100&page={page}"
+            value, has_next = self.repo(
+                f"{path}{separator}per_page=100&page={page}", budget=budget
             )
-            rows = value[key] if key else value
-            result.extend(rows)
-            if len(rows) < 100:
+            if key is not None:
+                require(isinstance(value, dict), f"Invalid GitHub page for {path}")
+                value = value.get(key)
+            require(
+                isinstance(value, list) and all(isinstance(row, dict) for row in value),
+                f"Invalid GitHub pagination response for {path}, page {page}",
+            )
+            result.extend(value)
+            if not has_next:
                 return result
         raise PreparationError("GitHub pagination exceeded 1000 pages")
+
+    def read_json(self, path, *, paginate=False, missing=False):
+        require(
+            path.startswith("/"), "GitHub API read requires a repository-relative path"
+        )
+        if paginate:
+            return self.pages(path)
+        value = self.repo(path, missing=missing)
+        require(
+            isinstance(value, dict) or (missing and value is None),
+            f"Invalid GitHub object for {path}",
+        )
+        return value
+
+
+class GitHub(GitHubAPI):
+    API_VERSION = "2026-03-10"
+
+    ASSOCIATION_BATCH_SIZE = 50
+    ASSOCIATION_SMALL_BATCH_SIZE = 10
+    ASSOCIATION_PAGE_SIZE = 100
+    ASSOCIATION_SMALL_PAGE_SIZE = 25
+    ASSOCIATION_FAILURE_LIMIT = GITHUB_READ_FAILURE_LIMIT
+    ASSOCIATION_RECOVERY_LIMIT = 100
+
+    def __init__(self, repository=None):
+        super().__init__(repository)
+        self.association_batch_size = self.ASSOCIATION_BATCH_SIZE
+        self.association_page_size = self.ASSOCIATION_PAGE_SIZE
+        self.association_failures = 0
+        self.association_recovery_requests = 0
 
     def commit_prs(self, commits):
         for _, candidates in self.commit_associations(commits):
@@ -796,25 +975,23 @@ class GitHub:
         recovering = False
         while start < len(remaining):
             chunk = dict(remaining[start : start + self.association_batch_size])
+            operation = (
+                f"GitHub commit association lookup ({len(chunk)} commits, "
+                f"page size {self.association_page_size})"
+            )
             try:
                 repository = self._association_repository(chunk)
             except GitHubTemporaryError as exc:
                 recovering = True
                 self.association_failures += 1
-                print(
-                    f"{exc} during commit association lookup "
-                    f"(attempt {attempt}/3, {len(chunk)} commits, "
-                    f"page size {self.association_page_size})",
-                    file=sys.stderr,
-                    flush=True,
-                )
+                github_read_failure(operation, exc, attempt)
                 # The limit covers all batches, pages and recalculations.
                 if self.association_failures >= self.ASSOCIATION_FAILURE_LIMIT:
                     raise PreparationError(
                         "GitHub commit association retry budget exhausted "
                         f"after {self.association_failures} temporary failures"
                     ) from None
-                if attempt < 3:
+                if attempt < GITHUB_READ_ATTEMPTS:
                     time.sleep(attempt)
                     attempt += 1
                     continue
@@ -841,13 +1018,7 @@ class GitHub:
                 attempt = 1
                 continue
             if recovering:
-                print(
-                    f"GitHub commit association API responded on attempt {attempt}/3 "
-                    f"for {len(chunk)} commits "
-                    f"(page size {self.association_page_size})",
-                    file=sys.stderr,
-                    flush=True,
-                )
+                github_read_recovered(operation, attempt)
             for alias, (sha, cursor) in chunk.items():
                 yield alias, sha, cursor, repository.get(alias)
             start += len(chunk)
@@ -2751,6 +2922,18 @@ def tauri_tag_receipt(git, row, prefix="refs/tags/"):
     }
 
 
+def tauri_releases(gh):
+    releases = gh.pages("/releases")
+    require(
+        all(
+            isinstance(release.get("tag_name"), str) and release["tag_name"]
+            for release in releases
+        ),
+        "Invalid GitHub Release in Tauri release lookup",
+    )
+    return releases
+
+
 def tauri_release_state(receipt, releases):
     tag = receipt["tag"]
     matches = [release for release in releases if release.get("tag_name") == tag]
@@ -2893,15 +3076,23 @@ def tauri_verified_recovery(git, gh, receipt, receipts, positions, releases):
 def tauri_original_run(gh, receipt):
     run_id = receipt["run"]
     run = gh.repo(f"/actions/runs/{run_id}", missing=True)
-    if run and (
-        run["id"] == int(run_id)
-        and run["head_sha"] == receipt["head"]
-        and run["head_branch"] == "main"
-        and run["path"] == TAURI_WORKFLOW
-        and run["event"] in {"push", "workflow_dispatch"}
-    ):
-        return run
-    return None
+    if run is None:
+        return None
+    require(
+        isinstance(run, dict)
+        and run.get("id") == int(run_id)
+        and run.get("head_sha") == receipt["head"]
+        and run.get("head_branch") == "main"
+        and run.get("path") == TAURI_WORKFLOW
+        and run.get("event") in {"push", "workflow_dispatch"}
+        and isinstance(run.get("status"), str)
+        and "conclusion" in run
+        and (run["conclusion"] is None or isinstance(run["conclusion"], str))
+        and type(run.get("run_attempt")) is int
+        and run["run_attempt"] > 0,
+        f"Invalid GitHub Actions run {run_id} for Tauri release {receipt['tag']}",
+    )
+    return run
 
 
 def tauri_confirmed_runner_failure(gh, receipt):
@@ -2951,7 +3142,7 @@ def tauri_retry(gh, receipt, recovery_tag):
     except (PreparationError, KeyError, ValueError, TypeError):
         # Missing or ambiguous evidence leaves recovery to the maintainer.
         return False
-    if recovery_tag(gh.pages("/releases")):
+    if recovery_tag(tauri_releases(gh)):
         return False
     try:
         # Reserve before POST so a lost response cannot cause a second attempt.
@@ -2962,7 +3153,7 @@ def tauri_retry(gh, receipt, recovery_tag):
         })
     except (PreparationError, KeyError, ValueError, TypeError):
         return False
-    releases = gh.pages("/releases")
+    releases = tauri_releases(gh)
     if tauri_release_state(receipt, releases)[2] or recovery_tag(releases):
         return False
     current = tauri_original_run(gh, receipt)
@@ -2989,12 +3180,25 @@ def tauri_alert(gh, receipt, state, missing, run):
     fingerprint = hashlib.sha256(canonical([tag, state, sorted(missing)])).hexdigest()
     marker = f"<!-- repo-template:tauri-release-alert:{fingerprint} -->"
     creator = parse.quote(RELEASE_ALERT_BOT, safe="")
-    if any(
-        issue.get("user", {}).get("login") == RELEASE_ALERT_BOT
-        and marker in (issue.get("body") or "").splitlines()
-        for issue in gh.pages(f"/issues?state=all&creator={creator}")
-    ):
-        return
+    for issue in gh.pages(f"/issues?state=all&creator={creator}"):
+        if issue.get("pull_request") is not None:
+            continue
+        author, body = issue["user"], issue["body"]
+        require(
+            (
+                author is None
+                or isinstance(author, dict)
+                and isinstance(author.get("login"), str)
+            )
+            and (body is None or isinstance(body, str)),
+            "Invalid GitHub Issue in Tauri release alert lookup",
+        )
+        if (
+            author
+            and author["login"] == RELEASE_ALERT_BOT
+            and marker in (body or "").splitlines()
+        ):
+            return
     server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
     url = f"{server}/{gh.repository}/actions/runs/{run_id}"
     missing_list = "\n".join(f"- `{name}`" for name in missing) or "- None"
@@ -3013,7 +3217,7 @@ def monitor_tauri_releases(git, gh, now):
     annotations = tauri_tag_annotations(git)
     if not annotations:
         return
-    releases = gh.pages("/releases")
+    releases = tauri_releases(gh)
     failed = False
     receipts = []
     for annotation in annotations:
@@ -3076,7 +3280,7 @@ def monitor_tauri_release(git, gh, receipt, receipts, main_positions, releases, 
     run = tauri_original_run(gh, receipt)
     if not tauri_release_due(run, age):
         return
-    releases = gh.pages("/releases")
+    releases = tauri_releases(gh)
     state, missing, published = tauri_release_state(receipt, releases)
     if state == "complete":
         return
@@ -3110,6 +3314,7 @@ def main():
             "rust-build",
             "create",
             "notes",
+            "read-api",
             "tauri-monitor",
         ],
     )
@@ -3117,7 +3322,22 @@ def main():
     parser.add_argument("--image-tag")
     parser.add_argument("--verify-target-sha", action="store_true")
     parser.add_argument("--draft-response", type=Path)
+    parser.add_argument("--path")
+    read_mode = parser.add_mutually_exclusive_group()
+    read_mode.add_argument("--paginate", action="store_true")
+    read_mode.add_argument("--missing", action="store_true")
     args = parser.parse_args()
+    if args.action == "read-api":
+        if args.path is None:
+            parser.error("read-api requires --path")
+        print(
+            json.dumps(
+                GitHubAPI().read_json(
+                    args.path, paginate=args.paginate, missing=args.missing
+                )
+            )
+        )
+        return
     git = Git(args.root)
     if args.action == "checkout-numbered":
         require(
