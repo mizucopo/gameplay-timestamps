@@ -1,7 +1,8 @@
-_commit: cd8fa09
+_commit: f302345
 _src_path: git@github.com:mizucopo/repo-template.git
 author_email: mizu.copo@gmail.com
 author_name: みず
+dependabot_root_npm_group_exclude_patterns: []
 homebrew_tap_repository: mizucopo/homebrew-tap
 homebrew_tap_workflow: update-casks.yml
 node_version: '24'
@@ -18,6 +19,7 @@ rust_quality_unittest: true
 rust_version: stable
 tauri_distribution_licenses: []
 tauri_distribution_smoke: false
+tauri_distribution_smoke_script: ''
 tauri_identifier: dev.mizu.gameplay-timestamps
 tauri_package_name: gameplay-timestamps-desktop
 tauri_product_name: Gameplay Timestamps
