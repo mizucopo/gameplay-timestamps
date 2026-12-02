@@ -1,7 +1,6 @@
 //! Recheck the tracker's proposed starts after loading observations. Its overview
 //! sees reduced panels and can mistake a speaker's name and scenery for a HUD.
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 
 use anyhow::Result;
 use image::{DynamicImage, ImageFormat, Rgb, RgbImage, codecs::jpeg::JpegEncoder};
@@ -9,7 +8,7 @@ use serde::Deserialize;
 
 use super::{compact, valid_name};
 use crate::analyze::{Analyzer, Event, save};
-use crate::media::Frame;
+use crate::media::{Frame, VideoSource};
 use crate::speech::frames::sample;
 
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
@@ -482,7 +481,7 @@ pub(super) fn recorded_boundary(event: &Event) -> bool {
 }
 
 fn restart_since(
-    video: &Path,
+    video: VideoSource<'_>,
     previous: u64,
     start: u64,
     analyzer: &Analyzer<'_>,
@@ -622,7 +621,7 @@ fn confirm(
     event: &mut Event,
     name: &str,
     analyzer: &Analyzer<'_>,
-    video: &Path,
+    video: VideoSource<'_>,
     previous: &mut Option<u64>,
     breaks: &BTreeSet<u64>,
     history: &mut BTreeMap<u64, HistoryScreen>,
@@ -777,7 +776,7 @@ fn confirm(
 pub(super) fn verify(
     events: &mut Vec<Event>,
     analyzer: &Analyzer<'_>,
-    video: &Path,
+    video: VideoSource<'_>,
     breaks: &BTreeSet<u64>,
 ) {
     let mut last = BTreeMap::new();

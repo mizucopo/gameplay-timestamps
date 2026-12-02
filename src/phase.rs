@@ -11,7 +11,7 @@ use image::{DynamicImage, ImageFormat};
 use crate::{
     analyze::{Analyzer, Event, save},
     evidence::timed_lines,
-    media::Frame,
+    media::{Frame, VideoSource},
     notice::{read_group, recognize},
     ocr,
     speech::frames::sample,
@@ -241,7 +241,7 @@ fn read(frame: &Frame, command: Option<&Path>) -> Result<Option<Reading>> {
 pub(crate) fn supplement(
     events: &mut Vec<Event>,
     analyzer: &Analyzer<'_>,
-    video: &Path,
+    video: VideoSource<'_>,
     step: u32,
     candidates: Candidates,
 ) -> Result<bool> {

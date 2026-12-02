@@ -2,11 +2,12 @@
 mod card;
 mod load;
 
-use std::{collections::BTreeSet, path::Path, sync::LazyLock};
+use std::{collections::BTreeSet, sync::LazyLock};
 
 use anyhow::Result;
 use regex::Regex;
 
+use crate::media::VideoSource;
 use crate::{
     analyze::{Analyzer, Event},
     dictionary::Dictionary,
@@ -145,7 +146,7 @@ pub(crate) fn loaded_play(event: &Event) -> bool {
 pub(crate) fn supplement(
     events: &mut Vec<Event>,
     analyzer: &Analyzer<'_>,
-    video: &Path,
+    video: VideoSource<'_>,
     step: u32,
     candidates: &BTreeSet<u64>,
     dictionary: &Dictionary,

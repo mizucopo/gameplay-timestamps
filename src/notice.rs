@@ -14,7 +14,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     analyze::{Analyzer, Event, Scan, japanese, save},
-    media::{self, Frame},
+    media::{self, Frame, VideoSource},
     ocr, speech,
 };
 
@@ -440,7 +440,7 @@ fn merge(events: &mut Vec<Event>, mut notices: Vec<(Card, Event)>) {
 
 pub fn supplement(
     a: &Analyzer<'_>,
-    video: &Path,
+    video: VideoSource<'_>,
     step: u32,
     scan: &mut Scan,
     drops: &mut crate::item::Drops,
@@ -632,7 +632,7 @@ if any(b > 150 and b > r + 60 for r, g, b in zip(pixels[::3], pixels[1::3], pixe
         };
         let (_, coverage) = supplement(
             &analyzer,
-            &video,
+            VideoSource::from_path(&video),
             1,
             &mut scan,
             &mut crate::item::Drops::default(),
@@ -670,7 +670,7 @@ print("クエスト完了\n北の渡し")
         scan.events.truncate(2);
         let (_, coverage) = supplement(
             &analyzer,
-            &video,
+            VideoSource::from_path(&video),
             1,
             &mut scan,
             &mut crate::item::Drops::default(),

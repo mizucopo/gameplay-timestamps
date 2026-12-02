@@ -23,9 +23,6 @@ export class ThumbnailPanel {
   private readonly thumbnailsTab = element("show-thumbnails", HTMLButtonElement);
   private readonly markers = element("timestamps-panel", HTMLElement);
   private readonly panel = element("thumbnail-panel", HTMLElement);
-  private readonly settings = element("thumbnail-settings", HTMLDetailsElement);
-  private readonly key = element("thumbnail-key", HTMLInputElement);
-  private readonly keyApply = element("thumbnail-key-apply", HTMLButtonElement);
   private readonly recommend = element("recommend-thumbnail", HTMLButtonElement);
   private readonly manual = element("manual-thumbnail", HTMLButtonElement);
   private readonly status = element("thumbnail-status", HTMLElement);
@@ -46,10 +43,6 @@ export class ThumbnailPanel {
   constructor(private readonly editor: ThumbnailEditor) {
     this.markersTab.addEventListener("click", () => this.show(false));
     this.thumbnailsTab.addEventListener("click", () => this.show(true));
-    element("thumbnail-key-form", HTMLFormElement).addEventListener("submit", (event) => {
-      event.preventDefault();
-      void this.configure();
-    });
     this.recommend.addEventListener("click", () => void this.generate(false));
     this.manual.addEventListener("click", () => void this.generate(true));
     this.previous.addEventListener("click", () => this.select(this.selected - 1));
@@ -74,8 +67,6 @@ export class ThumbnailPanel {
   }
 
   update(loaded: boolean, busy: boolean): void {
-    this.key.disabled = busy;
-    this.keyApply.disabled = busy;
     this.recommend.disabled = !loaded || busy || !this.exhaustionNotice.hidden;
     this.recommend.textContent = this.previews.length ? "別の場面で作り直す" : "おすすめから作成";
     this.manual.disabled = !loaded || busy;
@@ -107,24 +98,6 @@ export class ThumbnailPanel {
       this.previous.disabled = index === 0;
       this.next.disabled = index + 1 === this.previews.length;
       this.drafts.hidden = false;
-    }
-  }
-
-  private async configure(): Promise<void> {
-    if (!this.editor.begin()) {
-      return;
-    }
-    const key = this.key.value;
-    this.key.value = "";
-    try {
-      await invoke("configure_thumbnail", { key });
-      this.settings.open = false;
-      this.settings.querySelector("summary")?.focus();
-      this.notice("Gemini API キーを設定しました");
-    } catch (error) {
-      this.notice(errorMessage(error), true);
-    } finally {
-      this.editor.end();
     }
   }
 

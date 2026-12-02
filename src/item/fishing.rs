@@ -12,7 +12,7 @@ use regex::Regex;
 use crate::{
     analyze::{Analyzer, Event, save},
     evidence::timed_lines,
-    media::Frame,
+    media::{Frame, VideoSource},
     notice::supplemental_ocr,
     ocr,
     scene::Signal,
@@ -393,7 +393,7 @@ fn sticker(
     name: String,
     receipts: &mut Vec<(u64, String)>,
     a: &Analyzer<'_>,
-    video: &Path,
+    video: VideoSource<'_>,
     warned: &mut bool,
 ) -> Result<()> {
     let frames = sample(
@@ -471,7 +471,7 @@ fn sticker(
 pub(super) fn supplement(
     events: &mut Vec<Event>,
     a: &Analyzer<'_>,
-    video: &Path,
+    video: VideoSource<'_>,
     candidates: &Candidates,
 ) -> Result<()> {
     if !a.use_ocr {

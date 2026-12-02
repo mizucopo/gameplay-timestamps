@@ -14,7 +14,7 @@ use super::{card_number, chapter_heading, normalized_number};
 use crate::{
     analyze::{Analyzer, Event, save},
     evidence::timed_lines,
-    media::Frame,
+    media::{Frame, VideoSource},
     notice::recognize,
     ocr,
     speech::frames::sample,
@@ -213,7 +213,7 @@ fn inspect(frame: &Frame, image: &image::DynamicImage, command: Option<&Path>) -
 }
 
 fn read_seconds(
-    video: &Path,
+    video: VideoSource<'_>,
     seconds: &BTreeSet<u64>,
     command: Option<&Path>,
     screens: &mut BTreeMap<u64, Screen>,
@@ -314,7 +314,7 @@ fn merge(events: &mut Vec<Event>, first: u64, last: u64, number: &str, new: Even
 pub(super) fn supplement(
     events: &mut Vec<Event>,
     analyzer: &Analyzer<'_>,
-    video: &Path,
+    video: VideoSource<'_>,
     step: u32,
     candidates: &BTreeSet<u64>,
 ) -> Result<bool> {

@@ -1,4 +1,5 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
 import { element, errorMessage } from "./lib/dom.js";
@@ -30,6 +31,7 @@ const analyze = element("analyze", HTMLButtonElement);
 const openVideo = element("open-video", HTMLButtonElement);
 const openSession = element("open-session", HTMLButtonElement);
 const saveSession = element("save-session", HTMLButtonElement);
+const openSettings = element("open-settings", HTMLButtonElement);
 const status = element("status", HTMLElement);
 const play = element("play", HTMLButtonElement);
 const backward = element("step-back", HTMLButtonElement);
@@ -98,6 +100,27 @@ function notice(message: string, error = false): void {
   status.textContent = message;
   status.classList.toggle("error", error);
   status.title = message;
+}
+
+function restoreEditor(): void {
+  document.body.inert = false;
+  delete document.body.dataset.settingsOpen;
+  openSettings.focus();
+}
+
+async function showSettings(): Promise<void> {
+  if (document.body.inert) {
+    return;
+  }
+  closeMenu();
+  document.body.inert = true;
+  document.body.dataset.settingsOpen = "";
+  try {
+    await invoke("open_settings");
+  } catch (error) {
+    restoreEditor();
+    notice(errorMessage(error), true);
+  }
 }
 
 function duration(): number {
@@ -298,6 +321,8 @@ async function findGame(): Promise<void> {
   if (!query || busy || discard.open || gameChoice.open) {
     return;
   }
+  // Game lookup can open a follow-up dialog that needs the editor's focus.
+  openSettings.disabled = true;
   begin("ゲーム名の候補を探しています…");
   let result: GameLookup;
   try {
@@ -307,6 +332,7 @@ async function findGame(): Promise<void> {
     return;
   } finally {
     end();
+    openSettings.disabled = false;
   }
 
   broadGameQuery = result.status === "refine" ? query : null;
@@ -683,7 +709,7 @@ function showWaveform(values: number[]): void {
   }
   const height = waveform.height;
   context.clearRect(0, 0, waveform.width, height);
-  context.strokeStyle = "#69dbcc";
+  context.strokeStyle = getComputedStyle(waveform).getPropertyValue("--teal").trim();
   context.beginPath();
   for (const [index, peak] of values.entries()) {
     const x = ((index + 0.5) * waveform.width) / values.length;
@@ -780,7 +806,7 @@ function editField(event: KeyboardEvent, field: HTMLInputElement): void {
 }
 
 function handleShortcut(event: KeyboardEvent): void {
-  if (discard.open || gameChoice.open || event.defaultPrevented) {
+  if (document.body.inert || discard.open || gameChoice.open || event.defaultPrevented) {
     return;
   }
   if (!menu.hidden) {
@@ -856,6 +882,9 @@ function handleShortcut(event: KeyboardEvent): void {
 }
 
 openVideo.addEventListener("click", () => void chooseVideo());
+void listen("settings-closed", restoreEditor)
+  .then(() => openSettings.addEventListener("click", () => void showSettings()))
+  .catch((error: unknown) => notice(errorMessage(error), true));
 openSession.addEventListener("click", () => {
   openSession.closest("details")?.removeAttribute("open");
   void chooseSession();
@@ -965,6 +994,10 @@ document.addEventListener("pointerdown", (event) => {
 document.addEventListener("keydown", handleShortcut);
 void getCurrentWindow()
   .onCloseRequested(async (event) => {
+    if (document.body.inert) {
+      event.preventDefault();
+      return;
+    }
     if (!(await confirmDiscard())) {
       event.preventDefault();
     }

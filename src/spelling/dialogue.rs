@@ -1,5 +1,6 @@
 //! Ground the roles in a line of dialogue in its speaker label and actual words.
 use super::*;
+use crate::media::VideoSource;
 
 // A repeated sentence ending after different predicates is not a personal
 // name. Keep true vocatives such as 「ありがとう、ミラ！」 distinct.
@@ -141,7 +142,12 @@ fn direct_call<'a>(
     matches.next().is_none().then_some((name, second, reason))
 }
 
-fn correct_inverted(e: &mut Event, a: &Analyzer<'_>, video: &Path, boundary: u64) -> Result<()> {
+fn correct_inverted(
+    e: &mut Event,
+    a: &Analyzer<'_>,
+    video: VideoSource<'_>,
+    boundary: u64,
+) -> Result<()> {
     let Some((speaker, ending, quote)) = inverted(e) else {
         return Ok(());
     };
@@ -224,7 +230,7 @@ fn conversation_pair<'a>(
 pub(super) fn verify(
     e: &mut Event,
     a: &Analyzer<'_>,
-    video: &Path,
+    video: VideoSource<'_>,
     previous: u64,
     next: u64,
 ) -> Result<()> {

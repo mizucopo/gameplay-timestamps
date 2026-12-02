@@ -1,9 +1,10 @@
 //! Verify the two parts of a meeting-and-collection heading independently.
-use std::{collections::BTreeSet, path::Path, sync::LazyLock};
+use std::{collections::BTreeSet, sync::LazyLock};
 
 use anyhow::Result;
 use regex::Regex;
 
+use crate::media::VideoSource;
 use crate::{
     analyze::{Analyzer, Event},
     editor,
@@ -228,7 +229,11 @@ fn other_label<'a>(mut lines: impl Iterator<Item = &'a str>, name: &str) -> Opti
         .then_some(label)
 }
 
-pub(crate) fn qualify(events: &mut Vec<Event>, a: &Analyzer<'_>, video: &Path) -> Result<()> {
+pub(crate) fn qualify(
+    events: &mut Vec<Event>,
+    a: &Analyzer<'_>,
+    video: VideoSource<'_>,
+) -> Result<()> {
     // A speaker label can appear before the lettering of the first line finishes.
     let cuts: BTreeSet<_> = events.iter().map(|e| e.seen).collect();
     qualify_with(events, |e, name| {

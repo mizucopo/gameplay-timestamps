@@ -5,13 +5,19 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use anyhow::{Context, Result, ensure};
-use gameplay_timestamps::review::{self, Detection, ReviewRow, video};
+use gameplay_timestamps::review::{
+    self, Detection, ReviewRow,
+    video::{self, VideoTools},
+};
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Manager};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_dialog::{DialogExt, FileDialogBuilder};
 
-use crate::thumbnail::{self, Thumbnails};
+use crate::{
+    settings::Settings,
+    thumbnail::{self, Thumbnails},
+};
 
 const VIDEO_EXTENSIONS: &[&str] = &["mp4", "m4v", "mov", "webm", "mkv"];
 
@@ -22,8 +28,14 @@ struct Recording {
     path: PathBuf,
     origin: f64,
     duration: f64,
-    frames: Mutex<Vec<f64>>,
+    frames: Mutex<FrameTimes>,
     thumbnails: Mutex<Thumbnails>,
+}
+
+#[derive(Default)]
+struct FrameTimes {
+    ffprobe: Option<PathBuf>,
+    times: Vec<f64>,
 }
 
 #[derive(Serialize)]
@@ -106,7 +118,7 @@ impl Editor {
 }
 
 impl Recording {
-    fn open(path: &Path) -> Result<Self> {
+    fn open(path: &Path, tools: &VideoTools) -> Result<Self> {
         let path = path.canonicalize().context("元動画を開けません")?;
         ensure!(
             path.is_file()
@@ -120,7 +132,7 @@ impl Recording {
                     }),
             "対応する動画ファイルを指定してください"
         );
-        let (origin, duration) = video::range(&path)?;
+        let (origin, duration) = tools.range(&path)?;
         Ok(Self {
             path,
             origin,
@@ -130,37 +142,40 @@ impl Recording {
         })
     }
 
-    fn frame_times(&self) -> Result<MutexGuard<'_, Vec<f64>>> {
+    fn frame_times(&self, tools: &VideoTools) -> Result<MutexGuard<'_, FrameTimes>> {
         let mut frames = self
             .frames
             .lock()
             .map_err(|_| anyhow::anyhow!("フレーム時刻を取得できません"))?;
-        if frames.is_empty() {
-            *frames = video::frame_times(&self.path, self.origin, self.duration)?;
+        if frames.times.is_empty() || frames.ffprobe != tools.ffprobe {
+            *frames = FrameTimes {
+                ffprobe: tools.ffprobe.clone(),
+                times: tools.frame_times(&self.path, self.origin, self.duration)?,
+            };
         }
         Ok(frames)
     }
 
-    fn frame_after_step(&self, position: f64, direction: i32) -> Result<f64> {
+    fn frame_after_step(&self, position: f64, direction: i32, tools: &VideoTools) -> Result<f64> {
         ensure!(
             position.is_finite() && matches!(direction, -1 | 1),
             "無効なコマ送り位置です"
         );
-        let frames = self.frame_times()?;
+        let frames = self.frame_times(tools)?;
         Ok(video::stepped_time(
-            &frames,
+            &frames.times,
             position.clamp(0.0, self.duration),
             direction,
         ))
     }
 
-    fn displayed_frame(&self, position: f64) -> Result<f64> {
+    fn displayed_frame(&self, position: f64, tools: &VideoTools) -> Result<f64> {
         ensure!(
             (0.0..=self.duration).contains(&position),
             "動画内の位置を指定してください"
         );
-        let frames = self.frame_times()?;
-        video::displayed_frame_time(&frames, position)
+        let frames = self.frame_times(tools)?;
+        video::displayed_frame_time(&frames.times, position)
             .context("この位置に映像フレームがありません。動画が表示されている位置を選んでください")
     }
 }
@@ -191,13 +206,13 @@ impl Session {
     }
 }
 
-type Response<T> = Result<T, String>;
+pub type Response<T> = Result<T, String>;
 
 fn error_message(error: anyhow::Error) -> String {
     format!("{error:#}")
 }
 
-async fn background<T: Send + 'static>(
+pub async fn background<T: Send + 'static>(
     operation: impl FnOnce() -> Result<T> + Send + 'static,
 ) -> Response<T> {
     tauri::async_runtime::spawn_blocking(operation)
@@ -217,7 +232,8 @@ pub async fn choose_video(app: AppHandle) -> Response<Option<Video>> {
         let Some(selection) = selection else {
             return Ok(None);
         };
-        let recording = Recording::open(&selection.into_path()?)?;
+        let tools = app.state::<Settings>().video_tools()?;
+        let recording = Recording::open(&selection.into_path()?, &tools)?;
         Ok(Some(app.state::<Editor>().set(&app, recording)?))
     })
     .await
@@ -236,7 +252,8 @@ pub async fn choose_session(app: AppHandle) -> Response<Option<OpenedSession>> {
         };
         let source = selection.into_path()?;
         let review: StoredSession = serde_json::from_reader(File::open(&source)?)?;
-        let recording = Recording::open(&review.video)?;
+        let tools = app.state::<Settings>().video_tools()?;
+        let recording = Recording::open(&review.video, &tools)?;
         review.session.validate(recording.duration)?;
         let video = app.state::<Editor>().set(&app, recording)?;
         Ok(Some(OpenedSession {
@@ -296,21 +313,27 @@ pub async fn save_session(app: AppHandle, session: Session) -> Response<bool> {
 }
 
 #[tauri::command]
-pub async fn lookup_game(query: String) -> Response<review::game::Lookup> {
-    background(move || review::game::lookup(&query)).await
+pub async fn lookup_game(app: AppHandle, query: String) -> Response<review::game::Lookup> {
+    background(move || {
+        let (_, model) = app.state::<Settings>().analysis()?;
+        review::game::lookup_with_settings(&query, &model)
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn analyze_video(app: AppHandle, game: String) -> Response<Analysis> {
     background(move || {
         let recording = app.state::<Editor>().get()?;
+        let (tools, model) = app.state::<Settings>().analysis()?;
         let directory = app.path().app_local_data_dir()?.join("analysis");
         fs::create_dir_all(&directory)?;
         let batch = tempfile::Builder::new()
             .prefix("recording-")
             .tempdir_in(directory)?;
         let output = batch.path().join("timestamps");
-        let markers = review::analyze(game.trim(), &recording.path, &output)?;
+        let markers =
+            review::analyze_with_overrides(game.trim(), &recording.path, &output, &tools, &model)?;
         let _ = batch.keep();
         Ok(Analysis { markers, output })
     })
@@ -318,26 +341,33 @@ pub async fn analyze_video(app: AppHandle, game: String) -> Response<Analysis> {
 }
 
 #[tauri::command]
-pub async fn timeline_thumbnails(editor: State<'_, Editor>) -> Response<Vec<Option<String>>> {
-    let recording = editor.get().map_err(error_message)?;
-    background(move || video::thumbnails(&recording.path, recording.duration)).await
+pub async fn timeline_thumbnails(app: AppHandle) -> Response<Vec<Option<String>>> {
+    let recording = app.state::<Editor>().get().map_err(error_message)?;
+    background(move || {
+        let tools = app.state::<Settings>().video_tools()?;
+        tools.thumbnails(&recording.path, recording.duration)
+    })
+    .await
 }
 
 #[tauri::command]
-pub async fn timeline_waveform(editor: State<'_, Editor>) -> Response<Vec<f32>> {
-    let recording = editor.get().map_err(error_message)?;
-    background(move || video::waveform(&recording.path, recording.duration)).await
+pub async fn timeline_waveform(app: AppHandle) -> Response<Vec<f32>> {
+    let recording = app.state::<Editor>().get().map_err(error_message)?;
+    background(move || {
+        let tools = app.state::<Settings>().video_tools()?;
+        tools.waveform(&recording.path, recording.duration)
+    })
+    .await
 }
 
 #[tauri::command]
-pub async fn step_frame(editor: State<'_, Editor>, position: f64, direction: i32) -> Response<f64> {
-    let recording = editor.get().map_err(error_message)?;
-    background(move || recording.frame_after_step(position, direction)).await
-}
-
-#[tauri::command]
-pub fn configure_thumbnail(settings: State<'_, thumbnail::Settings>, key: String) -> Response<()> {
-    settings.set_key(&key).map_err(error_message)
+pub async fn step_frame(app: AppHandle, position: f64, direction: i32) -> Response<f64> {
+    let recording = app.state::<Editor>().get().map_err(error_message)?;
+    background(move || {
+        let tools = app.state::<Settings>().video_tools()?;
+        recording.frame_after_step(position, direction, &tools)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -348,19 +378,20 @@ pub async fn generate_thumbnail(
 ) -> Response<Option<thumbnail::Preview>> {
     let recording = app.state::<Editor>().get().map_err(error_message)?;
     background(move || {
+        let (tools, key) = app.state::<Settings>().thumbnail()?;
         let mut thumbnails = recording
             .thumbnails
             .try_lock()
             .map_err(|_| anyhow::anyhow!("生成処理が終わってから再試行してください"))?;
-        let gemini = app.state::<thumbnail::Settings>().client()?;
+        let gemini = thumbnail::client(key)?;
         match source {
             thumbnail::Source::Recommended => {
-                thumbnails.recommended(&recording.path, recording.duration, &hints, &gemini)
+                thumbnails.recommended(&recording.path, recording.duration, &hints, &tools, &gemini)
             }
             thumbnail::Source::Manual { position } => {
-                let time = recording.displayed_frame(position)?;
+                let time = recording.displayed_frame(position, &tools)?;
                 thumbnails
-                    .manual(&recording.path, time, &hints, &gemini)
+                    .manual(&recording.path, time, &hints, &tools, &gemini)
                     .map(Some)
             }
         }

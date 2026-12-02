@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>設定</title>
+    <link rel="stylesheet" href="/src/styles.css" />
+    <script type="module" src="/src/settings.ts" defer></script>
+  </head>
+  <body class="settings-window">
+    <main class="settings-dialog" aria-label="設定">
+      <div class="settings-body">
+        <fieldset class="settings-section" disabled>
+          <legend>動画ツール</legend>
+          <div class="settings-field">
+            <label for="ffmpeg-path">FFmpeg のパス</label>
+            <div class="settings-file">
+              <input
+                id="ffmpeg-path"
+                type="text"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="自動検出（PATH）"
+                aria-describedby="ffmpeg-path-error"
+              />
+              <button id="browse-ffmpeg" type="button">参照…</button>
+            </div>
+            <p id="ffmpeg-path-error" class="settings-error" role="alert" hidden></p>
+          </div>
+          <div class="settings-field">
+            <label for="ffprobe-path">ffprobe のパス</label>
+            <div class="settings-file">
+              <input
+                id="ffprobe-path"
+                type="text"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="自動検出（PATH）"
+                aria-describedby="ffprobe-path-error"
+              />
+              <button id="browse-ffprobe" type="button">参照…</button>
+            </div>
+            <p id="ffprobe-path-error" class="settings-error" role="alert" hidden></p>
+          </div>
+        </fieldset>
+        <fieldset class="settings-section" disabled>
+          <legend>解析モデル</legend>
+          <div class="settings-field">
+            <label for="analysis-base">接続先 URL</label>
+            <input
+              id="analysis-base"
+              type="url"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="http://127.0.0.1:8000/v1"
+              aria-describedby="analysis-base-error"
+            />
+            <p id="analysis-base-error" class="settings-error" role="alert" hidden></p>
+          </div>
+          <div class="settings-field">
+            <label for="analysis-model">モデル名</label>
+            <input
+              id="analysis-model"
+              type="text"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="未指定（環境変数または自動検出）"
+              aria-describedby="analysis-model-error"
+            />
+            <p id="analysis-model-error" class="settings-error" role="alert" hidden></p>
+          </div>
+          <div class="settings-field">
+            <label for="analysis-key">解析用 API キー</label>
+            <div class="settings-key">
+              <input
+                id="analysis-key"
+                type="password"
+                autocomplete="off"
+                aria-describedby="analysis-key-error"
+              />
+              <button
+                id="clear-analysis-key"
+                class="settings-clear"
+                type="button"
+                aria-label="解析用 API キーの設定を解除"
+              >
+                解除
+              </button>
+            </div>
+            <p id="analysis-key-error" class="settings-error" role="alert" hidden></p>
+          </div>
+        </fieldset>
+        <fieldset class="settings-section" disabled>
+          <legend>サムネイル</legend>
+          <div class="settings-field">
+            <label for="gemini-key">Gemini API キー</label>
+            <div class="settings-key">
+              <input
+                id="gemini-key"
+                type="password"
+                autocomplete="off"
+                aria-describedby="gemini-key-error"
+              />
+              <button
+                id="clear-gemini-key"
+                class="settings-clear"
+                type="button"
+                aria-label="Gemini API キーの設定を解除"
+              >
+                解除
+              </button>
+            </div>
+            <p id="gemini-key-error" class="settings-error" role="alert" hidden></p>
+          </div>
+        </fieldset>
+      </div>
+      <p class="settings-hint">
+        変更は自動保存されます。未設定の項目には環境変数や既定値が使われます。
+      </p>
+      <p id="settings-status" class="settings-error" role="alert" hidden></p>
+    </main>
+  </body>
+</html>

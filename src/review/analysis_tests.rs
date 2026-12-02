@@ -16,6 +16,8 @@ fn settings(api_base: &str, model: &str, directory: &Path) -> AnalysisSettings {
     AnalysisSettings {
         api_base: api_base.into(),
         model: Some(model.into()),
+        api_key: None,
+        video_tools: Default::default(),
         dictionary_cache: directory.join("dictionaries"),
         search_online: false,
         transcriber: None,
@@ -210,6 +212,19 @@ fn scene_changes_preserve_the_opening_nearby_quests_and_later_evidence() -> Resu
     use std::os::unix::fs::PermissionsExt;
 
     let tmp = tempfile::tempdir()?;
+    let tool = |program| -> Result<_> {
+        let path = tmp.path().join(format!("Selected {program}"));
+        fs::write(
+            &path,
+            format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$0.calls\"\nexec {program} \"$@\"\n"),
+        )?;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755))?;
+        Ok(Some(path))
+    };
+    let video_tools = super::video::VideoTools {
+        ffmpeg: tool("ffmpeg")?,
+        ffprobe: tool("ffprobe")?,
+    };
     let ocr_directory = tmp.path().join("ocr");
     fs::create_dir(&ocr_directory)?;
     let ocr_script = r#"#!/usr/bin/env python3
@@ -275,6 +290,7 @@ elif game in ("地名の検証", "早い地名の検証"):
         let settings = AnalysisSettings {
             use_ocr: true,
             ocr_command: Some(ocr),
+            video_tools: video_tools.clone(),
             ..settings(&base, "fixture", tmp.path())
         };
         let detections = analyze_with_settings(game, &video, &out, settings)?;
@@ -302,6 +318,12 @@ elif game in ("地名の検証", "早い地名の検証"):
             assert!(place["ocr"].as_str().unwrap().contains("宝石宮殿"));
         }
     }
+    let ffmpeg_calls = fs::read_to_string(tmp.path().join("Selected ffmpeg.calls"))?;
+    assert!(ffmpeg_calls.contains("-f mpjpeg"));
+    assert!(ffmpeg_calls.contains("-frame_pts 1"));
+    let ffprobe_calls = fs::read_to_string(tmp.path().join("Selected ffprobe.calls"))?;
+    assert!(ffprobe_calls.contains("-select_streams V:0"));
+    assert!(ffprobe_calls.contains("-show_entries stream=index"));
     let mut stop =
         std::net::TcpStream::connect(base.trim_start_matches("http://").trim_end_matches("/v1"))?;
     stop.write_all(b"GET /stop HTTP/1.1\r\n\r\n")?;

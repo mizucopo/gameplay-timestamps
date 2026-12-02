@@ -2,7 +2,6 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     ops::RangeInclusive,
-    path::Path,
 };
 
 use anyhow::Result;
@@ -11,7 +10,7 @@ use crate::{
     analyze::{Analyzer, Event, japanese, save},
     evidence::timed_lines,
     map,
-    media::Frame,
+    media::{Frame, VideoSource},
     ocr, onset, scene,
     speech::frames::sample,
 };
@@ -152,7 +151,7 @@ fn confirm_arrival(
     place: &str,
     selected: u64,
     a: &Analyzer<'_>,
-    video: &Path,
+    video: VideoSource<'_>,
 ) -> Result<Option<Event>> {
     let mut frames = BTreeMap::new();
     let readings = arrival_times(place, selected, |seconds| {
@@ -314,7 +313,7 @@ fn nearby_receipt<'a>(events: &'a [Event], request: u64, item: &str) -> Option<R
     Some(first)
 }
 
-fn independent_frames(receipt: &Receipt<'_>, video: &Path) -> Result<bool> {
+fn independent_frames(receipt: &Receipt<'_>, video: VideoSource<'_>) -> Result<bool> {
     let frames = sample(video, vec![receipt.event.seen, receipt.repeat])?;
     Ok(frames
         .get(&receipt.event.seen)
@@ -324,7 +323,7 @@ fn independent_frames(receipt: &Receipt<'_>, video: &Path) -> Result<bool> {
 
 fn dialogue_opening(
     a: &Analyzer<'_>,
-    video: &Path,
+    video: VideoSource<'_>,
     floor: u64,
     seen: u64,
     speaker: &str,
@@ -393,7 +392,11 @@ fn coalesce_confirmed(events: &mut Vec<Event>, confirmed: &BTreeSet<(u64, String
     });
 }
 
-pub(crate) fn confirm(events: &mut Vec<Event>, a: &Analyzer<'_>, video: &Path) -> Result<()> {
+pub(crate) fn confirm(
+    events: &mut Vec<Event>,
+    a: &Analyzer<'_>,
+    video: VideoSource<'_>,
+) -> Result<()> {
     if !a.use_ocr {
         return Ok(());
     }

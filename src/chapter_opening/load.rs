@@ -7,7 +7,7 @@ use super::{chapter_heading, normalized_number};
 use crate::{
     analyze::{Analyzer, Event, event_ocr, save},
     editor,
-    media::Frame,
+    media::{Frame, VideoSource},
     notice::recognize,
     ocr,
     scene::Signal,
@@ -127,7 +127,7 @@ fn confirmation(
 pub(super) fn refine(
     events: &mut [Event],
     analyzer: &Analyzer<'_>,
-    video: &Path,
+    video: VideoSource<'_>,
 ) -> Result<Vec<(u64, String)>> {
     let mut chapters = Vec::new();
     if !analyzer.use_ocr {

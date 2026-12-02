@@ -4,13 +4,13 @@ mod encounter;
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::Path;
 use std::sync::LazyLock;
 
 use anyhow::Result;
 use regex::Regex;
 use serde::Deserialize;
 
+use crate::media::VideoSource;
 use crate::{
     analyze::{Analyzer, Event},
     dictionary::{Dictionary, Evidence},
@@ -692,7 +692,7 @@ fn confirmed_start(event: &Event, proof: &Picture, analyzer: &Analyzer<'_>) -> b
             || (old == Action::Entrance && first.subject == Subject::Combat))
 }
 
-fn distinct_neighbors(video: &Path, seen: u64) -> Result<Vec<crate::media::Frame>> {
+fn distinct_neighbors(video: VideoSource<'_>, seen: u64) -> Result<Vec<crate::media::Frame>> {
     let seconds = [seen.checked_sub(1), Some(seen), seen.checked_add(1)]
         .into_iter()
         .flatten()
@@ -712,7 +712,7 @@ fn distinct_neighbors(video: &Path, seen: u64) -> Result<Vec<crate::media::Frame
 fn neighbor_confirmation(
     picture: &Picture,
     seen: u64,
-    video: &Path,
+    video: VideoSource<'_>,
     analyzer: &Analyzer<'_>,
     needs_name: bool,
 ) -> Result<(bool, Option<u64>)> {
@@ -742,7 +742,7 @@ fn read_picture(
     speech: &str,
     dictionary: &Dictionary,
     analyzer: &Analyzer<'_>,
-    video: &Path,
+    video: VideoSource<'_>,
 ) -> Result<(Picture, Option<u64>)> {
     let image = fs::read(analyzer.dir.join(&event.evidence_image))?;
     let mut picture = analyzer
@@ -838,7 +838,7 @@ pub fn verify(
     cues: &[Cue],
     dictionary: &Dictionary,
     analyzer: &Analyzer<'_>,
-    video: &Path,
+    video: VideoSource<'_>,
     before_naming: &[bool],
 ) {
     let mut boundaries: BTreeSet<_> = events
@@ -864,7 +864,7 @@ fn verify_candidates(
     cues: &[Cue],
     dictionary: &Dictionary,
     analyzer: &Analyzer<'_>,
-    video: &Path,
+    video: VideoSource<'_>,
     before_naming: &[bool],
 ) {
     if !before_naming.contains(&true) && !events.iter().any(needs_check) {
@@ -1110,9 +1110,9 @@ mod tests {
                 "-enc_time_base", "1:1", "-fps_mode", "vfr", "-c:v", "ffv1", "-pix_fmt", "yuv444p"])
             .arg(&video).status()?;
         anyhow::ensure!(status.success(), "VFR fixture");
-        assert!(distinct_neighbors(&video, 2)?.is_empty());
+        assert!(distinct_neighbors(VideoSource::from_path(&video), 2)?.is_empty());
         assert_eq!(
-            distinct_neighbors(&video, 4)?
+            distinct_neighbors(VideoSource::from_path(&video), 4)?
                 .iter()
                 .map(|f| f.second)
                 .collect::<Vec<_>>(),

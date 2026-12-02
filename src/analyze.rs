@@ -6,7 +6,7 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::media::Frame;
+use crate::media::{Frame, VideoSource};
 use crate::{model::Model, scene, sheet};
 
 const WINDOW_SECONDS: u32 = 300;
@@ -114,7 +114,7 @@ struct Run<'a> {
 }
 
 impl Analyzer<'_> {
-    pub fn run(&self, video: &Path, step: u32) -> Result<Scan> {
+    pub fn run(&self, video: VideoSource<'_>, step: u32) -> Result<Scan> {
         fs::create_dir(self.dir.join("frames"))?;
         let mut run = Run {
             analyzer: self,

@@ -25,6 +25,12 @@
             <button id="save-session" type="button">確認ファイルを保存…</button>
           </div>
         </details>
+        <div class="settings-trigger">
+          <button id="open-settings" type="button" aria-label="設定">
+            <span aria-hidden="true">⚙︎</span>
+          </button>
+          <span class="settings-tooltip" aria-hidden="true">設定</span>
+        </div>
       </header>
       <p id="status" class="status" role="status"></p>
       <p id="game-warning" class="game-warning" role="alert" hidden>
@@ -170,22 +176,6 @@
               送信先は Google Gemini API
               です。候補探しには動画から抽出した最大24枚の画像と、その場面の字幕・マーカーを送ります。画像生成には選んだ場面の画像1枚と補足を送ります。動画ファイルや音声は送信しません。
             </p>
-            <details id="thumbnail-settings">
-              <summary>Gemini API キーの設定</summary>
-              <form id="thumbnail-key-form">
-                <label for="thumbnail-key">Gemini API キー（起動中のみ）</label>
-                <div class="thumbnail-actions">
-                  <input
-                    id="thumbnail-key"
-                    type="password"
-                    autocomplete="off"
-                    maxlength="512"
-                    required
-                  />
-                  <button id="thumbnail-key-apply" type="submit">設定する</button>
-                </div>
-              </form>
-            </details>
             <div class="thumbnail-actions">
               <button id="recommend-thumbnail" type="button" class="primary" disabled>
                 おすすめから作成

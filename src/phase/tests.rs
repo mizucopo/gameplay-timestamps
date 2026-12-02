@@ -96,7 +96,7 @@ for color, text in [((1, 0, 0), "探索フェーズ\n開始"), ((0, 1, 0), "投�
     };
     let mut candidates = Candidates::default();
     let step = 4;
-    crate::media::scan(&video, step, |frame| {
+    crate::media::scan(VideoSource::from_path(&video), step, |frame| {
         let img = image::load_from_memory(&frame.jpeg)?;
         candidates.observe(frame.second, &img, Some(&adapter));
         Ok(())
@@ -107,7 +107,7 @@ for color, text in [((1, 0, 0), "探索フェーズ\n開始"), ((0, 1, 0), "投�
     assert!(supplement(
         &mut events,
         &analyzer,
-        &video,
+        VideoSource::from_path(&video),
         step,
         candidates
     )?);
@@ -134,7 +134,7 @@ for color, text in [((1, 0, 0), "探索フェーズ\n開始"), ((0, 1, 0), "投�
             (16, 17, "探索フェーズ開始")
         ]
     );
-    let originals = sample(&video, vec![3, 4, 11, 16, 17])?;
+    let originals = sample(VideoSource::from_path(&video), vec![3, 4, 11, 16, 17])?;
     for card in cards {
         assert_eq!(
             fs::read(dir.path().join(card.start_image.as_ref().unwrap()))?,
@@ -157,7 +157,7 @@ for color, text in [((1, 0, 0), "探索フェーズ\n開始"), ((0, 1, 0), "投�
     assert!(!supplement(
         &mut vec![],
         &failed_ocr,
-        &video,
+        VideoSource::from_path(&video),
         step,
         unreadable
     )?);
@@ -165,7 +165,7 @@ for color, text in [((1, 0, 0), "探索フェーズ\n開始"), ((0, 1, 0), "投�
     assert!(!supplement(
         &mut events,
         &failed_ocr,
-        &video,
+        VideoSource::from_path(&video),
         step,
         Candidates::default()
     )?);

@@ -34,18 +34,24 @@ mod story;
 mod visit;
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 use std::{env, fs};
 
 use anyhow::{Context, Result, ensure};
+use media::VideoTools;
+use review::game::ModelOverrides;
 
 const DEFAULT_VLM_BASE: &str = "http://127.0.0.1:8000/v1";
 const VLM_BASE_ENV: &str = "GAMEPLAY_VLM_BASE";
 const VLM_MODEL_ENV: &str = "GAMEPLAY_VLM_MODEL";
+const VLM_KEY_ENV: &str = "GAMEPLAY_VLM_API_KEY";
 const SCAN_STEP: u32 = 1;
 
 struct AnalysisSettings {
     api_base: String,
     model: Option<String>,
+    api_key: Option<String>,
+    video_tools: VideoTools,
     dictionary_cache: PathBuf,
     search_online: bool,
     transcriber: Option<PathBuf>,
@@ -55,7 +61,7 @@ struct AnalysisSettings {
 }
 
 impl AnalysisSettings {
-    fn from_env() -> Result<Self> {
+    fn resolve(tools: &VideoTools, overrides: &ModelOverrides) -> Result<Self> {
         let path = |name: &str| match env::var_os(name) {
             Some(value) if value.is_empty() => {
                 anyhow::bail!("環境変数 {name} にパスを指定してください")
@@ -70,8 +76,19 @@ impl AnalysisSettings {
             }
         };
         Ok(Self {
-            api_base: text(VLM_BASE_ENV)?.unwrap_or_else(|| DEFAULT_VLM_BASE.into()),
-            model: text(VLM_MODEL_ENV)?,
+            api_base: match &overrides.api_base {
+                Some(base) => base.clone(),
+                None => text(VLM_BASE_ENV)?.unwrap_or_else(|| DEFAULT_VLM_BASE.into()),
+            },
+            model: match &overrides.model {
+                Some(model) => Some(model.clone()),
+                None => text(VLM_MODEL_ENV)?,
+            },
+            api_key: overrides
+                .api_key
+                .clone()
+                .or_else(|| env::var(VLM_KEY_ENV).ok()),
+            video_tools: tools.clone(),
             dictionary_cache: path("GAMEPLAY_DICTIONARIES")?.unwrap_or_else(default_cache),
             search_online: true,
             transcriber: path("GAMEPLAY_TRANSCRIBER")?,
@@ -104,6 +121,7 @@ fn generate(game: &str, video: &Path, output: &Path, settings: AnalysisSettings)
     ensure!(!game.trim().is_empty(), "ゲームタイトルが空です");
     let video = video.canonicalize().context("動画ファイルを開けません")?;
     ensure!(video.is_file(), "動画ファイルを指定してください");
+    let video = settings.video_tools.source(&video);
     ensure!(
         !output.try_exists()?,
         "出力先 {} は既に存在します",
@@ -128,7 +146,13 @@ fn generate(game: &str, video: &Path, output: &Path, settings: AnalysisSettings)
         .inference_cache
         .as_deref()
         .or_else(|| temporary_responses.as_ref().map(|dir| dir.path()));
-    let model = model::Model::connect(&settings.api_base, settings.model, response_cache)?;
+    let model = model::Model::connect_configured(
+        &settings.api_base,
+        settings.model,
+        settings.api_key,
+        response_cache,
+        Duration::from_secs(600),
+    )?;
     // The desktop editor accepts one game title, without a separate edition field.
     let edition = "";
     let dictionary = dictionary::load(
@@ -137,7 +161,7 @@ fn generate(game: &str, video: &Path, output: &Path, settings: AnalysisSettings)
         &settings.dictionary_cache,
         settings.search_online,
     );
-    let subtitles = media::cues(&video, true, settings.transcriber.as_deref());
+    let subtitles = media::cues(video, true, settings.transcriber.as_deref());
     let analyzer = analyze::Analyzer {
         game,
         edition,
@@ -148,7 +172,7 @@ fn generate(game: &str, video: &Path, output: &Path, settings: AnalysisSettings)
     };
     let mut scan = observations::read_or_scan(
         &analyzer,
-        &video,
+        video,
         SCAN_STEP,
         settings.inference_cache.as_deref(),
     )?;
@@ -157,16 +181,16 @@ fn generate(game: &str, video: &Path, output: &Path, settings: AnalysisSettings)
     let mut story = story::Tracker::default();
     let (mut phases, last_sample) = notice::supplement(
         &analyzer,
-        &video,
+        video,
         SCAN_STEP,
         &mut scan,
         &mut drops,
         &mut visits,
         &mut story,
     )?;
-    speech::supplement(&analyzer, &video, &subtitles, &mut scan)?;
+    speech::supplement(&analyzer, video, &subtitles, &mut scan)?;
     let mut events = scan.events;
-    meetings::qualify(&mut events, &analyzer, &video)?;
+    meetings::qualify(&mut events, &analyzer, video)?;
     editor::refine(&mut events, &model, game);
     let opponent_claims: Vec<_> = events.iter().map(opponent::needs_check).collect();
     captions::enrich(&mut events, &subtitles, &dictionary, &model, game)?;
@@ -175,31 +199,31 @@ fn generate(game: &str, video: &Path, output: &Path, settings: AnalysisSettings)
         &subtitles,
         &dictionary,
         &analyzer,
-        &video,
+        video,
         &opponent_claims,
     );
-    onset::refine(&mut events, &analyzer, &video, &subtitles);
-    appearance::verify(&mut events, &analyzer, &video)?;
+    onset::refine(&mut events, &analyzer, video, &subtitles);
+    appearance::verify(&mut events, &analyzer, video)?;
     chapters::consolidate(&mut events);
-    chapters::save_report_proofs(&mut events, &video, work.path())?;
-    spelling::refine(&mut events, &dictionary, &analyzer, &video)?;
-    description::confirm_progress(&mut events, &analyzer, &video)?;
-    item::supplement(&mut events, &analyzer, &video, drops)?;
-    completion::reconcile(&mut events, &analyzer, &video)?;
+    chapters::save_report_proofs(&mut events, video, work.path())?;
+    spelling::refine(&mut events, &dictionary, &analyzer, video)?;
+    description::confirm_progress(&mut events, &analyzer, video)?;
+    item::supplement(&mut events, &analyzer, video, drops)?;
+    completion::reconcile(&mut events, &analyzer, video)?;
     let chapter_candidates = std::mem::take(&mut phases.chapters);
-    let phases_complete = phase::supplement(&mut events, &analyzer, &video, SCAN_STEP, phases)?;
+    let phases_complete = phase::supplement(&mut events, &analyzer, video, SCAN_STEP, phases)?;
     let chapters_complete = chapter_opening::supplement(
         &mut events,
         &analyzer,
-        &video,
+        video,
         SCAN_STEP,
         &chapter_candidates,
         &dictionary,
     )?;
     let coverage = last_sample.filter(|_| scan.complete && phases_complete && chapters_complete);
-    visit::merge(visits, &mut events, &analyzer, &video);
-    scenario::supplement(&mut events, &analyzer, &video)?;
-    story::supplement(story, &mut events, &analyzer, &video)?;
+    visit::merge(visits, &mut events, &analyzer, video);
+    scenario::supplement(&mut events, &analyzer, video)?;
+    story::supplement(story, &mut events, &analyzer, video)?;
     description::write(work.path(), events, coverage)?;
     fs::rename(work.path(), output).context("結果の出力先を確定できません")
 }

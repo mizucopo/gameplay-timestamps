@@ -13,7 +13,7 @@ use regex::Regex;
 use crate::{
     analyze::{Analyzer, Event},
     evidence::timed_lines,
-    media::Frame,
+    media::{Frame, VideoSource},
     ocr,
     speech::frames::sample,
 };
@@ -50,7 +50,7 @@ impl Drops {
         &self,
         events: &mut Vec<Event>,
         a: &Analyzer<'_>,
-        video: &Path,
+        video: VideoSource<'_>,
     ) -> Result<()> {
         fishing::supplement(events, a, video, &self.fishing)
     }
@@ -118,7 +118,7 @@ fn witnessed(
 /// Hold only the first sighting and one corroborating image of the same
 /// continuous display, even if play is paused for a long time.
 fn repeated(
-    video: &Path,
+    video: VideoSource<'_>,
     seeds: impl IntoIterator<Item = u64>,
     kind: &str,
     mut read: impl FnMut(&Frame) -> Result<Option<(String, String)>>,
@@ -288,7 +288,7 @@ pub(crate) fn requirements_only(e: &Event) -> bool {
 pub(crate) fn supplement(
     events: &mut Vec<Event>,
     a: &Analyzer<'_>,
-    video: &Path,
+    video: VideoSource<'_>,
     mut drops: Drops,
 ) -> Result<()> {
     if !a.use_ocr {
@@ -426,7 +426,7 @@ mod tests {
                 .success()
         );
         let found = repeated(
-            &video,
+            VideoSource::from_path(&video),
             8..=30,
             "受取表示",
             |f| {

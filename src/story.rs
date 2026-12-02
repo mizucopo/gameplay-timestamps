@@ -2,14 +2,12 @@
 mod early;
 mod late;
 
-use std::path::Path;
-
 use anyhow::Result;
 use image::DynamicImage;
 
 use crate::{
     analyze::{Analyzer, Event, save},
-    media::Frame,
+    media::{Frame, VideoSource},
 };
 
 const PROOF: &str = "物語の切り替わりを確認。";
@@ -91,7 +89,7 @@ pub(crate) fn supplement(
     tracker: Tracker,
     events: &mut Vec<Event>,
     a: &Analyzer<'_>,
-    video: &Path,
+    video: VideoSource<'_>,
 ) -> Result<()> {
     if !a.use_ocr {
         return Ok(());

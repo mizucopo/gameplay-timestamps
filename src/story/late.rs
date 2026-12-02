@@ -1,4 +1,4 @@
-use std::{collections::BTreeSet, ops::RangeInclusive, path::Path, sync::LazyLock};
+use std::{collections::BTreeSet, ops::RangeInclusive, sync::LazyLock};
 
 use anyhow::Result;
 use image::{DynamicImage, GrayImage, Luma, imageops};
@@ -7,7 +7,7 @@ use regex::Regex;
 use crate::{
     analyze::{Analyzer, Event, japanese, save},
     evidence::timed_lines,
-    media::Frame,
+    media::{Frame, VideoSource},
     notice::{recognize, supplemental_ocr},
     ocr, scenario,
     scene::Signal,
@@ -57,7 +57,7 @@ fn ending_card(text: &str) -> Option<String> {
 fn endings(
     events: &[Event],
     a: &Analyzer<'_>,
-    video: &Path,
+    video: VideoSource<'_>,
     warned: &mut bool,
 ) -> Result<Vec<Event>> {
     let seeds: BTreeSet<_> = events
@@ -242,7 +242,7 @@ fn memory_entry(
     chapter: &Event,
     events: &[Event],
     a: &Analyzer<'_>,
-    video: &Path,
+    video: VideoSource<'_>,
     warned: &mut bool,
 ) -> Result<Option<Event>> {
     let cut = window.cut;
@@ -318,7 +318,7 @@ fn memory_exit(
     actor: &str,
     entered: &Event,
     a: &Analyzer<'_>,
-    video: &Path,
+    video: VideoSource<'_>,
     warned: &mut bool,
 ) -> Result<Option<Event>> {
     let cut = window.cut;
@@ -374,7 +374,7 @@ pub(super) fn detect(
     fades: &[Fade],
     events: &[Event],
     a: &Analyzer<'_>,
-    video: &Path,
+    video: VideoSource<'_>,
 ) -> Result<Vec<Event>> {
     let mut warned = false;
     let mut found = endings(events, a, video, &mut warned)?;

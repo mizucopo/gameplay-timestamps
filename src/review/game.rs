@@ -5,7 +5,10 @@ use anyhow::{Result, ensure};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{DEFAULT_VLM_BASE, VLM_BASE_ENV, VLM_MODEL_ENV, model::Model};
+use crate::{
+    DEFAULT_VLM_BASE, VLM_BASE_ENV, VLM_KEY_ENV, VLM_MODEL_ENV,
+    model::{Model, local_base_url},
+};
 
 const MAX_CHOICES: usize = 5;
 const CANDIDATE_LIMIT: usize = MAX_CHOICES + 1;
@@ -25,16 +28,42 @@ pub enum Lookup {
     Choices { candidates: Vec<String> },
 }
 
+#[derive(Clone, Default)]
+pub struct ModelOverrides {
+    pub api_base: Option<String>,
+    pub model: Option<String>,
+    pub api_key: Option<String>,
+}
+
+pub fn validate_model_url(url: &str) -> Result<()> {
+    local_base_url(url).map(|_| ())
+}
+
 pub fn lookup(query: &str) -> Result<Lookup> {
+    lookup_with_settings(query, &ModelOverrides::default())
+}
+
+pub fn lookup_with_settings(query: &str, settings: &ModelOverrides) -> Result<Lookup> {
     let query = query.trim();
     ensure!(
         valid_name(query),
         "候補を探すゲーム名は1〜{MAX_NAME_LENGTH}文字で入力してください"
     );
-    let base = env::var(VLM_BASE_ENV).unwrap_or_else(|_| DEFAULT_VLM_BASE.to_owned());
-    let model = Model::connect_with_timeout(
+    let base = settings
+        .api_base
+        .clone()
+        .or_else(|| env::var(VLM_BASE_ENV).ok())
+        .unwrap_or_else(|| DEFAULT_VLM_BASE.to_owned());
+    let model = Model::connect_configured(
         &base,
-        env::var(VLM_MODEL_ENV).ok(),
+        settings
+            .model
+            .clone()
+            .or_else(|| env::var(VLM_MODEL_ENV).ok()),
+        settings
+            .api_key
+            .clone()
+            .or_else(|| env::var(VLM_KEY_ENV).ok()),
         None,
         Duration::from_secs(25),
     )?;
@@ -95,6 +124,63 @@ fn classify(suggestions: Suggestions) -> Lookup {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lookup_uses_the_configured_model_connection() -> Result<()> {
+        use std::io::{BufRead, BufReader, Read, Write};
+
+        let server = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let settings = ModelOverrides {
+            api_base: Some(format!("http://{}/local/v1", server.local_addr()?)),
+            model: Some("local-model".into()),
+            api_key: Some("local-test-key".into()),
+        };
+        let worker = std::thread::spawn(move || -> Result<()> {
+            let (mut connection, _) = server.accept()?;
+            let mut reader = BufReader::new(&connection);
+            let mut line = String::new();
+            reader.read_line(&mut line)?;
+            ensure!(line.starts_with("POST /local/v1/chat/completions "));
+            let mut length = 0;
+            let mut authorized = false;
+            loop {
+                line.clear();
+                reader.read_line(&mut line)?;
+                if line.trim().is_empty() {
+                    break;
+                }
+                if let Some((key, value)) = line.trim().split_once(':') {
+                    if key.eq_ignore_ascii_case("content-length") {
+                        length = value.trim().parse()?;
+                    }
+                    if key.eq_ignore_ascii_case("authorization") {
+                        authorized = value.trim() == "Bearer local-test-key";
+                    }
+                }
+            }
+            ensure!(authorized, "the configured key was not sent");
+            let mut bytes = vec![0; length];
+            reader.read_exact(&mut bytes)?;
+            let request: serde_json::Value = serde_json::from_slice(&bytes)?;
+            ensure!(request["model"] == "local-model");
+            let body = r#"{"choices":[{"message":{"content":"{\"candidates\":[\"ゲーム\"]}"}}]}"#;
+            write!(
+                connection,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )?;
+            Ok(())
+        });
+        let result = lookup_with_settings("ゲーム", &settings)?;
+        worker.join().unwrap()?;
+        assert_eq!(
+            result,
+            Lookup::Choices {
+                candidates: vec!["ゲーム".into()]
+            }
+        );
+        Ok(())
+    }
 
     #[test]
     fn broad_queries_request_refinement_without_truncating_choices() {

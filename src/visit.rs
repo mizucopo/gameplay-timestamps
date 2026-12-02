@@ -14,7 +14,7 @@ use regex::Regex;
 use crate::{
     analyze::{Analyzer, Event, save},
     evidence::timed_lines,
-    media::Frame,
+    media::{Frame, VideoSource},
     notice::recognize,
     ocr,
     speech::frames::sample,
@@ -495,7 +495,12 @@ pub(crate) fn confirmed(event: &Event) -> bool {
     })
 }
 
-pub(crate) fn merge(tracker: Tracker, events: &mut Vec<Event>, a: &Analyzer<'_>, video: &Path) {
+pub(crate) fn merge(
+    tracker: Tracker,
+    events: &mut Vec<Event>,
+    a: &Analyzer<'_>,
+    video: VideoSource<'_>,
+) {
     merge_with(tracker, events, |second, title, name, image| {
         let (jpeg, image) = if let Some(image) = image {
             (fs::read(a.dir.join(image)).ok()?, image.to_owned())

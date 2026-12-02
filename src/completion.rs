@@ -1,6 +1,5 @@
 //! Link a confirmed completion card to the conversation fulfilling the named request.
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 
 use anyhow::Result;
 
@@ -10,7 +9,7 @@ use crate::{
     dictionary::Evidence,
     editor,
     evidence::timed_lines,
-    media::Frame,
+    media::{Frame, VideoSource},
     meetings::subtitle,
     notice, ocr,
     scene::Signal,
@@ -334,7 +333,7 @@ fn trace(
     card: &Event,
     title: &str,
     a: &Analyzer<'_>,
-    video: &Path,
+    video: VideoSource<'_>,
 ) -> Result<Option<Revision>> {
     let Some(request) = request(
         title,
@@ -469,7 +468,11 @@ fn trace(
     }))
 }
 
-pub(crate) fn reconcile(events: &mut Vec<Event>, a: &Analyzer<'_>, video: &Path) -> Result<()> {
+pub(crate) fn reconcile(
+    events: &mut Vec<Event>,
+    a: &Analyzer<'_>,
+    video: VideoSource<'_>,
+) -> Result<()> {
     if !a.use_ocr
         || !events
             .iter()
