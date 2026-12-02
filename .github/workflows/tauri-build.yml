@@ -147,46 +147,35 @@ jobs:
           RELEASE_RESPONSE="$(mktemp)"
           trap 'rm -f "$RELEASE_RESPONSE"' EXIT
 
-          set +e
-          RELEASE_HTTP_STATUS="$(
-            curl --silent --show-error --location \
-              --output "$RELEASE_RESPONSE" \
-              --write-out '%{http_code}' \
-              --header "Accept: application/vnd.github+json" \
-              --header "Authorization: Bearer $GH_TOKEN" \
-              --header "X-GitHub-Api-Version: 2022-11-28" \
-              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/tags/$TAG"
-          )"
-          CURL_STATUS=$?
-          set -e
+          github_release_read() {
+            python3 -I .github/scripts/release.py read-api "$@"
+          }
 
-          if [ "$CURL_STATUS" -ne 0 ]; then
-            echo "::error::Could not inspect GitHub Release $TAG."
-            exit "$CURL_STATUS"
-          fi
-
-          case "$RELEASE_HTTP_STATUS" in
-            200)
-              release_exists=true
-              ;;
-            404)
-              ;;
-            *)
-              echo "::error::Could not inspect GitHub Release $TAG: HTTP $RELEASE_HTTP_STATUS."
+          github_release_read --missing --path "/releases/tags/$TAG" > "$RELEASE_RESPONSE"
+          tag_release_id=
+          if jq -e '. != null' "$RELEASE_RESPONSE" > /dev/null; then
+            if ! tag_release_id="$(jq -er --arg tag "$TAG" '
+              select(.tag_name == $tag and (.draft | type == "boolean") and
+                (.assets | type == "array" and all(.[]; (.name | type == "string" and length > 0)))) |
+              .id | select(type == "number" and . > 0 and floor == .)
+            ' "$RELEASE_RESPONSE")"; then
+              echo "::error::GitHub Release $TAG returned invalid release metadata."
               exit 1
-              ;;
-          esac
+            fi
+            release_exists=true
+          fi
 
           if [ "${INSPECT_DRAFT_RELEASES:-false}" = "true" ]; then
             # The tag endpoint returns published releases only. Always include every page
             # of the authenticated listing to detect drafts and duplicate matching tags.
-            if ! gh api --paginate --slurp \
-              "/repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            if ! github_release_read --paginate --path "/releases" \
               | jq --arg tag "$TAG" \
-                '[.[][] | select(.tag_name == $tag)] |
-                 if length == 0 then null
-                 elif length == 1 then .[0]
-                 else error("Multiple GitHub Releases match the tag") end' \
+                'if all(.[]; (.tag_name | type) == "string") then
+                   map(select(.tag_name == $tag)) |
+                   if length == 0 then null
+                   elif length == 1 then .[0]
+                   else error("Multiple GitHub Releases match the tag") end
+                 else error("Invalid GitHub Release listing") end' \
                 > "$RELEASE_RESPONSE"; then
               echo "::error::Could not inspect draft GitHub Releases for $TAG."
               exit 1
@@ -198,7 +187,7 @@ jobs:
                 echo "::error::Listed GitHub Release differs from retained ID."
                 exit 1
               fi
-              gh api "/repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" > "$RELEASE_RESPONSE"
+              github_release_read --path "/releases/$RELEASE_ID" > "$RELEASE_RESPONSE"
               if ! jq -e --argjson id "$RELEASE_ID" '.id == $id' "$RELEASE_RESPONSE" > /dev/null; then
                 echo "::error::GitHub Release ID differs from retained ID."
                 exit 1
@@ -211,8 +200,14 @@ jobs:
             if [ "$release_exists" = "true" ]; then
               if ! release_id="$(jq -er '.id | select(type == "number" and . > 0 and floor == .)' "$RELEASE_RESPONSE")" \
                 || ! release_is_draft="$(jq -er '.draft | select(type == "boolean") | tostring' "$RELEASE_RESPONSE")" \
-                || ! jq -e --arg tag "$TAG" '.tag_name == $tag and (.assets | type == "array")' "$RELEASE_RESPONSE" > /dev/null; then
+                || ! jq -e --arg tag "$TAG" '.tag_name == $tag and
+                  (.assets | type == "array" and all(.[]; (.name | type == "string" and length > 0)))' \
+                  "$RELEASE_RESPONSE" > /dev/null; then
                 echo "::error::GitHub Release $TAG returned invalid release metadata."
+                exit 1
+              fi
+              if [ -n "$tag_release_id" ] && [ "$release_id" != "$tag_release_id" ]; then
+                echo "::error::GitHub Release $TAG differs from the tag lookup."
                 exit 1
               fi
               if [ "$release_is_draft" = "false" ]; then
@@ -572,46 +567,35 @@ jobs:
             RELEASE_RESPONSE="$(mktemp)"
             trap 'rm -f "$RELEASE_RESPONSE"' EXIT
 
-            set +e
-            RELEASE_HTTP_STATUS="$(
-              curl --silent --show-error --location \
-                --output "$RELEASE_RESPONSE" \
-                --write-out '%{http_code}' \
-                --header "Accept: application/vnd.github+json" \
-                --header "Authorization: Bearer $GH_TOKEN" \
-                --header "X-GitHub-Api-Version: 2022-11-28" \
-                "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/tags/$TAG"
-            )"
-            CURL_STATUS=$?
-            set -e
+            github_release_read() {
+              python3 -I .github/scripts/release.py read-api "$@"
+            }
 
-            if [ "$CURL_STATUS" -ne 0 ]; then
-              echo "::error::Could not inspect GitHub Release $TAG."
-              exit "$CURL_STATUS"
-            fi
-
-            case "$RELEASE_HTTP_STATUS" in
-              200)
-                release_exists=true
-                ;;
-              404)
-                ;;
-              *)
-                echo "::error::Could not inspect GitHub Release $TAG: HTTP $RELEASE_HTTP_STATUS."
+            github_release_read --missing --path "/releases/tags/$TAG" > "$RELEASE_RESPONSE"
+            tag_release_id=
+            if jq -e '. != null' "$RELEASE_RESPONSE" > /dev/null; then
+              if ! tag_release_id="$(jq -er --arg tag "$TAG" '
+                select(.tag_name == $tag and (.draft | type == "boolean") and
+                  (.assets | type == "array" and all(.[]; (.name | type == "string" and length > 0)))) |
+                .id | select(type == "number" and . > 0 and floor == .)
+              ' "$RELEASE_RESPONSE")"; then
+                echo "::error::GitHub Release $TAG returned invalid release metadata."
                 exit 1
-                ;;
-            esac
+              fi
+              release_exists=true
+            fi
 
             if [ "${INSPECT_DRAFT_RELEASES:-false}" = "true" ]; then
               # The tag endpoint returns published releases only. Always include every page
               # of the authenticated listing to detect drafts and duplicate matching tags.
-              if ! gh api --paginate --slurp \
-                "/repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+              if ! github_release_read --paginate --path "/releases" \
                 | jq --arg tag "$TAG" \
-                  '[.[][] | select(.tag_name == $tag)] |
-                   if length == 0 then null
-                   elif length == 1 then .[0]
-                   else error("Multiple GitHub Releases match the tag") end' \
+                  'if all(.[]; (.tag_name | type) == "string") then
+                     map(select(.tag_name == $tag)) |
+                     if length == 0 then null
+                     elif length == 1 then .[0]
+                     else error("Multiple GitHub Releases match the tag") end
+                   else error("Invalid GitHub Release listing") end' \
                   > "$RELEASE_RESPONSE"; then
                 echo "::error::Could not inspect draft GitHub Releases for $TAG."
                 exit 1
@@ -623,7 +607,7 @@ jobs:
                   echo "::error::Listed GitHub Release differs from retained ID."
                   exit 1
                 fi
-                gh api "/repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" > "$RELEASE_RESPONSE"
+                github_release_read --path "/releases/$RELEASE_ID" > "$RELEASE_RESPONSE"
                 if ! jq -e --argjson id "$RELEASE_ID" '.id == $id' "$RELEASE_RESPONSE" > /dev/null; then
                   echo "::error::GitHub Release ID differs from retained ID."
                   exit 1
@@ -636,8 +620,14 @@ jobs:
               if [ "$release_exists" = "true" ]; then
                 if ! release_id="$(jq -er '.id | select(type == "number" and . > 0 and floor == .)' "$RELEASE_RESPONSE")" \
                   || ! release_is_draft="$(jq -er '.draft | select(type == "boolean") | tostring' "$RELEASE_RESPONSE")" \
-                  || ! jq -e --arg tag "$TAG" '.tag_name == $tag and (.assets | type == "array")' "$RELEASE_RESPONSE" > /dev/null; then
+                  || ! jq -e --arg tag "$TAG" '.tag_name == $tag and
+                    (.assets | type == "array" and all(.[]; (.name | type == "string" and length > 0)))' \
+                    "$RELEASE_RESPONSE" > /dev/null; then
                   echo "::error::GitHub Release $TAG returned invalid release metadata."
+                  exit 1
+                fi
+                if [ -n "$tag_release_id" ] && [ "$release_id" != "$tag_release_id" ]; then
+                  echo "::error::GitHub Release $TAG differs from the tag lookup."
                   exit 1
                 fi
                 if [ "$release_is_draft" = "false" ]; then
@@ -713,7 +703,8 @@ jobs:
               --argjson draft "$1" --argjson prerelease "$IS_PRERELEASE" \
               --arg names "$RELEASE_ASSET_NAMES" \
               '.id == $id and .tag_name == $tag and .draft == $draft and
-               ($draft or .prerelease == $prerelease) and (.assets | type == "array") and
+               ($draft or .prerelease == $prerelease) and
+               (.assets | type == "array" and all(.[]; (.name | type == "string" and length > 0))) and
                (.assets as $assets | all($names | split("|")[];
                  . as $name | any($assets[];
                    .name == $name and .state == "uploaded" and
@@ -736,7 +727,13 @@ jobs:
               echo "::error::Git tag $TAG must exist before creating a GitHub Release."
               exit 1
             fi
-            gh api --silent "/repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG"
+            tag_oid="$(git rev-parse --verify "refs/tags/$TAG")"
+            if ! github_release_read --path "/git/ref/tags/$TAG" |
+              jq -e --arg ref "refs/tags/$TAG" --arg sha "$tag_oid" \
+                '.ref == $ref and .object.sha == $sha' > /dev/null; then
+              echo "::error::Could not confirm the remote Git tag $TAG."
+              exit 1
+            fi
             # Retain the created draft identity; it may not appear in the listing yet.
             gh api --method POST "/repos/$GITHUB_REPOSITORY/releases" \
               -f tag_name="$TAG" -f name="$TAG" \
@@ -784,7 +781,7 @@ jobs:
             fi
           done
 
-          gh api "/repos/$GITHUB_REPOSITORY/releases/$release_id" > "$RELEASE_RESPONSE"
+          github_release_read --path "/releases/$release_id" > "$RELEASE_RESPONSE"
           reject_unselected_distribution_assets
           if ! verify_release_assets true; then
             echo "::error::Draft GitHub Release $TAG is not ready for publication."
@@ -798,7 +795,7 @@ jobs:
             -F prerelease="$IS_PRERELEASE" \
             -f make_latest=false
 
-          gh api "/repos/$GITHUB_REPOSITORY/releases/$release_id" > "$RELEASE_RESPONSE"
+          github_release_read --path "/releases/$release_id" > "$RELEASE_RESPONSE"
           if ! verify_release_assets false; then
             echo "::error::GitHub Release $TAG is not published with all required Tauri ZIPs."
             exit 1
