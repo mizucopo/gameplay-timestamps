@@ -1,7 +1,5 @@
 use anyhow::{Result, ensure};
-use tauri::{
-    AppHandle, Emitter, Manager, PhysicalPosition, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
-};
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::{
@@ -35,15 +33,33 @@ pub fn restore_main(app: &AppHandle) {
 }
 
 fn center_over(window: &WebviewWindow, parent: &WebviewWindow) {
-    if let (Ok(origin), Ok(parent), Ok(size)) = (
+    let (Ok(origin), Ok(parent_size), Ok(size)) = (
         parent.outer_position(),
         parent.outer_size(),
         window.outer_size(),
-    ) {
-        let x = origin.x + (parent.width.saturating_sub(size.width) / 2) as i32;
-        let y = origin.y + (parent.height.saturating_sub(size.height) / 2) as i32;
-        let _ = window.set_position(PhysicalPosition::new(x, y));
-    }
+    ) else {
+        return;
+    };
+    #[cfg(target_os = "macos")]
+    let position = {
+        // Cocoa uses global points. The hidden child can initially have a different backing scale.
+        let (Ok(parent_scale), Ok(scale)) = (parent.scale_factor(), window.scale_factor()) else {
+            return;
+        };
+        let origin = origin.to_logical::<f64>(parent_scale);
+        let parent_size = parent_size.to_logical::<f64>(parent_scale);
+        let size = size.to_logical::<f64>(scale);
+        tauri::LogicalPosition::new(
+            origin.x + (parent_size.width - size.width).max(0.0) / 2.0,
+            origin.y + (parent_size.height - size.height).max(0.0) / 2.0,
+        )
+    };
+    #[cfg(not(target_os = "macos"))]
+    let position = tauri::PhysicalPosition::new(
+        origin.x + (parent_size.width.saturating_sub(size.width) / 2) as i32,
+        origin.y + (parent_size.height.saturating_sub(size.height) / 2) as i32,
+    );
+    let _ = window.set_position(position);
 }
 
 #[tauri::command]
