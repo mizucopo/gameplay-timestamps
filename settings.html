@@ -53,8 +53,13 @@
               autocomplete="off"
               spellcheck="false"
               placeholder="http://127.0.0.1:8000/v1"
-              aria-describedby="analysis-base-error"
+              aria-describedby="analysis-base-hint analysis-base-error"
             />
+            <p id="analysis-base-hint" class="settings-hint">
+              同じPCで起動した画像対応モデルの OpenAI 互換 API URL<span class="settings-hint-path"
+                >（/v1 まで）</span
+              >を指定します。
+            </p>
             <p id="analysis-base-error" class="settings-error" role="alert" hidden></p>
           </div>
           <div class="settings-field">

@@ -823,6 +823,14 @@ dialog p {
   grid-column: 2;
 }
 
+.settings-field > .settings-hint {
+  grid-column: 1 / -1;
+}
+
+.settings-hint-path {
+  white-space: nowrap;
+}
+
 .settings-file,
 .settings-key {
   display: grid;
