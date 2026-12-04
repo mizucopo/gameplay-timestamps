@@ -257,6 +257,10 @@ function scheduleAutosave(): void {
   }
 }
 
+async function saveOrConfirmDiscard(): Promise<boolean> {
+  return (await saves.flush()) || confirmDialog(discard);
+}
+
 function pauseEditor(): boolean {
   const wasPlaying = !video.paused;
   suspending = true;
@@ -332,7 +336,7 @@ async function chooseVideo(): Promise<void> {
   let changedVideo = false;
   begin("動画を開いています…");
   try {
-    if (!(await saves.flush()) && !(await confirmDialog(discard))) {
+    if (!(await saveOrConfirmDiscard())) {
       notice("");
       return;
     }
@@ -429,8 +433,13 @@ async function analyzeVideo(): Promise<void> {
     return;
   }
   broadGameQuery = null;
-  begin("解析中…");
+  begin("", true);
   try {
+    if (!(await saveOrConfirmDiscard())) {
+      return;
+    }
+    openSettings.disabled = false;
+    notice("解析中…");
     const result = await invoke<Analysis>("analyze_video", { game: title });
     review.reset(
       result.markers.map((marker) => ({
@@ -858,6 +867,7 @@ function handleShortcut(event: KeyboardEvent): void {
   if (
     document.body.inert ||
     suspending ||
+    discard.open ||
     replaceMarkers.open ||
     gameChoice.open ||
     event.defaultPrevented
@@ -1061,7 +1071,7 @@ void getCurrentWindow()
       return;
     }
     const resumePlayback = pauseEditor();
-    if (!(await saves.flush()) && !(await confirmDialog(discard))) {
+    if (!(await saveOrConfirmDiscard())) {
       event.preventDefault();
       resumeEditor(resumePlayback);
     }
