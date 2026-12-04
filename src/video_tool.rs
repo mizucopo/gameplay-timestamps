@@ -1,0 +1,165 @@
+#[cfg(any(target_os = "macos", all(test, unix)))]
+use std::path::PathBuf;
+use std::{path::Path, process::Command};
+
+pub(crate) fn command(configured: Option<&Path>, name: &str) -> Command {
+    if let Some(path) = configured {
+        return Command::new(path);
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let bin = if cfg!(target_arch = "aarch64") {
+            Path::new("/opt/homebrew/bin")
+        } else {
+            Path::new("/usr/local/bin")
+        };
+        let path = std::env::var_os("PATH");
+        // Darwin uses /usr/bin:/bin when PATH is unset.
+        let search = path
+            .as_deref()
+            .unwrap_or(std::ffi::OsStr::new("/usr/bin:/bin"));
+        if let Some(candidate) = homebrew_fallback(name, search, bin) {
+            return Command::new(candidate);
+        }
+    }
+
+    Command::new(name)
+}
+
+#[cfg(any(target_os = "macos", all(test, unix)))]
+fn homebrew_fallback(name: &str, search: &std::ffi::OsStr, bin: &Path) -> Option<PathBuf> {
+    use std::{io::ErrorKind, os::unix::fs::PermissionsExt};
+
+    // Leave PATH lookup to Command unless every entry is absent. A present
+    // file can still fail to start, even with NotFound for a missing interpreter.
+    let absent = std::env::split_paths(search).all(|dir| {
+        dir.join(name)
+            .symlink_metadata()
+            .is_err_and(|err| matches!(err.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory))
+    });
+    if !absent {
+        return None;
+    }
+
+    let candidate = bin.join(name);
+    let metadata = candidate.metadata().ok()?;
+    (metadata.is_file() && metadata.permissions().mode() & 0o111 != 0).then_some(candidate)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::media::VideoTools;
+    use anyhow::Result;
+    #[cfg(unix)]
+    use std::fs;
+
+    #[test]
+    fn configured_tools_keep_their_paths_and_report_missing_executables() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let ffmpeg = dir.path().join("custom-ffmpeg");
+        let ffprobe = dir.path().join("custom-ffprobe");
+        let tools = VideoTools {
+            ffmpeg: Some(ffmpeg.clone()),
+            ffprobe: Some(ffprobe.clone()),
+        };
+        for (mut command, path) in [(tools.ffmpeg(), ffmpeg), (tools.ffprobe(), ffprobe)] {
+            assert_eq!(command.get_program(), path.as_os_str());
+            assert_eq!(
+                command.output().unwrap_err().kind(),
+                std::io::ErrorKind::NotFound
+            );
+        }
+        Ok(())
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn unconfigured_tools_on_other_platforms_use_native_path_lookup() {
+        let tools = VideoTools::default();
+        assert_eq!(tools.ffmpeg().get_program(), "ffmpeg");
+        assert_eq!(tools.ffprobe().get_program(), "ffprobe");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn homebrew_fallback_preserves_path_candidates_and_launch_errors() -> Result<()> {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let path = tempfile::tempdir()?;
+        let bin = tempfile::tempdir()?;
+        let target = bin.path().join("cellar-executable");
+        fs::write(&target, "#!/bin/sh\nexit 0\n")?;
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o755))?;
+        for name in ["ffmpeg", "ffprobe"] {
+            let from_path = path.path().join(name);
+            let from_homebrew = bin.path().join(name);
+            let search = path.path().as_os_str();
+
+            assert_eq!(homebrew_fallback(name, search, bin.path()), None);
+            symlink(&target, &from_homebrew)?;
+            assert_eq!(
+                homebrew_fallback(name, search, bin.path()),
+                Some(from_homebrew)
+            );
+
+            fs::write(&from_path, "#!/bin/sh\nexit 42\n")?;
+            fs::set_permissions(&from_path, fs::Permissions::from_mode(0o755))?;
+            assert_eq!(homebrew_fallback(name, search, bin.path()), None);
+            assert_eq!(
+                Command::new(name)
+                    .env("PATH", search)
+                    .output()?
+                    .status
+                    .code(),
+                Some(42)
+            );
+
+            fs::set_permissions(&from_path, fs::Permissions::from_mode(0o644))?;
+            assert_eq!(homebrew_fallback(name, search, bin.path()), None);
+            assert_eq!(
+                Command::new(name)
+                    .env("PATH", search)
+                    .output()
+                    .unwrap_err()
+                    .kind(),
+                std::io::ErrorKind::PermissionDenied
+            );
+
+            let missing_interpreter = path.path().join("missing-interpreter");
+            fs::write(&from_path, format!("#!{}\n", missing_interpreter.display()))?;
+            fs::set_permissions(&from_path, fs::Permissions::from_mode(0o755))?;
+            assert_eq!(homebrew_fallback(name, search, bin.path()), None);
+            assert_eq!(
+                Command::new(name)
+                    .env("PATH", search)
+                    .output()
+                    .unwrap_err()
+                    .kind(),
+                std::io::ErrorKind::NotFound
+            );
+        }
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn homebrew_fallback_requires_an_executable_file() -> Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+
+        let path = tempfile::tempdir()?;
+        let bin = tempfile::tempdir()?;
+        for name in ["ffmpeg", "ffprobe"] {
+            let candidate = bin.path().join(name);
+            let search = path.path().as_os_str();
+            fs::create_dir(&candidate)?;
+            assert_eq!(homebrew_fallback(name, search, bin.path()), None);
+            fs::remove_dir(&candidate)?;
+            fs::write(&candidate, [])?;
+            fs::set_permissions(&candidate, fs::Permissions::from_mode(0o644))?;
+            assert_eq!(homebrew_fallback(name, search, bin.path()), None);
+        }
+        Ok(())
+    }
+}

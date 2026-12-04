@@ -13,7 +13,9 @@
 | macOS（Apple Silicon） | `macos-arm64.zip`   | `Gameplay Timestamps.app`     |
 | Linux x86_64           | `linux-x86_64.zip`  | `gameplay-timestamps-desktop` |
 
-録画を開くには、FFmpeg の `ffmpeg` と `ffprobe` をインストールしてください。右上の歯車から実行ファイルを個別に指定できます。空欄の項目はアプリの `PATH` から自動検出します。タイムスタンプの自動解析には、同じ PC で動く画像入力対応の OpenAI 互換サーバーも必要です。[ローカルモデルと OCR の設定](#解析環境の設定)
+録画を開くには、FFmpeg の `ffmpeg` と `ffprobe` をインストールしてください。右上の歯車から実行ファイルを個別に指定できます。空欄の項目はまずアプリの `PATH` から探します。macOS では、そこに見つからない場合に Homebrew の標準ディレクトリ（Apple Silicon は `/opt/homebrew/bin`、Intel Mac は `/usr/local/bin`）も探します。標準の場所に Homebrew でインストールした場合、Finder から起動しても自動検出できます。
+
+タイムスタンプの自動解析には、同じ PC で動く画像入力対応の OpenAI 互換サーバーも必要です。[ローカルモデルと OCR の設定](#解析環境の設定)
 
 ### Linux x86_64 で起動する
 

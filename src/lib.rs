@@ -31,6 +31,7 @@ mod sheet;
 mod speech;
 mod spelling;
 mod story;
+mod video_tool;
 mod visit;
 
 use std::path::{Path, PathBuf};

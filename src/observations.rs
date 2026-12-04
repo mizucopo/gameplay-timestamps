@@ -39,6 +39,22 @@ fn model_source_for_cache(source: &str) -> String {
     )
 }
 
+fn media_source_for_cache(source: &str) -> String {
+    // Executable discovery does not change the scan or its cache inputs.
+    // Preserve the original spelling of the two command constructors.
+    source
+        .replacen(
+            r#"crate::video_tool::command(self.ffprobe.as_deref(), "ffprobe")"#,
+            r#"Command::new(self.ffprobe.as_deref().unwrap_or(Path::new("ffprobe")))"#,
+            1,
+        )
+        .replacen(
+            r#"crate::video_tool::command(self.ffmpeg.as_deref(), "ffmpeg")"#,
+            r#"Command::new(self.ffmpeg.as_deref().unwrap_or(Path::new("ffmpeg")))"#,
+            1,
+        )
+}
+
 pub fn read_or_scan(
     a: &Analyzer<'_>,
     video: VideoSource<'_>,
@@ -61,7 +77,7 @@ pub fn read_or_scan(
         &model_source_for_cache(include_str!("model.rs")),
         include_str!("sheet.rs"),
         include_str!("scene.rs"),
-        include_str!("media.rs"),
+        &media_source_for_cache(include_str!("media.rs")),
     ] {
         hash.update(src);
     }
