@@ -478,9 +478,17 @@ async function stepFrame(direction: number): Promise<void> {
   }
 }
 
-function selectMarker(marker: Marker, focusRow = false): void {
+function selectMarker(
+  marker: Marker,
+  {
+    focusRow = false,
+    preservePlayback = false,
+  }: { focusRow?: boolean; preservePlayback?: boolean } = {},
+): void {
   review.select(marker);
-  video.pause();
+  if (!preservePlayback) {
+    video.pause();
+  }
   seek(marker.start);
   renderMarkers(focusRow);
 }
@@ -581,7 +589,9 @@ function renderMarkers(focusRow = false): void {
   let selectedButton: HTMLButtonElement | undefined;
   const rows = visible.map((marker) => {
     const row = document.createElement("li");
-    const main = button("", "marker-row", () => selectMarker(marker, true));
+    const main = button("", "marker-row", () =>
+      selectMarker(marker, { focusRow: true, preservePlayback: true }),
+    );
     main.setAttribute("aria-pressed", String(selected?.id === marker.id));
     main.title = markerLabel(marker);
     const origin = marker.seen === null ? "manual" : "automatic";
