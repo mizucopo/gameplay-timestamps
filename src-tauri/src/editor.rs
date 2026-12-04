@@ -15,6 +15,7 @@ use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_dialog::{DialogExt, FileDialogBuilder};
 
 use crate::{
+    autosave::{Autosave, Deletion, VideoKey},
     settings::Settings,
     thumbnail::{self, Thumbnails},
 };
@@ -22,7 +23,19 @@ use crate::{
 const VIDEO_EXTENSIONS: &[&str] = &["mp4", "m4v", "mov", "webm", "mkv"];
 
 #[derive(Default)]
-pub struct Editor(Mutex<Option<Arc<Recording>>>);
+pub struct Editor(Mutex<Selection>);
+
+#[derive(Default)]
+struct Selection {
+    id: u32,
+    recording: Option<Arc<Recording>>,
+    autosave: Option<ActiveAutosave>,
+}
+
+struct ActiveAutosave {
+    key: VideoKey,
+    revision: Option<String>,
+}
 
 struct Recording {
     path: PathBuf,
@@ -40,8 +53,11 @@ struct FrameTimes {
 
 #[derive(Serialize)]
 pub struct Video {
+    id: u32,
     path: String,
     duration: f64,
+    session: Option<Session>,
+    autosave_error: Option<String>,
     #[cfg(target_os = "linux")]
     preview_url: String,
 }
@@ -63,16 +79,11 @@ struct Marker {
     reviewed: bool,
 }
 
-#[derive(Deserialize, Serialize)]
-struct StoredSession {
-    video: PathBuf,
-    session: Session,
-}
-
 #[derive(Serialize)]
-pub struct OpenedSession {
-    video: Video,
-    session: Session,
+#[serde(rename_all = "camelCase")]
+pub struct AutosaveDeletionPlan {
+    video_id: Option<u32>,
+    video_name: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -82,43 +93,117 @@ pub struct Analysis {
 }
 
 impl Editor {
-    fn get(&self) -> Result<Arc<Recording>> {
+    fn selected(&self) -> Result<MutexGuard<'_, Selection>> {
         self.0
             .lock()
-            .map_err(|_| anyhow::anyhow!("動画の状態を取得できません"))?
+            .map_err(|_| anyhow::anyhow!("動画の状態を取得できません"))
+    }
+
+    fn get(&self) -> Result<Arc<Recording>> {
+        self.selected()?
+            .recording
             .clone()
             .context("先に動画を開いてください")
     }
 
-    fn set(&self, app: &AppHandle, recording: Recording) -> Result<Video> {
+    fn set(&self, app: &AppHandle, recording: Recording, mut media: File) -> Result<Video> {
         let path = recording
             .path
             .to_str()
             .context("動画パスを読み取れません")?
             .to_owned();
         let duration = recording.duration;
-        let mut selected = self
-            .0
-            .lock()
-            .map_err(|_| anyhow::anyhow!("動画の状態を更新できません"))?;
+        let mut selected = self.selected()?;
+        let (autosave, session, autosave_error) = match VideoKey::read(&recording.path, &mut media)
+        {
+            Ok(key) => {
+                let (revision, session, error) = match app.state::<Autosave>().load(&key, duration)
+                {
+                    Ok(Some(saved)) => (Some(saved.revision), Some(saved.session), None),
+                    Ok(None) => (None, None, None),
+                    Err(error) => (None, None, Some(error_message(error))),
+                };
+                (Some(ActiveAutosave { key, revision }), session, error)
+            }
+            Err(error) => (None, None, Some(error_message(error))),
+        };
         #[cfg(target_os = "linux")]
         let preview_url = app
             .state::<crate::preview::Preview>()
-            .select(&recording.path)?;
+            .select(&recording.path, media)?;
         #[cfg(not(target_os = "linux"))]
         app.asset_protocol_scope().allow_file(&recording.path)?;
-        *selected = Some(Arc::new(recording));
+        selected.id = selected.id.wrapping_add(1);
+        selected.recording = Some(Arc::new(recording));
+        selected.autosave = autosave;
         Ok(Video {
+            id: selected.id,
             path,
             duration,
+            session,
+            autosave_error,
             #[cfg(target_os = "linux")]
             preview_url,
         })
     }
+
+    fn save(&self, autosave: &Autosave, video_id: u32, session: &Session) -> Result<()> {
+        let mut selected = self.selected()?;
+        ensure!(selected.id == video_id, "開いている動画が変わりました");
+        let duration = selected
+            .recording
+            .as_ref()
+            .context("先に動画を開いてください")?
+            .duration;
+        let active = selected.autosave.as_mut().context("動画を識別できません")?;
+        let revision = autosave.save(&active.key, duration, session, active.revision.as_deref())?;
+        active.revision = Some(revision);
+        Ok(())
+    }
+
+    pub fn autosave_deletion_plan(&self) -> Result<AutosaveDeletionPlan> {
+        let selected = self.selected()?;
+        let video_name = selected.recording.as_ref().map(|recording| {
+            recording
+                .path
+                .file_name()
+                .unwrap_or(recording.path.as_os_str())
+                .to_string_lossy()
+                .into_owned()
+        });
+        Ok(AutosaveDeletionPlan {
+            video_id: video_name.as_ref().map(|_| selected.id),
+            video_name,
+        })
+    }
+
+    pub fn delete_autosaves(
+        &self,
+        autosave: &Autosave,
+        expected_id: Option<u32>,
+    ) -> Result<Deletion> {
+        let selected = self.selected()?;
+        ensure!(
+            expected_id == selected.recording.as_ref().map(|_| selected.id),
+            "開いている動画が変わりました。内容を確認してもう一度実行してください"
+        );
+        let keep = if selected.recording.is_some() {
+            Some(
+                selected
+                    .autosave
+                    .as_ref()
+                    .map(|active| &active.key)
+                    .context("開いている動画の自動保存データを識別できません")?,
+            )
+        } else {
+            None
+        };
+        autosave.delete(keep)
+    }
 }
 
 impl Recording {
-    fn open(path: &Path, tools: &VideoTools) -> Result<Self> {
+    fn open(path: &Path, tools: &VideoTools) -> Result<(Self, File)> {
         let path = path.canonicalize().context("元動画を開けません")?;
         ensure!(
             path.is_file()
@@ -132,14 +217,18 @@ impl Recording {
                     }),
             "対応する動画ファイルを指定してください"
         );
+        let media = File::open(&path).context("元動画を開けません")?;
         let (origin, duration) = tools.range(&path)?;
-        Ok(Self {
-            path,
-            origin,
-            duration,
-            frames: Mutex::default(),
-            thumbnails: Mutex::default(),
-        })
+        Ok((
+            Self {
+                path,
+                origin,
+                duration,
+                frames: Mutex::default(),
+                thumbnails: Mutex::default(),
+            },
+            media,
+        ))
     }
 
     fn frame_times(&self, tools: &VideoTools) -> Result<MutexGuard<'_, FrameTimes>> {
@@ -181,10 +270,10 @@ impl Recording {
 }
 
 impl Session {
-    fn validate(&self, duration: f64) -> Result<()> {
+    pub(crate) fn validate(&self, duration: f64) -> Result<()> {
         ensure!(
             self.version == 1,
-            "この確認ファイルの形式には対応していません"
+            "この自動保存データの形式には対応していません"
         );
         let mut ids = HashSet::new();
         let inside = |time: f64| (0.0..=duration).contains(&time);
@@ -200,7 +289,7 @@ impl Session {
                             .heading
                             .contains(['\r', '\n', '\u{0085}', '\u{2028}', '\u{2029}'])
                 }),
-            "確認ファイルのマーカーや時刻に無効な値があります"
+            "自動保存データのマーカーや時刻に無効な値があります"
         );
         Ok(())
     }
@@ -233,33 +322,17 @@ pub async fn choose_video(app: AppHandle) -> Response<Option<Video>> {
             return Ok(None);
         };
         let tools = app.state::<Settings>().video_tools()?;
-        let recording = Recording::open(&selection.into_path()?, &tools)?;
-        Ok(Some(app.state::<Editor>().set(&app, recording)?))
+        let (recording, media) = Recording::open(&selection.into_path()?, &tools)?;
+        Ok(Some(app.state::<Editor>().set(&app, recording, media)?))
     })
     .await
 }
 
 #[tauri::command]
-pub async fn choose_session(app: AppHandle) -> Response<Option<OpenedSession>> {
+pub async fn save_autosave(app: AppHandle, video_id: u32, session: Session) -> Response<()> {
     background(move || {
-        let selection = app
-            .dialog()
-            .file()
-            .add_filter("確認ファイル", &["json"])
-            .blocking_pick_file();
-        let Some(selection) = selection else {
-            return Ok(None);
-        };
-        let source = selection.into_path()?;
-        let review: StoredSession = serde_json::from_reader(File::open(&source)?)?;
-        let tools = app.state::<Settings>().video_tools()?;
-        let recording = Recording::open(&review.video, &tools)?;
-        review.session.validate(recording.duration)?;
-        let video = app.state::<Editor>().set(&app, recording)?;
-        Ok(Some(OpenedSession {
-            video,
-            session: review.session,
-        }))
+        app.state::<Editor>()
+            .save(&app.state::<Autosave>(), video_id, &session)
     })
     .await
 }
@@ -289,27 +362,6 @@ fn write_new_file(destination: &Path, write: impl FnOnce(&mut File) -> Result<()
         return Err(error.into());
     }
     Ok(())
-}
-
-#[tauri::command]
-pub async fn save_session(app: AppHandle, session: Session) -> Response<bool> {
-    background(move || {
-        let recording = app.state::<Editor>().get()?;
-        session.validate(recording.duration)?;
-        let stored = StoredSession {
-            video: recording.path.clone(),
-            session,
-        };
-        let dialog = app
-            .dialog()
-            .file()
-            .add_filter("確認ファイル", &["json"])
-            .set_file_name("確認作業.json");
-        save_file(dialog, |file| {
-            Ok(serde_json::to_writer_pretty(file, &stored)?)
-        })
-    })
-    .await
 }
 
 #[tauri::command]
@@ -464,41 +516,6 @@ pub async fn save_description(app: AppHandle, rows: Vec<ReviewRow>) -> Response<
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn confirmation_file_round_trips_source_position_and_reviewed_markers() -> Result<()> {
-        let directory = tempfile::tempdir()?;
-        let source = directory.path().join("source.mp4");
-        fs::write(&source, b"original recording")?;
-        let confirmation = directory.path().join("review.json");
-        let stored = StoredSession {
-            video: source.clone(),
-            session: Session {
-                version: 1,
-                game: "ゲーム".into(),
-                position: 4.125,
-                markers: vec![Marker {
-                    id: "marker".into(),
-                    start: 2.125,
-                    seen: Some(3.0),
-                    heading: "確認済みの場面".into(),
-                    reviewed: true,
-                }],
-            },
-        };
-        write_new_file(&confirmation, |file| {
-            Ok(serde_json::to_writer_pretty(file, &stored)?)
-        })?;
-        let restored: StoredSession = serde_json::from_reader(File::open(confirmation)?)?;
-        restored.session.validate(5.0)?;
-        assert_eq!(restored.video, source);
-        assert_eq!(restored.session.position, 4.125);
-        assert_eq!(restored.session.markers[0].seen, Some(3.0));
-        assert!(restored.session.markers[0].reviewed);
-        assert!(restored.session.validate(4.0).is_err());
-        assert_eq!(fs::read(source)?, b"original recording");
-        Ok(())
-    }
 
     #[test]
     fn export_is_complete_and_preserves_existing_files() -> Result<()> {

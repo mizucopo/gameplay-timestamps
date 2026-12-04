@@ -109,6 +109,16 @@ button.primary:hover:not(:disabled) {
   background: var(--blue-hover);
 }
 
+button.danger {
+  border-color: var(--error);
+  background: var(--error);
+  color: #fff;
+}
+
+button.danger:hover:not(:disabled) {
+  background: #842133;
+}
+
 .editor {
   display: flex;
   flex-direction: column;
@@ -177,15 +187,6 @@ button.secondary-danger {
   color: var(--amber);
 }
 
-.file-menu {
-  position: relative;
-  margin-left: auto;
-}
-
-.file-menu summary {
-  display: list-item;
-}
-
 .settings-trigger {
   position: relative;
 }
@@ -230,11 +231,6 @@ button.secondary-danger {
   border: 1px solid var(--line);
   border-radius: 6px;
   box-shadow: 0 8px 18px #22364f29;
-}
-
-.file-menu .menu {
-  position: absolute;
-  inset: calc(100% + 5px) 0 auto auto;
 }
 
 .marker-menu {
@@ -452,6 +448,10 @@ button.secondary-danger {
   align-items: center;
   gap: 5px;
   white-space: nowrap;
+}
+
+.export {
+  flex-wrap: wrap;
 }
 
 .history {
@@ -749,6 +749,10 @@ dialog h2 {
   font-size: 16px;
 }
 
+dialog p {
+  overflow-wrap: anywhere;
+}
+
 .dialog-actions {
   display: flex;
   justify-content: flex-end;
@@ -837,6 +841,10 @@ dialog h2 {
 
 .settings-error {
   color: var(--error);
+}
+
+#delete-autosaves {
+  justify-self: start;
 }
 
 .settings-window input[aria-invalid="true"] {

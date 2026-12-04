@@ -7,7 +7,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Result, anyhow};
 use axum::{
     Router,
     body::Body,
@@ -57,8 +57,8 @@ impl Preview {
         Ok(Self { state, server })
     }
 
-    pub fn select(&self, path: &Path) -> Result<String> {
-        let file = Arc::new(File::open(path).context("元動画を開けません")?);
+    pub fn select(&self, path: &Path, file: File) -> Result<String> {
+        let file = Arc::new(file);
         let token = Uuid::new_v4().to_string();
         let mut selection = self
             .state
@@ -137,7 +137,7 @@ mod tests {
         let preview = Preview::start()?;
         let client = reqwest::blocking::Client::builder().no_proxy().build()?;
 
-        let first_url = preview.select(&first)?;
+        let first_url = preview.select(&first, File::open(&first)?)?;
         fs::rename(&first, directory.path().join("moved.mp4"))?;
         symlink(&second, &first)?;
         let partial = client
@@ -148,7 +148,7 @@ mod tests {
         assert_eq!(partial.headers()[header::CONTENT_RANGE], "bytes 6-14/15");
         assert_eq!(partial.text()?, "recording");
 
-        let second_url = preview.select(&second)?;
+        let second_url = preview.select(&second, File::open(&second)?)?;
         assert_eq!(
             client.get(first_url).send()?.status(),
             StatusCode::NOT_FOUND

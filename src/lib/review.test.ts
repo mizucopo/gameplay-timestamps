@@ -23,9 +23,25 @@ describe("marker review", () => {
     expect(review.selected?.seen).toBe(5);
     review.undo();
     expect(review.selected).toEqual(detected);
-    expect(review.dirty).toBe(false);
+    expect(review.canUndo).toBe(false);
     review.redo();
     expect(review.selected).toEqual(edited);
+  });
+
+  it("replaces imported markers in a single undoable edit", () => {
+    const review = new Review();
+    const original = { ...detected, reviewed: true };
+    review.reset([original]);
+    review.select(original);
+
+    review.replaceAll([manual]);
+    expect(review.markers).toEqual([manual]);
+    expect(review.selected).toBeUndefined();
+    review.undo();
+    expect(review.selected).toEqual(original);
+    expect(review.canUndo).toBe(false);
+    review.redo();
+    expect(review.markers).toEqual([manual]);
   });
 
   it("navigates visible rows strictly before or after the current source time", () => {

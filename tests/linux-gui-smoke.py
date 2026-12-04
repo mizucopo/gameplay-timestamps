@@ -124,7 +124,7 @@ def webview(executable, work, env):
             driver.wait()
 
 
-def enter_path(path):
+def focus_file_dialog():
     def gtk_dialog():
         windows = subprocess.run(
             ["xdotool", "search", "--onlyvisible", "--name", ".+"],
@@ -143,6 +143,10 @@ def enter_path(path):
 
     window = wait_for("GTK file dialog", gtk_dialog)
     subprocess.run(["xdotool", "windowfocus", "--sync", window], check=True, timeout=5)
+
+
+def enter_path(path):
+    focus_file_dialog()
     subprocess.run(["xdotool", "key", "--clearmodifiers", "ctrl+l"], check=True, timeout=5)
     subprocess.run(["xdotool", "key", "--clearmodifiers", "ctrl+a"], check=True, timeout=5)
     subprocess.run(["xdotool", "type", "--clearmodifiers", "--", str(path)], check=True, timeout=5)
@@ -212,6 +216,138 @@ def verify_settings(execute, request):
     if execute("return document.querySelector('#analysis-model').value;") != saved_model:
         raise RuntimeError("The settings window did not restore the model saved on Escape")
     edit_and_close(settings, "")
+
+
+def import_ready(execute):
+    return execute("return document.querySelector('#load-text:enabled') !== null;")
+
+
+def marker_rows(execute):
+    return execute("""
+        return Array.from(document.querySelectorAll('#markers .marker-row'), row =>
+            Array.from(row.children, cell => cell.textContent));
+    """)
+
+
+def choose_text(execute, path):
+    wait_for("the text import button", lambda: import_ready(execute))
+    execute("document.querySelector('#load-text').click();")
+    enter_path(path)
+
+
+def verify_text_import(execute, video, output):
+    def replace_prompt():
+        return execute("return document.querySelector('#replace-markers').open;")
+
+    wait_for("text export completion", lambda: import_ready(execute))
+    execute("""
+        document.querySelector('#markers .marker-row').click();
+        document.querySelector('#reviewed').click();
+        document.querySelector('#add').click();
+    """)
+    original = marker_rows(execute)
+    if len(original) != 2 or original[0][2] != "✓":
+        raise RuntimeError(f"Missing reviewed marker and new row before import: {original!r}")
+
+    execute("document.querySelector('#load-text').click();")
+    focus_file_dialog()
+    subprocess.run(["xdotool", "key", "--clearmodifiers", "Escape"], check=True, timeout=5)
+    wait_for("the cancelled file selection", lambda: import_ready(execute))
+    if replace_prompt() or marker_rows(execute) != original:
+        raise RuntimeError("Cancelling the file selection changed markers")
+
+    for action in ("cancel", "escape"):
+        choose_text(execute, output)
+        wait_for("the replace-markers dialog", replace_prompt)
+        if action == "cancel":
+            execute("document.querySelector('#replace-markers button[value=cancel]').click();")
+        else:
+            subprocess.run(["xdotool", "key", "--clearmodifiers", "Escape"], check=True, timeout=5)
+        wait_for("the cancelled replacement", lambda: import_ready(execute))
+        if marker_rows(execute) != original:
+            raise RuntimeError(f"Replacement changed markers after {action}")
+
+    invalid = output.with_name("invalid.txt")
+    for content, message in [
+        (b"", "空"),
+        ("0:00 動画開始\n無効な行\n".encode(), "形式"),
+        ("0:00 動画開始\n0:04 範囲外\n".encode(), "再生範囲外"),
+        (bytes([255]), "読み込めません"),
+    ]:
+        invalid.write_bytes(content)
+        choose_text(execute, invalid)
+        wait_for(
+            "the text import error",
+            lambda: execute("return document.querySelector('#status.error')?.textContent || '';"),
+        )
+        if message not in execute("return document.querySelector('#status').textContent;"):
+            raise RuntimeError(f"Unexpected error importing {content!r}")
+        if replace_prompt() or marker_rows(execute) != original:
+            raise RuntimeError(f"Invalid import changed markers: {content!r}")
+
+    choose_text(execute, output)
+    wait_for("the replace-markers dialog", replace_prompt)
+    execute("document.querySelector('#replace-markers button[value=confirm]').click();")
+    wait_for("the confirmed replacement", lambda: import_ready(execute))
+    imported = [["00:00:00.000", "動画開始", "", "手動"]]
+    if marker_rows(execute) != imported:
+        raise RuntimeError("Expected the imported rows without evidence or review flags")
+
+    execute("document.querySelector('#open-video').click();")
+    enter_path(video)
+    wait_for(
+        "the restored video and imported markers",
+        lambda: import_ready(execute) and marker_rows(execute) == imported,
+    )
+
+
+def verify_long_text_import(execute, work):
+    video = work / "long.mp4"
+    output = work / "long.txt"
+    subprocess.run(
+        [
+            "ffmpeg", "-nostdin", "-v", "error",
+            "-f", "lavfi", "-i", "color=c=blue:s=160x90:r=2:d=3602",
+            "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", str(video),
+        ],
+        check=True,
+        timeout=20,
+    )
+    execute("document.querySelector('#open-video').click();")
+    enter_path(video)
+    wait_for(
+        "metadata for the long recording",
+        lambda: execute("return document.querySelector('#video').duration >= 3602;"),
+    )
+    execute("document.querySelector('#video').currentTime = 3601;")
+    wait_for(
+        "the position past one hour",
+        lambda: execute("""
+            const video = document.querySelector('#video');
+            return !video.seeking && video.currentTime === 3601;
+        """),
+    )
+    execute("""
+        document.querySelector('#add').click();
+        document.querySelector('#save-text').click();
+    """)
+    enter_path(output)
+    wait_for("the long recording timestamp export", output.is_file)
+    actual = output.read_text(encoding="utf-8")
+    if actual != "1:00:01 場面の記録\n":
+        raise RuntimeError(f"Unexpected timestamp export for the long recording: {actual!r}")
+
+    wait_for("the completion of long recording export", lambda: import_ready(execute))
+    execute("document.querySelector('#remove').click();")
+    if marker_rows(execute):
+        raise RuntimeError("Expected the marker list to be empty before direct import")
+
+    choose_text(execute, output)
+    expected = [["01:00:01.000", "場面の記録", "", "手動"]]
+    wait_for(
+        "direct import with no existing markers",
+        lambda: import_ready(execute) and marker_rows(execute) == expected,
+    )
 
 
 def verify(executable, work, fixture):
@@ -288,7 +424,9 @@ def verify(executable, work, fixture):
         saved = output.read_text(encoding="utf-8")
         if saved != "0:00 動画開始\n":
             raise RuntimeError(f"Unexpected timestamp export: {saved!r}")
-    print("Verified Linux settings, MP4 preview, frame analysis, timestamp display and TXT export.")
+        verify_text_import(execute, video, output)
+        verify_long_text_import(execute, work)
+    print("Verified Linux settings, MP4 preview, frame analysis, TXT export and import, and restored markers.")
 
 
 if __name__ == "__main__":
