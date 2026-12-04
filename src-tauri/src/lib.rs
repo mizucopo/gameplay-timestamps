@@ -1,8 +1,10 @@
+mod autosave;
 mod editor;
 #[cfg(target_os = "linux")]
 mod preview;
 mod settings;
 mod settings_window;
+mod text_import;
 mod thumbnail;
 
 use editor::Editor;
@@ -67,6 +69,7 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .setup(|app| {
             app.manage(Editor::default());
+            app.manage(autosave::Autosave::new(app.path().app_local_data_dir()?));
             app.manage(settings::Settings::new(
                 app.path().app_config_dir()?,
                 app.config().identifier.clone(),
@@ -77,8 +80,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             editor::choose_video,
-            editor::choose_session,
-            editor::save_session,
+            editor::save_autosave,
             editor::lookup_game,
             editor::analyze_video,
             editor::timeline_thumbnails,
@@ -86,6 +88,7 @@ pub fn run() {
             editor::step_frame,
             editor::copy_description,
             editor::save_description,
+            text_import::choose_description,
             editor::generate_thumbnail,
             editor::save_thumbnail,
             settings_window::open_settings,
@@ -93,6 +96,8 @@ pub fn run() {
             settings_window::read_settings,
             settings_window::update_setting,
             settings_window::choose_tool,
+            settings_window::plan_autosave_deletion,
+            settings_window::delete_autosaves,
         ])
         .run(tauri::generate_context!())
         .expect("failed to run Gameplay Timestamps");

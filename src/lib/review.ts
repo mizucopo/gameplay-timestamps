@@ -20,7 +20,6 @@ interface ReviewState {
 
 export class Review {
   private state: ReviewState = { markers: [], selectedId: null };
-  private saved = this.state.markers;
   private undoStack: ReviewState[] = [];
   private redoStack: ReviewState[] = [];
 
@@ -42,10 +41,6 @@ export class Review {
     return [...this.markers].sort((left, right) => left.start - right.start);
   }
 
-  get dirty(): boolean {
-    return this.state.markers !== this.saved;
-  }
-
   get canUndo(): boolean {
     return this.undoStack.length > 0;
   }
@@ -56,14 +51,9 @@ export class Review {
 
   reset(markers: Marker[]): void {
     this.state = { markers, selectedId: null };
-    this.saved = markers;
     this.undoStack = [];
     this.redoStack = [];
     this.onlyUnreviewed = false;
-  }
-
-  markSaved(): void {
-    this.saved = this.state.markers;
   }
 
   select(marker: Marker): void {
@@ -72,6 +62,10 @@ export class Review {
 
   add(marker: Marker): void {
     this.replace([...this.markers, marker], marker.id);
+  }
+
+  replaceAll(markers: Marker[]): void {
+    this.replace(markers, null);
   }
 
   update(marker: Marker): void {

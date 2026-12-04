@@ -3,7 +3,8 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindo
 use tauri_plugin_dialog::DialogExt;
 
 use crate::{
-    editor::{Response, background},
+    autosave::{Autosave, Deletion},
+    editor::{AutosaveDeletionPlan, Editor, Response, background},
     settings::{SettingField, Settings, SettingsView},
 };
 
@@ -73,7 +74,7 @@ pub async fn open_settings(main: WebviewWindow) -> Response<()> {
         }
         let window = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("settings.html".into()))
             .title("設定")
-            .inner_size(570.0, 450.0)
+            .inner_size(570.0, 550.0)
             .min_inner_size(400.0, 340.0)
             .theme(Some(tauri::Theme::Light))
             .parent(&main)?
@@ -92,6 +93,26 @@ pub async fn open_settings(main: WebviewWindow) -> Response<()> {
             return Err(error.into());
         }
         Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn plan_autosave_deletion(window: WebviewWindow) -> Response<AutosaveDeletionPlan> {
+    background(move || {
+        from_settings(&window)?;
+        window.state::<Editor>().autosave_deletion_plan()
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn delete_autosaves(window: WebviewWindow, video_id: Option<u32>) -> Response<Deletion> {
+    background(move || {
+        from_settings(&window)?;
+        window
+            .state::<Editor>()
+            .delete_autosaves(&window.state::<Autosave>(), video_id)
     })
     .await
 }

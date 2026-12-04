@@ -2,15 +2,23 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
+import { VideoAutosave } from "./lib/autosave.js";
+import { confirmDialog } from "./lib/confirm.js";
 import { element, errorMessage } from "./lib/dom.js";
 import { composing, formatTime, parseTime, quantizeTime, Review, shortcut } from "./lib/review.js";
 import type { Marker, Session } from "./lib/review.js";
 import { ThumbnailPanel } from "./lib/thumbnails.js";
 
 interface VideoInfo {
+  id: number;
   path: string;
   duration: number;
   preview_url?: string;
+}
+
+interface OpenedVideo extends VideoInfo {
+  session: Session | null;
+  autosave_error: string | null;
 }
 
 interface Analysis {
@@ -29,10 +37,10 @@ const gameChoice = element("game-choice", HTMLDialogElement);
 const gameCandidates = element("game-candidates", HTMLElement);
 const analyze = element("analyze", HTMLButtonElement);
 const openVideo = element("open-video", HTMLButtonElement);
-const openSession = element("open-session", HTMLButtonElement);
-const saveSession = element("save-session", HTMLButtonElement);
 const openSettings = element("open-settings", HTMLButtonElement);
+const workspace = element("editor", HTMLElement);
 const status = element("status", HTMLElement);
+const autosaveError = element("autosave-error", HTMLElement);
 const play = element("play", HTMLButtonElement);
 const backward = element("step-back", HTMLButtonElement);
 const forward = element("step-forward", HTMLButtonElement);
@@ -54,6 +62,7 @@ const goStart = element("go-start", HTMLButtonElement);
 const goSeen = element("go-seen", HTMLButtonElement);
 const remove = element("remove", HTMLButtonElement);
 const copy = element("copy", HTMLButtonElement);
+const loadText = element("load-text", HTMLButtonElement);
 const saveText = element("save-text", HTMLButtonElement);
 const tracks = element("tracks", HTMLElement);
 const waveform = element("waveform", HTMLCanvasElement);
@@ -61,6 +70,7 @@ const waveformStatus = element("waveform-status", HTMLElement);
 const playhead = element("playhead", HTMLElement);
 const menu = element("marker-menu", HTMLElement);
 const discard = element("discard", HTMLDialogElement);
+const replaceMarkers = element("replace-markers", HTMLDialogElement);
 
 const review = new Review();
 const playbackRates = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
@@ -70,11 +80,29 @@ let playbackRevision = 0;
 let playbackRate: (typeof playbackRates)[number] = 1;
 let frameStepPending = false;
 let busy = false;
+let suspending = false;
 let broadGameQuery: string | null = null;
 let pendingPosition = 0;
 let refreshingClock = false;
 let menuAnchor: HTMLElement | null = null;
 const composingInputs = new Set<EventTarget>();
+const saves = new VideoAutosave(
+  () => ({
+    version: 1,
+    game: game.value,
+    position: quantizeTime(position()),
+    markers: review.markers,
+  }),
+  (videoId, session) => invoke("save_autosave", { videoId, session }),
+  (message) => {
+    const text = message ?? "";
+    if (text !== autosaveError.textContent) {
+      autosaveError.textContent = text;
+      autosaveError.title = text;
+      autosaveError.hidden = message === null;
+    }
+  },
+);
 const thumbnails = new ThumbnailPanel({
   begin: () => {
     if (busy) {
@@ -109,7 +137,7 @@ function restoreEditor(): void {
 }
 
 async function showSettings(): Promise<void> {
-  if (document.body.inert) {
+  if (document.body.inert || openSettings.disabled || suspending) {
     return;
   }
   closeMenu();
@@ -147,6 +175,7 @@ function seek(target: number): void {
     video.currentTime = pendingPosition;
   }
   renderClock();
+  scheduleAutosave();
 }
 
 function renderClock(): void {
@@ -184,8 +213,6 @@ function transportState(): void {
 
 function controlState(): void {
   openVideo.disabled = busy;
-  openSession.disabled = busy;
-  saveSession.disabled = busy || source === null;
   game.disabled = busy;
   const query = game.value.trim();
   const refineGame = query === broadGameQuery;
@@ -205,36 +232,47 @@ function controlState(): void {
   markers.inert = busy;
   pins.inert = busy;
   copy.disabled = busy || review.markers.length === 0;
+  loadText.disabled = busy || source === null;
   saveText.disabled = copy.disabled;
   thumbnails.update(source !== null, busy);
   transportState();
 }
 
-function begin(message: string): void {
+function begin(message: string, blockSettings = false): void {
   busy = true;
+  openSettings.disabled = blockSettings;
   notice(message);
   controlState();
 }
 
 function end(): void {
   busy = false;
+  openSettings.disabled = false;
   controlState();
 }
 
-function confirmDiscard(): Promise<boolean> {
-  if (discard.open) {
-    return Promise.resolve(false);
+function scheduleAutosave(): void {
+  if (source && !suspending) {
+    saves.schedule();
   }
-  if (!review.dirty) {
-    return Promise.resolve(true);
+}
+
+function pauseEditor(): boolean {
+  const wasPlaying = !video.paused;
+  suspending = true;
+  workspace.inert = true;
+  closeMenu();
+  video.pause();
+  playbackRevision++;
+  return wasPlaying;
+}
+
+function resumeEditor(wasPlaying: boolean): void {
+  suspending = false;
+  workspace.inert = false;
+  if (wasPlaying) {
+    void video.play().catch((error: unknown) => notice(errorMessage(error), true));
   }
-  return new Promise((resolve) => {
-    discard.returnValue = "";
-    discard.addEventListener("close", () => resolve(discard.returnValue === "discard"), {
-      once: true,
-    });
-    discard.showModal();
-  });
 }
 
 function applySpeed(): void {
@@ -253,7 +291,9 @@ function stepSpeed(direction: -1 | 1): void {
   transportState();
 }
 
-function loadVideo(next: VideoInfo, session?: Session): void {
+function loadVideo({ session, autosave_error: loadError, ...next }: OpenedVideo): void {
+  game.value = session?.game ?? (source ? "" : game.value);
+  broadGameQuery = null;
   sourceVersion++;
   playbackRevision++;
   source = next;
@@ -262,16 +302,22 @@ function loadVideo(next: VideoInfo, session?: Session): void {
   review.reset(session?.markers ?? []);
   unreviewed.checked = false;
   frameStepPending = false;
-  if (session) {
-    game.value = session.game;
-    broadGameQuery = null;
-  }
   element("video-name", HTMLElement).textContent = next.path.split(/[/\\]/u).pop() ?? next.path;
   element("video-name", HTMLElement).title = next.path;
   element("preview-empty", HTMLElement).hidden = true;
   playhead.hidden = false;
   video.src = next.preview_url ?? convertFileSrc(next.path);
   video.load();
+  saves.open(
+    next.id,
+    {
+      version: 1,
+      game: session?.game ?? "",
+      position: quantizeTime(pendingPosition),
+      markers: review.markers,
+    },
+    loadError,
+  );
   applySpeed();
   renderMarkers();
   renderClock();
@@ -279,36 +325,50 @@ function loadVideo(next: VideoInfo, session?: Session): void {
 }
 
 async function chooseVideo(): Promise<void> {
-  if (busy || !(await confirmDiscard())) {
+  if (busy || suspending) {
     return;
   }
+  const resumePlayback = pauseEditor();
+  let changedVideo = false;
   begin("動画を開いています…");
   try {
-    const chosen = await invoke<VideoInfo | null>("choose_video");
+    if (!(await saves.flush()) && !(await confirmDialog(discard))) {
+      notice("");
+      return;
+    }
+    const chosen = await invoke<OpenedVideo | null>("choose_video");
     if (chosen) {
       loadVideo(chosen);
+      changedVideo = true;
     }
-    notice("");
+    notice(chosen?.session ? "自動保存した作業を復元しました" : "");
   } catch (error) {
     notice(errorMessage(error), true);
   } finally {
+    resumeEditor(!changedVideo && resumePlayback);
     end();
+    scheduleAutosave();
   }
 }
 
-async function chooseSession(): Promise<void> {
-  if (busy || !(await confirmDiscard())) {
+async function importDescription(): Promise<void> {
+  if (busy || !source) {
     return;
   }
-  begin("確認ファイルを開いています…");
+  begin("", true);
   try {
-    const chosen = await invoke<{ video: VideoInfo; session: Session } | null>("choose_session");
-    if (chosen) {
-      loadVideo(chosen.video, chosen.session);
-      notice("確認ファイルを開きました");
-    } else {
-      notice("");
+    const rows = await invoke<Pick<Marker, "start" | "heading">[] | null>("choose_description", {
+      duration: duration(),
+    });
+    if (!rows || (review.markers.length > 0 && !(await confirmDialog(replaceMarkers)))) {
+      return;
     }
+    review.replaceAll(rows.map((row) => ({ ...row, id: markerId(), seen: null, reviewed: false })));
+    review.onlyUnreviewed = false;
+    unreviewed.checked = false;
+    renderMarkers();
+    notice(`テキストを読み込みました · ${rows.length} 件`);
+    void saves.flush();
   } catch (error) {
     notice(errorMessage(error), true);
   } finally {
@@ -318,12 +378,10 @@ async function chooseSession(): Promise<void> {
 
 async function findGame(): Promise<void> {
   const query = game.value.trim();
-  if (!query || busy || discard.open || gameChoice.open) {
+  if (!query || busy || gameChoice.open) {
     return;
   }
-  // Game lookup can open a follow-up dialog that needs the editor's focus.
-  openSettings.disabled = true;
-  begin("ゲーム名の候補を探しています…");
+  begin("ゲーム名の候補を探しています…", true);
   let result: GameLookup;
   try {
     result = await invoke<GameLookup>("lookup_game", { query });
@@ -332,7 +390,6 @@ async function findGame(): Promise<void> {
     return;
   } finally {
     end();
-    openSettings.disabled = false;
   }
 
   broadGameQuery = result.status === "refine" ? query : null;
@@ -356,6 +413,7 @@ async function findGame(): Promise<void> {
       option.textContent = name;
       option.addEventListener("click", () => {
         game.value = name;
+        scheduleAutosave();
         controlState();
         gameChoice.close();
       });
@@ -367,7 +425,7 @@ async function findGame(): Promise<void> {
 
 async function analyzeVideo(): Promise<void> {
   const title = game.value.trim();
-  if (!source || !title || busy || !(await confirmDiscard())) {
+  if (!source || !title || busy) {
     return;
   }
   broadGameQuery = null;
@@ -387,32 +445,9 @@ async function analyzeVideo(): Promise<void> {
     notice(`解析完了 · ${result.markers.length} 件`);
     status.title = result.output;
     renderMarkers();
+    scheduleAutosave();
   } catch (error) {
     notice(`解析失敗 · ${errorMessage(error)}`, true);
-  } finally {
-    end();
-  }
-}
-
-async function saveReview(): Promise<void> {
-  if (!source || busy) {
-    return;
-  }
-  const session: Session = {
-    version: 1,
-    game: game.value,
-    position: position(),
-    markers: review.markers,
-  };
-  begin("確認ファイルを保存しています…");
-  try {
-    const saved = await invoke<boolean>("save_session", { session });
-    if (saved) {
-      review.markSaved();
-    }
-    notice(saved ? "確認ファイルを保存しました" : "");
-  } catch (error) {
-    notice(errorMessage(error), true);
   } finally {
     end();
   }
@@ -496,6 +531,7 @@ function addMarker(): void {
     heading: "場面の記録",
     reviewed: false,
   });
+  scheduleAutosave();
   renderMarkers();
 }
 
@@ -504,6 +540,7 @@ function removeMarker(marker?: Marker): void {
     return;
   }
   review.remove(marker);
+  scheduleAutosave();
   renderMarkers();
 }
 
@@ -512,6 +549,7 @@ function changeHistory(direction: "undo" | "redo"): void {
     return;
   }
   review[direction]();
+  scheduleAutosave();
   renderMarkers();
 }
 
@@ -800,13 +838,20 @@ function editField(event: KeyboardEvent, field: HTMLInputElement): void {
       review.update({ ...marker, heading: caption });
     }
     notice("");
+    scheduleAutosave();
   }
   field.blur();
   renderMarkers();
 }
 
 function handleShortcut(event: KeyboardEvent): void {
-  if (document.body.inert || discard.open || gameChoice.open || event.defaultPrevented) {
+  if (
+    document.body.inert ||
+    suspending ||
+    replaceMarkers.open ||
+    gameChoice.open ||
+    event.defaultPrevented
+  ) {
     return;
   }
   if (!menu.hidden) {
@@ -885,22 +930,21 @@ openVideo.addEventListener("click", () => void chooseVideo());
 void listen("settings-closed", restoreEditor)
   .then(() => openSettings.addEventListener("click", () => void showSettings()))
   .catch((error: unknown) => notice(errorMessage(error), true));
-openSession.addEventListener("click", () => {
-  openSession.closest("details")?.removeAttribute("open");
-  void chooseSession();
-});
-saveSession.addEventListener("click", () => {
-  saveSession.closest("details")?.removeAttribute("open");
-  void saveReview();
-});
 element("analyze-form", HTMLFormElement).addEventListener("submit", (event) => {
   event.preventDefault();
   void analyzeVideo();
 });
-game.addEventListener("input", controlState);
+game.addEventListener("input", (event) => {
+  controlState();
+  if (!composingInputs.has(game) && !(event instanceof InputEvent && event.isComposing)) {
+    scheduleAutosave();
+  }
+});
+game.addEventListener("compositionend", scheduleAutosave);
 lookupGame.addEventListener("click", () => void findGame());
 gameChoice.addEventListener("close", () => game.focus());
 copy.addEventListener("click", () => void exportDescription("copy_description"));
+loadText.addEventListener("click", () => void importDescription());
 saveText.addEventListener("click", () => void exportDescription("save_description"));
 
 video.addEventListener("loadedmetadata", () => {
@@ -923,6 +967,13 @@ for (const name of ["play", "pause", "ended", "timeupdate", "seeked"]) {
     transportState();
   });
 }
+video.addEventListener("pause", scheduleAutosave);
+video.addEventListener("ended", scheduleAutosave);
+setInterval(() => {
+  if (source && !suspending && !video.paused) {
+    void saves.flush();
+  }
+}, 5000);
 play.addEventListener("click", togglePlayback);
 backward.addEventListener("click", () => void stepFrame(-1));
 forward.addEventListener("click", () => void stepFrame(1));
@@ -958,6 +1009,7 @@ goSeen.addEventListener("click", () => {
 reviewed.addEventListener("change", () => {
   if (review.selected) {
     review.update({ ...review.selected, reviewed: reviewed.checked });
+    scheduleAutosave();
     renderMarkers();
   }
 });
@@ -994,12 +1046,14 @@ document.addEventListener("pointerdown", (event) => {
 document.addEventListener("keydown", handleShortcut);
 void getCurrentWindow()
   .onCloseRequested(async (event) => {
-    if (document.body.inert) {
+    if (busy || document.body.inert || suspending || gameChoice.open) {
       event.preventDefault();
       return;
     }
-    if (!(await confirmDiscard())) {
+    const resumePlayback = pauseEditor();
+    if (!(await saves.flush()) && !(await confirmDialog(discard))) {
       event.preventDefault();
+      resumeEditor(resumePlayback);
     }
   })
   .catch((error: unknown) => notice(errorMessage(error), true));

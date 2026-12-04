@@ -113,11 +113,30 @@
             <p id="gemini-key-error" class="settings-error" role="alert" hidden></p>
           </div>
         </fieldset>
+        <fieldset class="settings-section" disabled>
+          <legend>自動保存データ</legend>
+          <p class="settings-hint">開いている動画の作業データは残します。</p>
+          <button id="delete-autosaves" type="button" class="secondary-danger">
+            自動保存データを一括削除…
+          </button>
+          <p id="autosave-deletion-status" class="settings-hint" role="status" hidden></p>
+        </fieldset>
       </div>
       <p class="settings-hint">
         変更は自動保存されます。未設定の項目には環境変数や既定値が使われます。
       </p>
       <p id="settings-status" class="settings-error" role="alert" hidden></p>
     </main>
+    <dialog id="confirm-delete-autosaves" aria-labelledby="delete-autosaves-heading">
+      <form method="dialog">
+        <h2 id="delete-autosaves-heading"></h2>
+        <p id="keep-autosave" hidden></p>
+        <p>削除した作業データは復元できません。</p>
+        <div class="dialog-actions">
+          <button value="cancel" autofocus>キャンセル</button>
+          <button value="confirm" class="danger">一括削除</button>
+        </div>
+      </form>
+    </dialog>
   </body>
 </html>

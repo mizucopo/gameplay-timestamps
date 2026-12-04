@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
+import { confirmDialog } from "./lib/confirm.js";
 import { element, errorMessage } from "./lib/dom.js";
 import { SettingsSaves } from "./lib/settings-saves.js";
 
@@ -26,12 +27,26 @@ interface SettingsView {
   errors: Partial<Record<Field, string>>;
 }
 
+interface AutosaveDeletionPlan {
+  videoId: number | null;
+  videoName: string | null;
+}
+
+interface AutosaveDeletion {
+  deleted: number;
+  failed: number;
+}
+
 const sections = document.querySelectorAll<HTMLFieldSetElement>(".settings-section");
 const status = element("settings-status", HTMLElement);
+const deleteAutosaves = element("delete-autosaves", HTMLButtonElement);
+const deleteDialog = element("confirm-delete-autosaves", HTMLDialogElement);
+const deletionStatus = element("autosave-deletion-status", HTMLElement);
 const fields = Object.keys(ids) as Field[];
 let loaded = false;
 let choosingPath = false;
 let closing = false;
+let deleting = false;
 let failureCount = 0;
 
 function input(field: Field): HTMLInputElement {
@@ -102,7 +117,7 @@ function enableFields(enabled: boolean): void {
 }
 
 async function dismiss(): Promise<void> {
-  if (closing || choosingPath) {
+  if (closing || choosingPath || deleting) {
     return;
   }
   closing = true;
@@ -125,6 +140,52 @@ async function dismiss(): Promise<void> {
   }
 }
 
+function reportDeletion(message: string, failed = false): void {
+  deletionStatus.textContent = message;
+  deletionStatus.hidden = !message;
+  deletionStatus.classList.toggle("settings-error", failed);
+}
+
+async function deleteSavedWork(): Promise<void> {
+  if (closing || deleting || choosingPath) {
+    return;
+  }
+  deleting = true;
+  deleteAutosaves.disabled = true;
+  try {
+    const { videoId, videoName } = await invoke<AutosaveDeletionPlan>("plan_autosave_deletion");
+    element("delete-autosaves-heading", HTMLElement).textContent = videoName
+      ? "他の動画の自動保存データを削除しますか？"
+      : "すべての自動保存データを削除しますか？";
+    const keep = element("keep-autosave", HTMLElement);
+    keep.textContent = videoName ? `開いている「${videoName}」の作業データは残します。` : "";
+    keep.hidden = !videoName;
+    if (!(await confirmDialog(deleteDialog))) {
+      return;
+    }
+    reportDeletion("自動保存データを削除しています…");
+    const { deleted, failed } = await invoke<AutosaveDeletion>("delete_autosaves", { videoId });
+    if (failed) {
+      reportDeletion(
+        `削除できたデータは ${deleted} 件、削除できなかったデータは ${failed} 件です。`,
+        true,
+      );
+    } else {
+      reportDeletion(
+        deleted
+          ? `自動保存データを ${deleted} 件削除しました。`
+          : "削除する自動保存データはありません。",
+      );
+    }
+  } catch (error) {
+    reportDeletion(`自動保存データを削除できませんでした · ${errorMessage(error)}`, true);
+  } finally {
+    deleting = false;
+    deleteAutosaves.disabled = false;
+    deleteAutosaves.focus();
+  }
+}
+
 async function initialize(): Promise<void> {
   const window = getCurrentWindow();
   await window.onCloseRequested((event) => {
@@ -132,7 +193,7 @@ async function initialize(): Promise<void> {
     void dismiss();
   });
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !event.isComposing) {
+    if (event.key === "Escape" && !event.isComposing && !deleteDialog.open) {
       event.preventDefault();
       void dismiss();
     }
@@ -179,4 +240,5 @@ for (const [id, field] of [
     edit(field);
   });
 }
+deleteAutosaves.addEventListener("click", () => void deleteSavedWork());
 void initialize().catch((error: unknown) => showStatus(errorMessage(error)));
