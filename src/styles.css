@@ -823,6 +823,10 @@ dialog h2 {
   grid-column: 1 / -1;
 }
 
+.settings-hint-path {
+  white-space: nowrap;
+}
+
 .settings-file,
 .settings-key {
   display: grid;
