@@ -32,13 +32,13 @@ impl VideoTools {
     }
 
     pub(crate) fn ffprobe(&self) -> Command {
-        let mut cmd = Command::new(self.ffprobe.as_deref().unwrap_or(Path::new("ffprobe")));
+        let mut cmd = crate::video_tool::command(self.ffprobe.as_deref(), "ffprobe");
         cmd.args(["-v", "error", "-protocol_whitelist", "file,pipe"]);
         cmd
     }
 
     pub(crate) fn ffmpeg(&self) -> Command {
-        let mut cmd = Command::new(self.ffmpeg.as_deref().unwrap_or(Path::new("ffmpeg")));
+        let mut cmd = crate::video_tool::command(self.ffmpeg.as_deref(), "ffmpeg");
         cmd.args([
             "-nostdin",
             "-v",
