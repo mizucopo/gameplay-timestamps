@@ -296,6 +296,48 @@ fn profile_dir() -> keyring::Result<PathBuf> {
     Ok(path)
 }
 
+#[cfg(windows)]
+fn profile_dir() -> keyring::Result<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::System::Com::CoTaskMemFree;
+    use windows_sys::Win32::UI::Shell::{FOLDERID_Profile, SHGetKnownFolderPath};
+    let failure =
+        || keyring::Error::Invalid("credentials".into(), "user profile unavailable".into());
+    let mut ptr = std::ptr::null_mut();
+    // SAFETY: the API allocates a NUL-terminated UTF-16 path for the current user.
+    let status =
+        unsafe { SHGetKnownFolderPath(&FOLDERID_Profile, 0, std::ptr::null_mut(), &mut ptr) };
+    if status < 0 || ptr.is_null() {
+        return Err(failure());
+    }
+    let mut len = 0;
+    // SAFETY: the returned buffer is a valid NUL-terminated UTF-16 string.
+    unsafe {
+        while *ptr.add(len) != 0 {
+            len += 1;
+        }
+    }
+    // SAFETY: len was measured before the buffer is freed.
+    let path = PathBuf::from(std::ffi::OsString::from_wide(unsafe {
+        std::slice::from_raw_parts(ptr, len)
+    }));
+    // SAFETY: SHGetKnownFolderPath allocates the buffer with CoTaskMemAlloc.
+    unsafe {
+        CoTaskMemFree(ptr.cast());
+    }
+    if !path.is_absolute() {
+        return Err(failure());
+    }
+    Ok(path)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn profile_dir() -> keyring::Result<PathBuf> {
+    Err(keyring::Error::NoStorageAccess(Box::new(
+        std::io::Error::from(std::io::ErrorKind::Unsupported),
+    )))
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -351,46 +393,4 @@ mod tests {
             path("/other-home", "/other-config")
         );
     }
-}
-
-#[cfg(windows)]
-fn profile_dir() -> keyring::Result<PathBuf> {
-    use std::os::windows::ffi::OsStringExt;
-    use windows_sys::Win32::System::Com::CoTaskMemFree;
-    use windows_sys::Win32::UI::Shell::{FOLDERID_Profile, SHGetKnownFolderPath};
-    let failure =
-        || keyring::Error::Invalid("credentials".into(), "user profile unavailable".into());
-    let mut ptr = std::ptr::null_mut();
-    // SAFETY: the API allocates a NUL-terminated UTF-16 path for the current user.
-    let status =
-        unsafe { SHGetKnownFolderPath(&FOLDERID_Profile, 0, std::ptr::null_mut(), &mut ptr) };
-    if status < 0 || ptr.is_null() {
-        return Err(failure());
-    }
-    let mut len = 0;
-    // SAFETY: the returned buffer is a valid NUL-terminated UTF-16 string.
-    unsafe {
-        while *ptr.add(len) != 0 {
-            len += 1;
-        }
-    }
-    // SAFETY: len was measured before the buffer is freed.
-    let path = PathBuf::from(std::ffi::OsString::from_wide(unsafe {
-        std::slice::from_raw_parts(ptr, len)
-    }));
-    // SAFETY: SHGetKnownFolderPath allocates the buffer with CoTaskMemAlloc.
-    unsafe {
-        CoTaskMemFree(ptr.cast());
-    }
-    if !path.is_absolute() {
-        return Err(failure());
-    }
-    Ok(path)
-}
-
-#[cfg(not(any(unix, windows)))]
-fn profile_dir() -> keyring::Result<PathBuf> {
-    Err(keyring::Error::NoStorageAccess(Box::new(
-        std::io::Error::from(std::io::ErrorKind::Unsupported),
-    )))
 }
