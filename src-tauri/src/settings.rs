@@ -431,7 +431,7 @@ fn key_for_operation_with(
     result.map_err(keyring_error)
 }
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(target_os = "linux")]
 fn missing_secret_service(error: &(dyn std::error::Error + 'static)) -> bool {
     fn missing_fdo(error: &zbus::fdo::Error) -> bool {
         matches!(
@@ -451,7 +451,7 @@ fn missing_secret_service(error: &(dyn std::error::Error + 'static)) -> bool {
     }
 }
 
-#[cfg(not(any(target_os = "linux", test)))]
+#[cfg(not(target_os = "linux"))]
 fn missing_secret_service(_error: &(dyn std::error::Error + 'static)) -> bool {
     false
 }
@@ -651,6 +651,7 @@ mod tests {
         assert!(key_for_operation_with(failure(), &guard, false, &shared, true).is_err());
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn linux_accepts_only_the_structured_missing_service_errors() {
         let directory = tempfile::tempdir().unwrap();
