@@ -51,6 +51,10 @@ jobs:
             npm install
           fi
 
+      - name: Verify credential storage contract
+        timeout-minutes: 20
+        run: python3 .github/scripts/check-credential-contract.py
+
       - name: Run quality gate
         timeout-minutes: 20
         run: npm run check

@@ -1,0 +1,16 @@
+name: Repository Template Policy PR Event
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review, edited]
+
+permissions: {}
+
+jobs:
+  signal:
+    if: github.event.pull_request.base.ref == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Signal the default-branch policy workflow
+        run: exit 0

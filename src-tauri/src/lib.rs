@@ -1,8 +1,9 @@
 mod autosave;
+pub mod credentials;
 mod editor;
 #[cfg(target_os = "linux")]
 mod preview;
-mod settings;
+pub mod settings;
 mod settings_window;
 mod text_import;
 mod thumbnail;

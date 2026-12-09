@@ -1401,8 +1401,10 @@ dependencies = [
  "gameplay-timestamps",
  "image",
  "keyring",
+ "libc",
  "mime_guess",
  "reqwest",
+ "secret-service",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -1414,6 +1416,8 @@ dependencies = [
  "tokio",
  "tower-http",
  "uuid",
+ "windows-sys 0.61.2",
+ "zbus",
 ]
 
 [[package]]
