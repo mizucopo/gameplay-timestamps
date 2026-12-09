@@ -1,4 +1,4 @@
-_commit: a91c74e
+_commit: 024e89c
 _src_path: git@github.com:mizucopo/repo-template.git
 author_email: mizu.copo@gmail.com
 author_name: みず
@@ -17,6 +17,9 @@ rust_quality_gate: cargo
 rust_quality_locked: false
 rust_quality_unittest: true
 rust_version: stable
+tauri_credential_contract: true
+tauri_credential_legacy_migration: false
+tauri_credential_retired_cleanup: false
 tauri_distribution_licenses:
 - licenses/THIRD-PARTY-NOTICES.txt
 tauri_distribution_smoke: false
@@ -37,6 +40,9 @@ tauri_release_targets:
 - x86_64-pc-windows-msvc
 - aarch64-pc-windows-msvc
 - aarch64-apple-darwin
+tauri_updater_public_key: ''
+tauri_updater_repository: ''
+tauri_updater_targets: []
 tauri_version: 0.1.0
 use_chrome_extension: false
 use_dependabot_docker_compose: false

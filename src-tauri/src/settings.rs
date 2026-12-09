@@ -4,6 +4,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
+use crate::credentials::{Backend, Field, Layout, OsBackend, Store, configured_path, lock_path};
 use anyhow::{Context, Result, anyhow, ensure};
 use gameplay_timestamps::review::{
     game::{ModelOverrides, validate_model_url},
@@ -90,6 +91,31 @@ impl Settings {
     }
 
     pub fn read(&self) -> Result<SettingsView> {
+        self.read_with(|key, guard, present| key.read(&self.service, guard, present))
+    }
+
+    /// Exercise the same settings read with an injected isolated store.
+    pub fn read_with_backend<B: Backend + Clone>(
+        &self,
+        backend: B,
+        lock: PathBuf,
+        layout: Layout,
+    ) -> Result<SettingsView> {
+        self.read_with(|key, guard, present| {
+            record_key_read(
+                Store::new(backend.clone(), lock.clone(), layout)
+                    .get(key.field())
+                    .and_then(|value| value.ok_or(keyring::Error::NoEntry)),
+                guard,
+                present,
+            )
+        })
+    }
+
+    fn read_with(
+        &self,
+        mut read_key: impl FnMut(SecureKey, &Path, &mut bool) -> keyring::Result<Option<String>>,
+    ) -> Result<SettingsView> {
         let mut known = self.lock()?;
         let known = &mut *known;
         let values = self.file()?;
@@ -106,7 +132,7 @@ impl Settings {
                 &mut known.gemini,
             ),
         ] {
-            if let Err(error) = key.read(&self.service, &key.guard_path(&self.path), present) {
+            if let Err(error) = read_key(key, &key.guard_path(&self.path), present) {
                 errors.insert(field, keyring_error(error).to_string());
             }
         }
@@ -274,16 +300,11 @@ impl SecureKey {
         settings_path.with_file_name(format!("{}.configured", self.account()))
     }
 
-    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-    fn entry(self, service: &str) -> keyring::Result<keyring::Entry> {
-        keyring::Entry::new(service, self.account())
-    }
-
-    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
-    fn entry(self, _service: &str) -> keyring::Result<keyring::Entry> {
-        Err(keyring::Error::NoStorageAccess(Box::new(
-            std::io::Error::from(ErrorKind::Unsupported),
-        )))
+    fn field(self) -> Field {
+        match self {
+            Self::Analysis => Field::Analysis,
+            Self::Gemini => Field::Gemini,
+        }
     }
 
     fn read(
@@ -293,7 +314,11 @@ impl SecureKey {
         present: &mut bool,
     ) -> keyring::Result<Option<String>> {
         record_key_read(
-            self.entry(service).and_then(|entry| entry.get_password()),
+            lock_path(service).and_then(|path| {
+                Store::new(OsBackend { service }, path, credential_layout())
+                    .get(self.field())
+                    .and_then(|value| value.ok_or(keyring::Error::NoEntry))
+            }),
             guard,
             present,
         )
@@ -307,7 +332,8 @@ impl SecureKey {
     ) -> Result<Option<String>> {
         let guard = self.guard_path(settings_path);
         let result = self.read(service, &guard, present);
-        key_for_operation(result, &guard, *present)
+        let shared_guard = configured_path(&lock_path(service).map_err(keyring_error)?);
+        key_for_operation(result, &guard, *present, &shared_guard)
     }
 
     fn write(
@@ -328,17 +354,25 @@ impl SecureKey {
                 "API キーの形式が無効です"
             );
         }
-        let entry = self.entry(service).map_err(keyring_error)?;
         let guard = self.guard_path(settings_path);
-        write_guarded_key(&guard, value.is_some(), || match value {
-            Some(key) => entry.set_password(key),
-            None => match entry.delete_credential() {
-                Err(keyring::Error::NoEntry) => Ok(()),
-                result => result,
-            },
+        write_guarded_key(&guard, value.is_some(), || {
+            Store::new(
+                OsBackend { service },
+                lock_path(service)?,
+                credential_layout(),
+            )
+            .set(self.field(), value)
         })?;
         *present = value.is_some();
         Ok(())
+    }
+}
+
+fn credential_layout() -> Layout {
+    if cfg!(windows) {
+        Layout::Windows
+    } else {
+        Layout::Grouped
     }
 }
 
@@ -363,23 +397,63 @@ fn record_key_read(
     }
 }
 
-fn key_for_operation(
+pub fn key_for_operation(
     result: keyring::Result<Option<String>>,
     guard: &Path,
     present: bool,
+    shared_guard: &Path,
 ) -> Result<Option<String>> {
-    // Keep environment-only setups working on Linux without Secret Service.
-    if matches!(
-        &result,
-        Err(keyring::Error::NoStorageAccess(_) | keyring::Error::PlatformFailure(_))
-    ) && !present
+    let missing = match &result {
+        Err(keyring::Error::PlatformFailure(error)) => missing_secret_service(error.as_ref()),
+        _ => false,
+    };
+    key_for_operation_with(result, guard, present, shared_guard, missing)
+}
+
+fn key_for_operation_with(
+    result: keyring::Result<Option<String>>,
+    guard: &Path,
+    present: bool,
+    shared_guard: &Path,
+    missing_service: bool,
+) -> Result<Option<String>> {
+    if missing_service
+        && !present
         && !guard
+            .try_exists()
+            .context("API キーの設定状態を確認できません")?
+        && !shared_guard
             .try_exists()
             .context("API キーの設定状態を確認できません")?
     {
         return Ok(None);
     }
     result.map_err(keyring_error)
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn missing_secret_service(error: &(dyn std::error::Error + 'static)) -> bool {
+    fn missing_fdo(error: &zbus::fdo::Error) -> bool {
+        matches!(
+            error,
+            zbus::fdo::Error::ServiceUnknown(_) | zbus::fdo::Error::NameHasNoOwner(_)
+        )
+    }
+    match error.downcast_ref::<secret_service::Error>() {
+        Some(secret_service::Error::Zbus(zbus::Error::MethodError(name, _, _))) => matches!(
+            name.as_str(),
+            "org.freedesktop.DBus.Error.ServiceUnknown"
+                | "org.freedesktop.DBus.Error.NameHasNoOwner"
+        ),
+        Some(secret_service::Error::Zbus(zbus::Error::FDO(error))) => missing_fdo(error),
+        Some(secret_service::Error::ZbusFdo(error)) => missing_fdo(error),
+        _ => false,
+    }
+}
+
+#[cfg(not(any(target_os = "linux", test)))]
+fn missing_secret_service(_error: &(dyn std::error::Error + 'static)) -> bool {
+    false
 }
 
 fn write_guarded_key(
@@ -428,7 +502,11 @@ fn keyring_error(error: keyring::Error) -> anyhow::Error {
         }
         keyring::Error::BadEncoding(_) => "OS に保存された API キーの文字形式が無効です",
         keyring::Error::Ambiguous(_) => "OS の認証情報保管に同じ API キー設定が複数あります",
-        keyring::Error::TooLong(_, _) | keyring::Error::Invalid(_, _) => "API キーの形式が無効です",
+        keyring::Error::TooLong(_, _) => "OS の認証情報保管に保存するデータが大きすぎます",
+        keyring::Error::Invalid(ref name, _) if name == "credentials" => {
+            "API キーの保存状態を確認できません。保存先の状態を確認して再試行してください"
+        }
+        keyring::Error::Invalid(_, _) => "API キーの形式が無効です",
         _ => "OS の認証情報保管を利用できません",
     };
     anyhow!(message)
@@ -520,23 +598,19 @@ mod tests {
         let settings = test_settings(dir.path());
         let analysis = SecureKey::Analysis.guard_path(&settings.path);
         let gemini = SecureKey::Gemini.guard_path(&settings.path);
-        assert!(
-            key_for_operation(Err(locked_keyring()), &analysis, false)
-                .unwrap()
-                .is_none()
-        );
+        let shared = dir.path().join("shared");
+        assert!(key_for_operation(Err(locked_keyring()), &analysis, false, &shared).is_err());
+        let platform_failure =
+            keyring::Error::PlatformFailure(Box::new(std::io::Error::other("unavailable")));
+        assert!(key_for_operation(Err(platform_failure), &analysis, false, &shared).is_err());
 
         write_guarded_key(&analysis, true, || Ok(())).unwrap();
         assert!(fs::read(&analysis).unwrap().is_empty());
         let mut restarted_known = false;
         let locked = record_key_read(Err(locked_keyring()), &analysis, &mut restarted_known);
         assert!(restarted_known);
-        assert!(key_for_operation(locked, &analysis, restarted_known).is_err());
-        assert!(
-            key_for_operation(Err(locked_keyring()), &gemini, false)
-                .unwrap()
-                .is_none()
-        );
+        assert!(key_for_operation(locked, &analysis, restarted_known, &shared).is_err());
+        assert!(key_for_operation(Err(locked_keyring()), &gemini, false, &shared).is_err());
 
         let missing = record_key_read(
             Err(keyring::Error::NoEntry),
@@ -545,15 +619,87 @@ mod tests {
         );
         assert!(!restarted_known);
         assert!(
-            key_for_operation(missing, &analysis, restarted_known)
+            key_for_operation(missing, &analysis, restarted_known, &shared)
                 .unwrap()
                 .is_none()
         );
         write_guarded_key(&analysis, false, || Ok(())).unwrap();
+        assert!(key_for_operation(Err(locked_keyring()), &analysis, false, &shared).is_err());
+    }
+
+    #[test]
+    fn missing_service_falls_back_only_without_any_configuration_record() {
+        let directory = tempfile::tempdir().unwrap();
+        let guard = directory.path().join("field");
+        let shared = directory.path().join("shared");
+        let failure = || {
+            Err(keyring::Error::PlatformFailure(Box::new(
+                std::io::Error::other("test missing service"),
+            )))
+        };
         assert!(
-            key_for_operation(Err(locked_keyring()), &analysis, false)
+            key_for_operation_with(failure(), &guard, false, &shared, true)
                 .unwrap()
                 .is_none()
+        );
+        assert!(key_for_operation_with(failure(), &guard, false, &shared, false).is_err());
+        assert!(key_for_operation_with(failure(), &guard, true, &shared, true).is_err());
+        fs::write(&guard, "").unwrap();
+        assert!(key_for_operation_with(failure(), &guard, false, &shared, true).is_err());
+        fs::remove_file(&guard).unwrap();
+        fs::write(&shared, "").unwrap();
+        assert!(key_for_operation_with(failure(), &guard, false, &shared, true).is_err());
+    }
+
+    #[test]
+    fn linux_accepts_only_the_structured_missing_service_errors() {
+        let directory = tempfile::tempdir().unwrap();
+        let guard = directory.path().join("field");
+        let shared = directory.path().join("shared");
+        let error = |error| {
+            Err(keyring::Error::PlatformFailure(Box::new(
+                secret_service::Error::ZbusFdo(error),
+            )))
+        };
+        for missing in [
+            zbus::fdo::Error::ServiceUnknown("not installed".into()),
+            zbus::fdo::Error::NameHasNoOwner("not running".into()),
+        ] {
+            assert!(
+                key_for_operation(error(missing), &guard, false, &shared)
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        assert!(
+            key_for_operation(
+                error(zbus::fdo::Error::NoReply("timeout".into())),
+                &guard,
+                false,
+                &shared
+            )
+            .is_err()
+        );
+        assert!(
+            key_for_operation(
+                Err(keyring::Error::PlatformFailure(Box::new(
+                    secret_service::Error::Unavailable
+                ))),
+                &guard,
+                false,
+                &shared
+            )
+            .is_err()
+        );
+        fs::write(&shared, "").unwrap();
+        assert!(
+            key_for_operation(
+                error(zbus::fdo::Error::ServiceUnknown("not installed".into())),
+                &guard,
+                false,
+                &shared
+            )
+            .is_err()
         );
     }
 

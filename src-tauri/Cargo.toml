@@ -28,8 +28,20 @@ tauri-plugin-dialog = "2"
 tempfile = "3"
 uuid = { version = "1", features = ["v4"] }
 
+[dev-dependencies]
+secret-service = { version = "4", default-features = false, features = ["rt-async-io-crypto-rust"] }
+zbus = { version = "4.4", default-features = false, features = ["async-io"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell"] }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 mime_guess = "2"
+secret-service = { version = "4", default-features = false }
 tokio = { version = "1", features = ["net"] }
 tower-http = { version = "0.6", features = ["fs"] }
+zbus = { version = "4.4", default-features = false, features = ["async-io"] }

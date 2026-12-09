@@ -27,6 +27,10 @@ from urllib import error, parse, request
 
 POLICY = ".github/release.json"
 TAURI_NUMBERING_TAG = "Repo Template Tauri Release "
+NUMBERING_TAG_MARKERS = {
+    "tauri_tag_numbering": TAURI_NUMBERING_TAG,
+    "python_tag_numbering": "Repo Template Python Release ",
+}
 LEVELS = {"patch", "minor", "major"}
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 # The first nonnumeric prerelease character uniquely splits the identifier.
@@ -589,9 +593,9 @@ class Git:
             .strip()
         )
 
-    def tag_object(self, commit, tag, tag_numbering=False, trailers=""):
+    def tag_object(self, commit, tag, marker=None, trailers=""):
         ident = self.text("var", "GIT_COMMITTER_IDENT")
-        subject = f"{TAURI_NUMBERING_TAG}{tag}" if tag_numbering else f"Release {tag}"
+        subject = f"{marker or 'Release '}{tag}"
         data = (
             f"object {commit}\ntype commit\ntag {tag}\ntagger {ident}\n\n"
             f"{subject}\n{trailers}"
@@ -1107,15 +1111,43 @@ def policy_at(git, commit):
             type(policy["publication"]["github_release_prerelease"]) is bool,
             "github_release_prerelease must be boolean",
         )
-    if "tauri_tag_numbering" in policy["publication"]:
+    publish = policy["publication"]
+    tag_modes = NUMBERING_TAG_MARKERS.keys() & publish.keys()
+    if tag_modes:
         require(
-            policy["publication"]["tauri_tag_numbering"] is True
+            len(tag_modes) == 1
+            and all(publish[mode] is True for mode in tag_modes)
             and version["scheme"] == "semver"
-            and policy["publication"]["github_release"] is True
-            and not policy["publication"]["images"],
-            "Tag-only numbering requires a Tauri SemVer Release",
+            and publish["github_release"] is True
+            and not publish["images"],
+            "Tag-only numbering requires a SemVer GitHub Release",
+        )
+    if "python_tag_numbering" in tag_modes:
+        source = {
+            "path": "pyproject.toml",
+            "format": "toml",
+            "key": ["project", "version"],
+        }
+        require(
+            version["sources"] == [source]
+            and any(
+                spec["path"] == "uv.lock"
+                and spec["format"] == "toml-lock"
+                and not spec.get("optional")
+                and not spec.get("optional_package")
+                for spec in version.get("locks", [])
+            ),
+            "Python tag-only numbering requires pyproject.toml and uv.lock",
         )
     return policy
+
+
+def numbering_tag_marker(policy):
+    publish = policy["publication"]
+    return next(
+        (marker for mode, marker in NUMBERING_TAG_MARKERS.items() if mode in publish),
+        None,
+    )
 
 
 def classification(pr):
@@ -1183,8 +1215,8 @@ def record_at(git, commit):
     )
     require(changed <= allowed, "Release commit changes files outside version metadata")
     fields["commit"] = commit
-    if policy["publication"].get("tauri_tag_numbering"):
-        fields["tag_numbering"] = True
+    if marker := numbering_tag_marker(policy):
+        fields["tag_marker"] = marker
     return fields
 
 
@@ -1196,44 +1228,49 @@ def numbered_tags(git):
         "refs/tags",
     ).split(b"\n")
     tags = []
-    marker = TAURI_NUMBERING_TAG.encode()
+    markers = tuple(marker.encode() for marker in NUMBERING_TAG_MARKERS.values())
     for row in rows:
         if not row:
             continue
         ref, oid, kind, commit, subject = row.split(b"\0", 4)
-        if kind != b"tag" or not subject.startswith(marker):
+        if kind != b"tag" or not subject.startswith(markers):
             continue
-        tag = ref.removeprefix(b"refs/tags/").decode()
+        name = ref.removeprefix(b"refs/tags/")
+        tag = name.decode()
         commit = commit.decode()
         require(
-            SHA.fullmatch(commit) and subject == marker + tag.encode(),
-            f"Invalid Tauri numbering tag: {tag}",
+            SHA.fullmatch(commit)
+            and any(subject == marker + name for marker in markers),
+            f"Invalid numbering tag: {tag}",
         )
-        tags.append((ref, oid, tag, commit))
+        tags.append((ref, oid, tag, commit, subject))
     if not tags:
         return []
     remote_rows = git.command("ls-remote", "--refs", "--tags", "origin").split(b"\n")
     remote = {ref: oid for oid, ref in (row.split(b"\t") for row in remote_rows if row)}
     result = []
-    for ref, oid, tag, commit in tags:
-        require(remote.get(ref) == oid, f"Tauri numbering tag changed: {tag}")
+    for ref, oid, tag, commit, subject in tags:
+        require(remote.get(ref) == oid, f"Numbering tag changed: {tag}")
         annotation = git.text("cat-file", "tag", oid.decode())
         headers = annotation.split("\n\n", 1)[0].splitlines()
         require(
             headers[:3] == [f"object {commit}", "type commit", f"tag {tag}"],
-            f"Tauri numbering tag does not point directly to its commit: {tag}",
+            f"Numbering tag does not point directly to its commit: {tag}",
         )
         record = record_at(git, commit)
         require(
-            record and record.get("tag_numbering") and record["Tag"] == tag,
-            f"Tauri tag does not match a numbering record: {tag}",
+            record
+            and record.get("tag_marker")
+            and record["Tag"] == tag
+            and subject == (record["tag_marker"] + tag).encode(),
+            f"Tag does not match a numbering record: {tag}",
         )
         result.append(record)
     return result
 
 
 def numbering_source(record):
-    return record["Source"] if record.get("tag_numbering") else record["commit"]
+    return record["Source"] if record.get("tag_marker") else record["commit"]
 
 
 def records(git, main):
@@ -1248,7 +1285,7 @@ def records(git, main):
         record
         for commit in commits.splitlines()
         if (record := record_at(git, commit)) is not None
-        and not record.get("tag_numbering")
+        and not record.get("tag_marker")
     ]
     tags = numbered_tags(git)
     if not tags:
@@ -1258,7 +1295,7 @@ def records(git, main):
     sources = [numbering_source(record) for record in history]
     require(
         set(sources) <= positions.keys() and len(sources) == len(set(sources)),
-        "Tauri numbering tags must identify distinct commits on main",
+        "Numbering tags must identify distinct commits on main",
     )
     require(
         len({record["Run"] for record in history}) == len(history),
@@ -1482,12 +1519,12 @@ def prepared(git, record):
         == record["commit"],
         "Reserved release tag does not point to its numbering commit",
     )
-    if record.get("tag_numbering"):
+    if tag_marker := record.get("tag_marker"):
         ref = "refs/tags/" + record["Tag"]
         marker = git.text("for-each-ref", "--format=%(contents:subject)", ref)
         require(
-            marker == TAURI_NUMBERING_TAG + record["Tag"],
-            "Reserved Tauri release tag is missing its numbering marker",
+            marker == tag_marker + record["Tag"],
+            "Reserved release tag is missing its numbering marker",
         )
         verify_tag_snapshot(git, record)
     return {
@@ -1504,7 +1541,7 @@ def verify_tag_snapshot(git, record):
     tree = update_versions(git, source, policy, record["Version"], None)
     require(
         tree == git.text("rev-parse", record["commit"] + "^{tree}"),
-        "Tauri numbering tag contains changes beyond generated version metadata",
+        "Numbering tag contains changes beyond generated version metadata",
     )
 
 
@@ -1614,7 +1651,7 @@ def preparation_input(git, gh, run_id, control_commit=None):
             )
             return None
     last = history[0] if history else None
-    if last and last.get("tag_numbering"):
+    if last and last.get("tag_marker"):
         verify_tag_snapshot(git, last)
     policy = policy_at(git, main)
     input_commits = None
@@ -1806,7 +1843,7 @@ def prepare(git, gh, run_id, control_commit=None, *, tag_trailers=None):
             return prepared(git, candidate["record"])
         main = candidate["main"]
         policy = policy_at(git, main)
-        tag_numbering = policy["publication"].get("tauri_tag_numbering", False)
+        tag_marker = numbering_tag_marker(policy)
         version = read_version(git, main, policy)
         revision_path = policy["version"].get("revision_path")
         revision = (
@@ -1841,7 +1878,7 @@ def prepare(git, gh, run_id, control_commit=None, *, tag_trailers=None):
                 else revision
             )
             last_source_version = base_version
-            if last and last.get("tag_numbering"):
+            if last and last.get("tag_marker"):
                 source_policy = policy_at(git, last["Source"])
                 last_source_version = read_version(git, last["Source"], source_policy)
             explicit = (
@@ -1877,7 +1914,7 @@ def prepare(git, gh, run_id, control_commit=None, *, tag_trailers=None):
         commit = git.commit(tree, main, message)
         tag_name = plan["release_tag"]
         refs = []
-        if tag_numbering:
+        if tag_marker:
             if git.fetch_main() != main:
                 continue
             history = records(git, main)
@@ -1885,10 +1922,8 @@ def prepare(git, gh, run_id, control_commit=None, *, tag_trailers=None):
                 continue
         else:
             refs.append(f"{commit}:refs/heads/main")
-        tag_options = {"trailers": tag_trailers(plan, version)} if tag_trailers else {}
-        if tag_numbering:
-            tag_options["tag_numbering"] = True
-        tag = git.tag_object(commit, tag_name, **tag_options)
+        trailers = tag_trailers(plan, version) if tag_trailers else ""
+        tag = git.tag_object(commit, tag_name, marker=tag_marker, trailers=trailers)
         refs.append(f"{tag}:refs/tags/{tag_name}")
         try:
             git.command("push", "--atomic", "origin", *refs)
@@ -1923,6 +1958,14 @@ def checkout_numbered(git, commit, run_id):
     git.command("checkout", "--detach", commit)
 
 
+def verify_remote_tag(git, tag, oid):
+    ref = f"refs/tags/{tag}"
+    require(
+        git.text("ls-remote", "--refs", "origin", ref) == f"{oid}\t{ref}",
+        "Remote release tag differs from the verified numbering tag",
+    )
+
+
 def checkout_plan(git):
     commit = git.text("rev-parse", "HEAD")
     require(
@@ -1932,10 +1975,16 @@ def checkout_plan(git):
     record = record_at(git, commit)
     require(record, "Checkout is not a numbering commit")
     prepared(git, record)
-    return {
+    plan = {
         "publication": publication_at(git, commit),
         "generated_version": record["Version"],
     }
+    if record.get("tag_marker") == NUMBERING_TAG_MARKERS["python_tag_numbering"]:
+        tag = record["Tag"]
+        oid = git.text("rev-parse", f"refs/tags/{tag}")
+        verify_remote_tag(git, tag, oid)
+        plan["numbering_tag_oid"] = oid
+    return plan
 
 
 DOWNLOADS_START = "<!-- repo-template:downloads:start -->"
@@ -1971,8 +2020,7 @@ def previous_release_tag(git, tag, prerelease, releases):
     }
     if not candidates:
         return None
-    # Tag-numbered Tauri releases are siblings of main, with the source
-    # commit as their parent. All other releases tag the history directly.
+    # A tag-only numbering commit has its source on main as its sole parent.
     history = {
         sha: index for index, sha in enumerate(git.ancestors(f"refs/tags/{tag}"))
     }
@@ -1989,7 +2037,9 @@ def previous_release_tag(git, tag, prerelease, releases):
         if name not in candidates:
             continue
         commit = peeled or oid
-        if commit not in history and subject == TAURI_NUMBERING_TAG + name:
+        if commit not in history and any(
+            subject == marker + name for marker in NUMBERING_TAG_MARKERS.values()
+        ):
             commit = git.text("rev-parse", f"refs/tags/{name}^")
         if (position := history.get(commit)) is not None and position > 0:
             matches.append((-position, candidates[name], name))
@@ -2114,25 +2164,32 @@ def draft_release_notes(git, gh, plan, body):
     return release_notes(git, gh, plan, gh.pages("/releases"), supplement)
 
 
-def create_release(gh, plan, *, git=None, target_sha=None):
+def create_release(gh, plan, *, git=None, target_sha=None, tag_oid=None):
     require(
         target_sha is None or re.fullmatch(r"[0-9a-f]{40}", target_sha),
         "Invalid GitHub Release target SHA",
     )
+    # GitHub ignores target_commitish when the tag already exists. In that
+    # case the verified annotated tag identifies the Python snapshot.
+    expected_target = None if tag_oid else target_sha
     tag = plan["release_tag"]
     releases = gh.pages("/releases")
     matches = [r for r in releases if r["tag_name"] == tag]
     require(len(matches) <= 1, "Multiple GitHub Releases match the tag")
     if matches:
+        if tag_oid:
+            verify_remote_tag(git, tag, tag_oid)
         require(
-            target_sha is None or matches[0].get("target_commitish") == target_sha,
+            expected_target is None
+            or matches[0].get("target_commitish") == expected_target,
             "Existing GitHub Release target differs from the verified commit",
         )
         return checked_release_id(matches[0], plan)
-    require(
-        gh.repo(f"/git/ref/tags/{parse.quote(tag, safe='')}", missing=True),
-        "Git tag must exist before creating a GitHub Release",
-    )
+    if not tag_oid:
+        require(
+            gh.repo(f"/git/ref/tags/{parse.quote(tag, safe='')}", missing=True),
+            "Git tag must exist before creating a GitHub Release",
+        )
     notes_path = os.environ.get("RELEASE_NOTES_PATH")
     supplement = Path(notes_path).read_text() if notes_path else ""
     draft = os.environ.get("RELEASE_DRAFT") == "true"
@@ -2151,13 +2208,20 @@ def create_release(gh, plan, *, git=None, target_sha=None):
     }
     if target_sha is not None:
         payload["target_commitish"] = target_sha
+    if tag_oid:
+        verify_remote_tag(git, tag, tag_oid)
     release = gh.repo("/releases", method="POST", payload=payload)
+    if tag_oid:
+        verify_remote_tag(git, tag, tag_oid)
     release_id = checked_release_id(release, plan)
     require(
         release["draft"] == draft
         and type(release.get("prerelease")) is bool
         and release["prerelease"] == plan["is_prerelease"]
-        and (target_sha is None or release.get("target_commitish") == target_sha),
+        and (
+            expected_target is None
+            or release.get("target_commitish") == expected_target
+        ),
         "Created GitHub Release metadata differs from publication plan",
     )
     return release_id
@@ -3175,12 +3239,24 @@ def tauri_retry(gh, receipt, recovery_tag):
     return True
 
 
-def tauri_alert(gh, receipt, state, missing, run):
+def tauri_alert(gh, receipt, run, recovery_tag):
     tag, run_id = receipt["tag"], receipt["run"]
+    creator = parse.quote(RELEASE_ALERT_BOT, safe="")
+    issues = gh.pages(f"/issues?state=all&creator={creator}")
+    # Distribution can recover while the Issue lookup is in progress.
+    releases = tauri_releases(gh)
+    state, missing, published = tauri_release_state(receipt, releases)
+    if state == "complete":
+        print(f"Distribution for Tauri release {tag} is complete.")
+        return
+    if not published and tauri_log_recovery(
+        receipt, state, missing, run, recovery_tag(releases)
+    ):
+        return
+
     fingerprint = hashlib.sha256(canonical([tag, state, sorted(missing)])).hexdigest()
     marker = f"<!-- repo-template:tauri-release-alert:{fingerprint} -->"
-    creator = parse.quote(RELEASE_ALERT_BOT, safe="")
-    for issue in gh.pages(f"/issues?state=all&creator={creator}"):
+    for issue in issues:
         if issue.get("pull_request") is not None:
             continue
         author, body = issue["user"], issue["body"]
@@ -3276,17 +3352,11 @@ def monitor_tauri_release(git, gh, receipt, receipts, main_positions, releases, 
         and tauri_retry(gh, receipt, recovery_tag)
     ):
         return
-    # Re-read after checking for a retry or a concurrent manual recovery.
+    # Recheck the run after checking for a retry or a concurrent manual recovery.
     run = tauri_original_run(gh, receipt)
     if not tauri_release_due(run, age):
         return
-    releases = tauri_releases(gh)
-    state, missing, published = tauri_release_state(receipt, releases)
-    if state == "complete":
-        return
-    if not published and tauri_log_recovery(receipt, state, missing, run, recovery_tag(releases)):
-        return
-    tauri_alert(gh, receipt, state, missing, run)
+    tauri_alert(gh, receipt, run, recovery_tag)
 
 
 def tauri_release_due(run, age):
@@ -3378,14 +3448,16 @@ def main():
             Path(os.environ["RELEASE_PLAN_OUTPUT"]).write_bytes(canonical(plan))
             values = {"version": plan["generated_version"]}
         elif args.action == "create":
+            tag_oid = plan.get("numbering_tag_oid")
             values = {
                 "release_id": create_release(
                     gh,
                     plan["publication"],
                     git=git,
                     target_sha=os.environ["RELEASE_SHA"]
-                    if args.verify_target_sha
+                    if args.verify_target_sha or tag_oid
                     else None,
+                    tag_oid=tag_oid,
                 )
             }
         elif args.action == "notes":
