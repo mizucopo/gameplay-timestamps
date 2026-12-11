@@ -40,4 +40,4 @@ mime_guess = "2"
 secret-service = { version = "4", default-features = false }
 tokio = { version = "1", features = ["net"] }
 tower-http = { version = "0.6", features = ["fs"] }
-zbus = { version = "4.4", default-features = false, features = ["async-io"] }
+zbus = { version = "5.19", default-features = false, features = ["async-io"] }
