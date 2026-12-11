@@ -37,7 +37,7 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_
 [target.'cfg(target_os = "linux")'.dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 mime_guess = "2"
-secret-service = { version = "4", default-features = false }
+secret-service = { version = "6", default-features = false }
 tokio = { version = "1", features = ["net"] }
 tower-http = { version = "0.6", features = ["fs"] }
 zbus = { version = "4.4", default-features = false, features = ["async-io"] }
