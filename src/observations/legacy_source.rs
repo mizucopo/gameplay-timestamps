@@ -1,11 +1,11 @@
-//! Compatibility with observations produced before the settings refactor.
+//! Compatibility with observations produced before the FFmpeg 9.1 fix.
 use sha2::{Sha256, digest::common::hazmat::SerializableState};
 
 use crate::hash::sha256_hex;
 
 // Observations were keyed by the SHA-256 of a source prefix followed by the
-// recording and analysis inputs. With default tools, the settings refactor
-// is compatible with the prefixes produced at 36b5a9c and 7096128.
+// recording and analysis inputs. Default tool paths can reuse the prefixes
+// from ca7146c, 36b5a9c and 7096128 after checking the cached evidence.
 // Resume only for the exact reviewed source digest. Later analysis changes
 // continue to invalidate older observations. The serialized prefixes are the
 // SHA-256 states after hashing the twelve files listed in read_or_scan,
@@ -21,9 +21,16 @@ pub(super) fn path_source_prefixes(current: &Sha256) -> impl Iterator<Item = Sha
         .filter_map(|state| Sha256::deserialize(&(*state).into()).ok())
 }
 
-const CURRENT_LF: &str = "2d020eb70e414df4b183a18d3c6700c649cc2cfc23333dddad37fc75078f08da";
+const CURRENT_LF: &str = "88a4b6adea891423f203195a5eb9f9e849e095c01705ebff4e7a8532ab498b61";
 
-const LEGACY_LF: [[u8; 104]; 2] = [
+const LEGACY_LF: [[u8; 104]; 3] = [
+    [
+        56, 96, 228, 143, 12, 222, 201, 67, 86, 113, 232, 40, 24, 142, 201, 170, 50, 64, 65, 255,
+        15, 133, 53, 73, 56, 67, 129, 104, 100, 199, 168, 55, 113, 15, 0, 0, 0, 0, 0, 0, 49, 10,
+        32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 41, 59, 10, 32, 32, 32, 32, 32, 32, 32, 32,
+        125, 10, 32, 32, 32, 32, 32, 32, 32, 32, 79, 107, 40, 40, 41, 41, 10, 32, 32, 32, 32, 125,
+        10, 125, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ],
     [
         206, 118, 116, 103, 104, 195, 66, 31, 132, 135, 129, 93, 223, 53, 216, 32, 129, 212, 64,
         174, 74, 40, 149, 243, 162, 72, 204, 201, 47, 152, 148, 120, 81, 15, 0, 0, 0, 0, 0, 0, 40,
@@ -40,9 +47,16 @@ const LEGACY_LF: [[u8; 104]; 2] = [
     ],
 ];
 
-const CURRENT_CRLF: &str = "5ffd7e4c2220187844e510b11a73c39fe29badd580ca09d4e10e26a43d6ca0fe";
+const CURRENT_CRLF: &str = "868858b80588a15c35149d34c54c7c4e1d561947a5090c7d6b4f02a7db30a811";
 
-const LEGACY_CRLF: [[u8; 104]; 2] = [
+const LEGACY_CRLF: [[u8; 104]; 3] = [
+    [
+        163, 234, 159, 227, 45, 194, 111, 55, 106, 217, 17, 109, 39, 87, 175, 174, 113, 47, 131,
+        189, 144, 245, 100, 10, 218, 39, 177, 139, 131, 137, 145, 198, 225, 15, 0, 0, 0, 0, 0, 0,
+        14, 41, 41, 13, 10, 32, 32, 32, 32, 125, 13, 10, 125, 13, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ],
     [
         179, 121, 97, 242, 130, 61, 135, 101, 132, 135, 252, 59, 172, 241, 222, 2, 152, 112, 120,
         122, 53, 85, 162, 136, 156, 163, 192, 114, 95, 79, 209, 33, 191, 15, 0, 0, 0, 0, 0, 0, 63,

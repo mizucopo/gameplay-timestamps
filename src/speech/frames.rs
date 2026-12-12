@@ -168,6 +168,8 @@ mod tests {
         ensure!(status.success(), "fractional start fixture");
         let isolated = sample(VideoSource::from_path(&video), vec![0, 1, 2, 3, 4])?;
         assert_eq!(isolated.keys().copied().collect::<Vec<_>>(), [1, 2, 3]);
+        // Seeking directly to the tail can leave only the last keyframe (3.5 s).
+        assert!(sample(VideoSource::from_path(&video), vec![4])?.is_empty());
         for (step, expected) in [
             (1, vec![(1, 0), (2, 2), (3, 1)]),
             (2, vec![(1, 0), (3, 1)]),
@@ -186,10 +188,7 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn a_track_entirely_between_whole_seconds_yields_no_evidence() -> Result<()> {
-        let dir = tempfile::tempdir()?;
-        let video = dir.path().join("between-seconds.mp4");
+    fn short_track(video: &std::path::Path, duration: &str) -> Result<()> {
         let status = Command::new("ffmpeg")
             .args([
                 "-nostdin",
@@ -200,7 +199,7 @@ mod tests {
                 "-f",
                 "lavfi",
                 "-i",
-                "color=c=red:s=32x32:r=4:d=0.25",
+                &format!("color=c=red:s=32x32:r=4:d={duration}"),
                 "-f",
                 "lavfi",
                 "-i",
@@ -216,15 +215,43 @@ mod tests {
                 "-fps_mode",
                 "vfr",
             ])
-            .arg(&video)
+            .arg(video)
             .status()?;
         ensure!(status.success(), "subsecond fixture");
-        let error = media::scan(VideoSource::from_path(&video), 1, |_| {
-            panic!("no frame exists on the sampling grid")
-        })
-        .unwrap_err();
-        assert!(error.to_string().contains("整数の再生秒"), "{error}");
-        assert!(sample(VideoSource::from_path(&video), vec![0, 1, 2])?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_track_entirely_between_whole_seconds_yields_no_evidence() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        for duration in ["0.25", "0.5"] {
+            let path = dir.path().join(format!("short-{duration}.mp4"));
+            short_track(&path, duration)?;
+            let video = VideoSource::from_path(&path);
+            let error = media::scan(video, 1, |_| panic!("no frame exists on the sampling grid"))
+                .unwrap_err();
+            assert!(error.to_string().contains("整数の再生秒"), "{error}");
+            assert!(sample(video, vec![0, 1, 2])?.is_empty());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_short_track_crossing_a_whole_second_keeps_its_only_sample() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("crossing.mp4");
+        short_track(&path, "0.75")?;
+        let video = VideoSource::from_path(&path);
+        let mut seconds = Vec::new();
+        media::scan(video, 1, |frame| {
+            seconds.push(frame.second);
+            assert!(pixel(&frame)?[0] > 210);
+            Ok(())
+        })?;
+        assert_eq!(seconds, [1]);
+        let frames = sample(video, vec![0, 1, 2])?;
+        assert_eq!(frames.keys().copied().collect::<Vec<_>>(), [1]);
+        assert!(pixel(&frames[&1])?[0] > 210);
         Ok(())
     }
 }

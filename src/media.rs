@@ -143,7 +143,13 @@ fn ffmpeg_input(video: VideoSource<'_>) -> Command {
     cmd
 }
 
-pub const PLAYBACK_FPS: &str = "fps=1:round=up:eof_action=pass";
+// FFmpeg 9.1 can emit a first frame even when its rounded PTS equals EOF.
+// Mark the original frames, then put an unmarked frame at EOF so it wins
+// that tie. Only original frames may survive the sampling step.
+pub const PLAYBACK_FPS: &str = concat!(
+    "metadata=mode=add:key=source_frame:value=1,tpad=stop=1,",
+    "fps=1:round=up:eof_action=pass,metadata=mode=select:key=source_frame"
+);
 pub const FRAME_SCALE: &str = "scale=w='min(iw,1920)':h='min(ih,1920)':force_original_aspect_ratio=decrease:force_divisible_by=2";
 
 pub fn playback_input(video: VideoSource<'_>, seek: Option<u64>) -> Command {

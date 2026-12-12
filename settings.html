@@ -119,10 +119,18 @@
           </div>
         </fieldset>
         <fieldset class="settings-section" disabled>
-          <legend>自動保存データ</legend>
-          <p class="settings-hint">開いている動画の作業データは残します。</p>
-          <button id="delete-autosaves" type="button" class="secondary-danger">
-            自動保存データを一括削除…
+          <legend>動画ごとの作業内容</legend>
+          <p id="autosave-hint" class="settings-hint">
+            マーカーと確認状況、ゲーム名、再生位置を自動保存します。<br />
+            一括削除しても、開いている動画の作業内容は残ります。
+          </p>
+          <button
+            id="delete-autosaves"
+            type="button"
+            class="secondary-danger"
+            aria-describedby="autosave-hint"
+          >
+            保存した作業内容を一括削除…
           </button>
           <p id="autosave-deletion-status" class="settings-hint" role="status" hidden></p>
         </fieldset>
@@ -136,7 +144,8 @@
       <form method="dialog">
         <h2 id="delete-autosaves-heading"></h2>
         <p id="keep-autosave" hidden></p>
-        <p>削除した作業データは復元できません。</p>
+        <p>動画ファイルや書き出したテキストは削除されません。</p>
+        <p>削除した作業内容は復元できません。</p>
         <div class="dialog-actions">
           <button value="cancel" autofocus>キャンセル</button>
           <button value="confirm" class="danger">一括削除</button>
