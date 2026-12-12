@@ -1378,27 +1378,9 @@ name = "gameplay-timestamps"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "base64 0.23.1",
- "image",
- "regex",
- "reqwest",
- "schemars 1.2.3",
- "serde",
- "serde_json",
- "sha2 0.11.3",
- "tempfile",
- "unicode-segmentation",
- "unicode-width",
-]
-
-[[package]]
-name = "gameplay-timestamps-desktop"
-version = "0.1.0"
-dependencies = [
- "anyhow",
  "axum",
  "base64 0.23.1",
- "gameplay-timestamps",
+ "gameplay-timestamps-core",
  "image",
  "keyring",
  "libc",
@@ -1418,6 +1400,24 @@ dependencies = [
  "uuid",
  "windows-sys 0.61.2",
  "zbus",
+]
+
+[[package]]
+name = "gameplay-timestamps-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "image",
+ "regex",
+ "reqwest",
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+ "unicode-segmentation",
+ "unicode-width",
 ]
 
 [[package]]

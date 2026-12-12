@@ -62,7 +62,7 @@ Docker Hub の共通 image 照会は、repository-level の権限・可視性確
 
 ## upstream-revision への更新
 
-単一イメージを公開する標準の `Docker Release` でも、`docker_project_version_scheme: upstream-revision` を選ぶと、上流バージョンを変えずに revision だけを自動採番します。採番済みの履歴がなく、明示的な後続 revision もなければ、初回は `r0`（タグは上流バージョンのまま）から検査します。すでに同じタグがあれば次の未使用 revision を選びます。採番済みの同じ上流バージョンを再公開するときは前の revision から続け、新しい上流バージョンへ更新すると r0 に戻ります。
+単一イメージを公開する標準の `Docker Release` でも、`docker_version_scheme` に `upstream-revision` または Python 版付きの `upstream-revision-python` を選ぶと、上流バージョンを変えずに revision だけを自動採番します。採番済みの履歴がなく、明示的な後続 revision もなければ、初回は `r0`（タグは上流バージョンのまま）から検査します。すでに同じタグがあれば次の未使用 revision を選びます。採番済みの同じ上流バージョンを再公開するときは前の revision から続け、新しい上流バージョンへ更新すると r0 に戻ります。
 
 標準の `Docker Release` は main への push または main からの手動実行で開始します。`tests/docker_release_checks.sh` は存在すれば公開前に読み取り専用ジョブで実行します。標準 unittest を使う場合は、このファイルで `python3 -B -m unittest discover -s tests -v` を実行します。
 
