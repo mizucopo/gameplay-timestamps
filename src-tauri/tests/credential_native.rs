@@ -277,7 +277,8 @@ fn native_credential_round_trip() {
         previous = (analysis, gemini);
         fixtures.check_entries(analysis, gemini);
         #[cfg(target_os = "linux")]
-        if index == 2 || index == states.len() - 1 {
+        // After the first save only the shared marker protects the other field.
+        if index == 1 || index == 2 || index == states.len() - 1 {
             check_missing_service(fixtures.id, dir.path(), analysis.is_some());
         }
         #[cfg(windows)]
