@@ -1,36 +1,20 @@
-_commit: 024e89c
+_commit: 9815b17
 _src_path: git@github.com:mizucopo/repo-template.git
 author_email: mizu.copo@gmail.com
 author_name: みず
 dependabot_root_npm_group_exclude_patterns: []
 homebrew_tap_repository: mizucopo/homebrew-tap
-homebrew_tap_workflow: update-casks.yml
 node_version: '24'
 project_description: ゲームタイトルとプレイ動画から、YouTube の概要欄に貼れる日本語タイムスタンプを生成するプロジェクト。
 project_name: gameplay-timestamps
 project_version: 0.1.0
-repo_template_policy_ruleset_source: false
-rust_cli_release_profile: default
-rust_quality_build_release: false
 rust_quality_ffmpeg: true
-rust_quality_gate: cargo
-rust_quality_locked: false
-rust_quality_unittest: true
 rust_version: stable
-tauri_credential_contract: true
-tauri_credential_legacy_migration: false
-tauri_credential_retired_cleanup: false
 tauri_distribution_licenses:
 - licenses/THIRD-PARTY-NOTICES.txt
 tauri_distribution_smoke: false
 tauri_distribution_smoke_script: tests/gui-smoke.sh
 tauri_identifier: dev.mizu.gameplay-timestamps
-tauri_native_pr_distribution: true
-tauri_native_pr_targets:
-- x86_64-unknown-linux-gnu
-- x86_64-pc-windows-msvc
-- aarch64-pc-windows-msvc
-- aarch64-apple-darwin
 tauri_package_name: gameplay-timestamps-desktop
 tauri_product_name: Gameplay Timestamps
 tauri_release_commit: tag
@@ -46,23 +30,14 @@ tauri_updater_targets: []
 tauri_version: 0.1.0
 use_chrome_extension: false
 use_dependabot_docker_compose: false
-use_dependabot_github_actions: true
 use_docker: false
-use_gh_actions_bandit: false
-use_gh_actions_cargo_audit: false
-use_gh_actions_codeql: false
-use_gh_actions_native_pr: true
 use_gh_actions_release: false
 use_gh_actions_tauri_build: true
 use_gh_actions_tauri_homebrew_notify: true
 use_mit_license: false
-use_native_pr_hook: true
 use_python: false
-use_repo_template_policy: true
 use_rust: true
 use_tauri: true
 use_version_management: true
-vitest_coverage: false
-vitest_environment: node
-vitest_setup_files: []
 repo_template_tauri_branding_assets_created: true
+use_repo_template_policy: true

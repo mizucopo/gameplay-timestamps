@@ -6,10 +6,7 @@ pub enum Platform {
     Windows,
 }
 
-#[path = "credential_contract/adapter.rs"]
 mod adapter;
-#[path = "../src/credential_retirement.rs"]
-mod credential_retirement;
 use adapter::Harness;
 
 const PLATFORMS: [Platform; 3] = [Platform::Macos, Platform::Linux, Platform::Windows];
