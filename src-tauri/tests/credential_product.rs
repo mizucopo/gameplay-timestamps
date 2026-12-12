@@ -1,4 +1,4 @@
-use gameplay_timestamps_desktop_lib::credentials::{
+use gameplay_timestamps_lib::credentials::{
     ACCOUNT, Backend, Field, Layout, Store, WINDOWS_ANALYSIS_ACCOUNT, WINDOWS_GEMINI_ACCOUNT,
     configured_path,
 };

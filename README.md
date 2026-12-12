@@ -6,12 +6,14 @@
 
 [GitHub Releases](https://github.com/mizucopo/gameplay-timestamps/releases) から、お使いの PC に合う配布 ZIP をダウンロードしてください。
 
-| OS                     | ZIP の末尾          | 展開後に開くファイル          |
-| ---------------------- | ------------------- | ----------------------------- |
-| Windows x64            | `windows-x64.zip`   | `.exe`                        |
-| Windows ARM64          | `windows-arm64.zip` | `.exe`                        |
-| macOS（Apple Silicon） | `macos-arm64.zip`   | `Gameplay Timestamps.app`     |
-| Linux x86_64           | `linux-x86_64.zip`  | `gameplay-timestamps-desktop` |
+| OS                     | ZIP の末尾          | 展開後に開くファイル      |
+| ---------------------- | ------------------- | ------------------------- |
+| Windows x64            | `windows-x64.zip`   | `gameplay-timestamps.exe` |
+| Windows ARM64          | `windows-arm64.zip` | `gameplay-timestamps.exe` |
+| macOS（Apple Silicon） | `macos-arm64.zip`   | `Gameplay Timestamps.app` |
+| Linux x86_64           | `linux-x86_64.zip`  | `gameplay-timestamps`     |
+
+公開済みの ZIP で実行ファイル名が異なる場合は、表と起動例の名前を展開したファイル名に読み替えてください。
 
 録画を開くには、FFmpeg の `ffmpeg` と `ffprobe` をインストールしてください。右上の歯車から実行ファイルを個別に指定できます。空欄の項目はまずアプリの `PATH` から探します。macOS では、そこに見つからない場合に Homebrew の標準ディレクトリ（Apple Silicon は `/opt/homebrew/bin`、Intel Mac は `/usr/local/bin`）も探します。標準の場所に Homebrew でインストールした場合、Finder から起動しても自動検出できます。
 
@@ -31,7 +33,7 @@ sudo apt install unzip libwebkit2gtk-4.1-0 libgtk-3-0 \
 ダウンロードした `gameplay-timestamps-<version>-linux-x86_64.zip` を展開し、展開先で次を実行します。
 
 ```sh
-./gameplay-timestamps-desktop
+./gameplay-timestamps
 ```
 
 動画プレビューは `127.0.0.1` を使い、選択した録画を同じ PC のアプリ内で読み込みます。
@@ -92,7 +94,7 @@ llama-server -m /path/to/Qwen3VL-8B-Instruct-Q4_K_M.gguf \
   --host 127.0.0.1 --port 8000 -c 16384
 ```
 
-環境変数で設定する場合は、変数と `PATH` を設定したターミナルから展開したアプリを起動してください。Windows は `.exe`、macOS は `.app` 内の `Contents/MacOS/gameplay-timestamps-desktop`、Linux は `./gameplay-timestamps-desktop` を開きます。
+環境変数で設定する場合は、変数と `PATH` を設定したターミナルから展開したアプリを起動してください。Windows は `gameplay-timestamps.exe`、macOS は `Gameplay Timestamps.app/Contents/MacOS/gameplay-timestamps`、Linux は `./gameplay-timestamps` を開きます。
 
 | 用途                       | 環境変数                                                                                                                                                          |
 | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -172,6 +174,8 @@ npm run tauri dev
 ```
 
 品質チェックは `npm run check`、デスクトップアプリのビルドは `npm run tauri build` です。
+
+ルートの Rust ライブラリを別プロジェクトから利用する場合は、既存のパス依存 `gameplay-timestamps` に `package = "gameplay-timestamps-core"` を追加してください。Rust コードの `gameplay_timestamps` はそのまま使えます。
 
 ### OS ごとの API キー保存を検証する
 

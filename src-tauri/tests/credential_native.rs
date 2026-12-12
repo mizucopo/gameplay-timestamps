@@ -1,5 +1,5 @@
 //! Product-only checks against native stores. The shared contract stays in memory.
-use gameplay_timestamps_desktop_lib::{
+use gameplay_timestamps_lib::{
     credentials::{configured_path, lock_path},
     settings::{SettingField, Settings},
 };
@@ -154,7 +154,7 @@ fn check_windows_limit(
     gemini: Option<&str>,
 ) {
     // Settings caps input below the OS limit. Exercise the Windows backend directly here.
-    use gameplay_timestamps_desktop_lib::credentials::{Field, Layout, OsBackend, Store};
+    use gameplay_timestamps_lib::credentials::{Field, Layout, OsBackend, Store};
     let name = service(fixtures.id);
     let store = Store::new(
         OsBackend { service: &name },
