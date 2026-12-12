@@ -30,6 +30,8 @@ jobs:
         timeout-minutes: 15
         run: |
           cargo fmt --all --check
-          cargo clippy --all-targets --all-features -- -D warnings
-          cargo test --all-targets --all-features
-          python3 -m unittest discover -s tests -p 'test_*.py' -v
+          cargo clippy --locked --all-targets --all-features -- -D warnings
+          cargo test --locked --all-targets --all-features
+          if compgen -G 'tests/test_*.py' > /dev/null; then
+            python3 -m unittest discover -s tests -p 'test_*.py' -v
+          fi

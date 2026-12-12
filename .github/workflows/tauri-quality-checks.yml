@@ -38,6 +38,7 @@ jobs:
             libxdo-dev
 
       - name: Run project preflight
+        if: hashFiles('scripts/native-pr-hook.sh') != ''
         timeout-minutes: 5
         shell: bash
         run: bash scripts/native-pr-hook.sh before
@@ -114,6 +115,7 @@ jobs:
             libxdo-dev xvfb xauth
 
       - name: Run project preflight
+        if: hashFiles('scripts/native-pr-hook.sh') != ''
         timeout-minutes: 5
         shell: bash
         run: bash scripts/native-pr-hook.sh before
@@ -135,6 +137,7 @@ jobs:
           cargo test --locked --manifest-path src-tauri/Cargo.toml \
             --target "$NATIVE_PR_TARGET" --all-targets --all-features
       - name: Run project native verification
+        if: hashFiles('scripts/native-pr-hook.sh') != ''
         timeout-minutes: 20
         shell: bash
         run: bash scripts/native-pr-hook.sh after
