@@ -155,30 +155,28 @@ async function deleteSavedWork(): Promise<void> {
   try {
     const { videoId, videoName } = await invoke<AutosaveDeletionPlan>("plan_autosave_deletion");
     element("delete-autosaves-heading", HTMLElement).textContent = videoName
-      ? "他の動画の自動保存データを削除しますか？"
-      : "すべての自動保存データを削除しますか？";
+      ? "他の動画の作業内容をすべて削除しますか？"
+      : "すべての動画の作業内容を削除しますか？";
     const keep = element("keep-autosave", HTMLElement);
-    keep.textContent = videoName ? `開いている「${videoName}」の作業データは残します。` : "";
+    keep.textContent = videoName ? `開いている「${videoName}」の作業内容は残ります。` : "";
     keep.hidden = !videoName;
     if (!(await confirmDialog(deleteDialog))) {
       return;
     }
-    reportDeletion("自動保存データを削除しています…");
+    reportDeletion("保存した作業内容を削除しています…");
     const { deleted, failed } = await invoke<AutosaveDeletion>("delete_autosaves", { videoId });
     if (failed) {
       reportDeletion(
-        `削除できたデータは ${deleted} 件、削除できなかったデータは ${failed} 件です。`,
+        `作業内容を ${deleted} 件削除しました。${failed} 件は削除できませんでした。`,
         true,
       );
     } else {
       reportDeletion(
-        deleted
-          ? `自動保存データを ${deleted} 件削除しました。`
-          : "削除する自動保存データはありません。",
+        deleted ? `作業内容を ${deleted} 件削除しました。` : "削除対象の作業内容はありません。",
       );
     }
   } catch (error) {
-    reportDeletion(`自動保存データを削除できませんでした · ${errorMessage(error)}`, true);
+    reportDeletion(`作業内容を削除できませんでした · ${errorMessage(error)}`, true);
   } finally {
     deleting = false;
     deleteAutosaves.disabled = false;

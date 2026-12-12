@@ -193,7 +193,7 @@ impl Editor {
                     .autosave
                     .as_ref()
                     .map(|active| &active.key)
-                    .context("開いている動画の自動保存データを識別できません")?,
+                    .context("開いている動画の作業内容を特定できません")?,
             )
         } else {
             None
