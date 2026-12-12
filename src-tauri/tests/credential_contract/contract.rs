@@ -6,7 +6,6 @@ pub enum Platform {
     Windows,
 }
 
-#[path = "credential_contract/adapter.rs"]
 mod adapter;
 use adapter::Harness;
 

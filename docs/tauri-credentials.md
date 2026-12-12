@@ -1,11 +1,23 @@
 # 認証情報の保管
 
-すべての Tauri プロジェクトで、macOS・Linux・Windows の認証情報の保管を検証します。Ubuntu の PR ジョブでメモリ上の偽ストアを使い、3 OS の動作を再現します。配布対象や過去の Copier の回答で検証対象は変わりません。
+PR では全 Tauri アプリで `python3 .github/scripts/check-credential-contract.py` を実行します。検査は Cargo のメタデータから、アプリの直接依存とテストターゲットを確認します。OS 別の依存、別名、オプションの依存も判定に含めます。
+
+- `keyring`、`keyring-core`、`secret-service`、`security-framework`、`tauri-plugin-stronghold` のいずれかに直接依存する場合、保管テストの登録が必須です。
+- 独自実装、別のライブラリ、他のクレート経由で保存する場合も、下記のテストを登録してください。登録済みのテストは依存名によらず検証します。
+- 保存機能がなく上記の依存もない場合、テスト登録もアダプターの実装も不要です。Cargo の情報を取得できない場合は検査に失敗します。
 
 ## 初回生成・更新時の作業
 
-1. `src-tauri/tests/credential_contract/adapter.rs` をアプリの保存処理と偽ストアに接続します。生成直後の `unimplemented!()` が残った状態ではテストに失敗します。既存の実装が一部の OS だけに対応している場合は、残りの OS にも対応させます。
-2. プロジェクトのルートで `python3 .github/scripts/check-credential-contract.py` を実行します。PR でも同じコマンドで必須テストの欠落や失敗を検出します。
+1. 保存機能のあるアプリでは、次のテストターゲットを `src-tauri/Cargo.toml` に追加します。以前の `tests/credential_store_contract.rs` は `tests/credential_contract/contract.rs` に移動しました。更新時に古いテストが残っていないか確認します。
+
+   ```toml
+   [[test]]
+   name = "credential_store_contract"
+   path = "tests/credential_contract/contract.rs"
+   ```
+
+2. `src-tauri/tests/credential_contract/adapter.rs` をアプリの保存処理と偽ストアに接続します。登録後は未実装のままではテストに失敗します。
+3. プロジェクトのルートで `python3 .github/scripts/check-credential-contract.py` を実行します。Ubuntu の PR ジョブでも同じコマンドで、配布対象にかかわらず macOS・Linux・Windows の動作を検証します。
 
 テストに実際の OS ストアや本物の認証情報は使いません。Copier 更新で認証情報を移行・削除したり、OS ストア用の依存を追加したりすることはありません。
 
