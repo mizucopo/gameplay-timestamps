@@ -110,13 +110,15 @@ pub fn read_or_scan(
     }
     let dir = cache.join(format!("observations-{}", sha256_hex(hash)));
     if dir.exists() {
-        return load(&dir, a.dir);
+        return materialize(&dir, a.dir, load(&dir)?);
     }
     for mut prefix in legacy_prefixes.into_iter().flatten() {
         prefix.update(&inputs);
         let prior = cache.join(format!("observations-{}", sha256_hex(prefix)));
-        if prior.exists() {
-            return load(&prior, a.dir);
+        if prior.exists()
+            && let Some(scan) = load_legacy(&prior)?
+        {
+            return materialize(&prior, a.dir, scan);
         }
     }
     let tmp = tempfile::tempdir_in(cache)?;
@@ -145,23 +147,30 @@ fn finish(work: &Path, cache: &Path, output: &Path, scan: Scan) -> Result<Scan> 
         return materialize(work, output, scan);
     }
     // A concurrent successful scan may have already published its complete evidence.
-    load(cache, output)
+    materialize(cache, output, load(cache)?)
 }
 
-fn load(cache: &Path, output: &Path) -> Result<Scan> {
+fn load(cache: &Path) -> Result<Scan> {
     let events: Vec<Event> = serde_json::from_reader(fs::File::open(cache.join("events.json"))?)?;
     ensure!(!events.is_empty(), "映像観察キャッシュに記録がありません");
     let cursor_seconds =
         serde_json::from_reader(fs::File::open(cache.join("map-cursor-seconds.json"))?)?;
-    materialize(
-        cache,
-        output,
-        Scan {
-            events,
-            cursor_seconds,
-            complete: true,
-        },
-    )
+    Ok(Scan {
+        events,
+        cursor_seconds,
+        complete: true,
+    })
+}
+
+fn load_legacy(cache: &Path) -> Result<Option<Scan>> {
+    let scan = load(cache)?;
+    // The old filter could invent a single delayed sample when no whole
+    // second contained video. Several events can share that same picture.
+    let first = scan.events[0].seen;
+    if first != 0 && scan.events.iter().all(|event| event.seen == first) {
+        return Ok(None);
+    }
+    Ok(Some(scan))
 }
 
 fn materialize(source: &Path, output: &Path, scan: Scan) -> Result<Scan> {
@@ -272,6 +281,29 @@ mod tests {
         );
         assert_eq!(fs::read(output.join("frames/00000000.jpg"))?, frame);
         assert_eq!(fs::read_dir(&cache)?.count(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_observations_need_more_than_one_delayed_picture() -> Result<()> {
+        let cache = tempdir()?;
+        let events = cache.path().join("events.json");
+        fs::write(cache.path().join("map-cursor-seconds.json"), "[]")?;
+        let event = |seen| Event {
+            start: 0,
+            seen,
+            heading: "動画開始".into(),
+            basis: "録画の先頭".into(),
+            start_image: None,
+            evidence_image: format!("frames/{seen:08}.jpg"),
+            screen_label: None,
+            ocr: String::new(),
+        };
+        fs::write(&events, serde_json::to_vec(&[event(1), event(1)])?)?;
+        assert!(load_legacy(cache.path())?.is_none());
+
+        fs::write(&events, serde_json::to_vec(&[event(1), event(2)])?)?;
+        assert!(load_legacy(cache.path())?.is_some());
         Ok(())
     }
 
