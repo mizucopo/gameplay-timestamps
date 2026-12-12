@@ -39,5 +39,5 @@ axum = { version = "0.8", default-features = false, features = ["http1", "tokio"
 mime_guess = "2"
 secret-service = { version = "4", default-features = false }
 tokio = { version = "1", features = ["net"] }
-tower-http = { version = "0.6", features = ["fs"] }
+tower-http = { version = "0.7", features = ["fs"] }
 zbus = { version = "4.4", default-features = false, features = ["async-io"] }
