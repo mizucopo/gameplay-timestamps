@@ -179,26 +179,15 @@ fn check_windows_limit(
 fn native_credential_round_trip() {
     #[cfg(target_os = "linux")]
     if env::var_os("GAMEPLAY_PRIVATE_KEYRING").is_none() {
-        let home = tempfile::tempdir().unwrap();
         let cmd = restart();
-        let status = Command::new("dbus-run-session")
-            .args([
-                "--",
-                "bash",
-                "-euc",
-                r#"
-                printf %s fixture | gnome-keyring-daemon --unlock --components=secrets >/dev/null
-                exec "$@"
-            "#,
-                "test-keyring",
-            ])
+        let status = Command::new("bash")
+            .arg(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../tests/with-test-keyring.sh"
+            ))
             .arg(cmd.get_program())
             .args(cmd.get_args())
             .env("GAMEPLAY_PRIVATE_KEYRING", "1")
-            .env("HOME", home.path())
-            .env("XDG_RUNTIME_DIR", home.path())
-            .env("XDG_DATA_HOME", home.path().join("data"))
-            .env_remove("GNOME_KEYRING_CONTROL")
             .status()
             .unwrap();
         assert!(status.success());
