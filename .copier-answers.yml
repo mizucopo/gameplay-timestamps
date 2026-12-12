@@ -1,4 +1,4 @@
-_commit: 024e89c
+_commit: aebe996
 _src_path: git@github.com:mizucopo/repo-template.git
 author_email: mizu.copo@gmail.com
 author_name: みず
@@ -9,7 +9,6 @@ node_version: '24'
 project_description: ゲームタイトルとプレイ動画から、YouTube の概要欄に貼れる日本語タイムスタンプを生成するプロジェクト。
 project_name: gameplay-timestamps
 project_version: 0.1.0
-repo_template_policy_ruleset_source: false
 rust_cli_release_profile: default
 rust_quality_build_release: false
 rust_quality_ffmpeg: true

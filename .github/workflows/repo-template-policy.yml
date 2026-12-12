@@ -1,21 +1,13 @@
 name: Repository Template Policy
 
 on:
-  workflow_run:
-    workflows: [Repository Template Policy PR Event]
-    types: [completed]
   workflow_dispatch:
   workflow_call:
-
 permissions:
   contents: read
 
 jobs:
   resolve-policy-prs:
-    if: >-
-      github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' &&
-      github.event.workflow_run.path == '.github/workflows/repo-template-policy-pr.yml')
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:
@@ -23,51 +15,43 @@ jobs:
     outputs:
       prs: ${{ steps.resolve.outputs.prs }}
     steps:
-      - name: Resolve open PRs from GitHub metadata
+      - name: Select PRs to check
         id: resolve
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          POLICY_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
-          POLICY_HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
-          POLICY_HEAD_OWNER: ${{ github.event.workflow_run.head_repository.owner.login }}
-          POLICY_HEAD_REPO_ID: ${{ github.event.workflow_run.head_repository.id }}
-          POLICY_BASE_REPO_ID: ${{ github.repository_id }}
+          POLICY_PR_NUMBER: ${{ github.event.pull_request.number }}
+          POLICY_PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          POLICY_REPO_ID: ${{ github.repository_id }}
           POLICY_BASE_BRANCH: ${{ github.ref_name }}
           POLICY_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
-          if ! [[ -n "$POLICY_BASE_BRANCH" && "$GITHUB_REF" == "refs/heads/$POLICY_BASE_BRANCH" &&
-                  "$POLICY_BASE_REPO_ID" =~ ^[1-9][0-9]*$ ]] ||
-              [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$POLICY_BASE_BRANCH" != "$POLICY_DEFAULT_BRANCH" ]]; then
+          if ! [[ -n "$POLICY_DEFAULT_BRANCH" && "$POLICY_BASE_BRANCH" == "$POLICY_DEFAULT_BRANCH" &&
+                  "$GITHUB_REF" == "refs/heads/$POLICY_DEFAULT_BRANCH" &&
+                  "$POLICY_REPO_ID" =~ ^[1-9][0-9]*$ ]]; then
             echo "::error::Run the policy check from the default branch."
             exit 1
           fi
-          filter="base=$POLICY_BASE_BRANCH"
-          if [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then
-            if ! [[ "$POLICY_HEAD_SHA" =~ ^[0-9a-f]{40}$ && "$POLICY_HEAD_REPO_ID" =~ ^[1-9][0-9]*$ &&
-                    -n "$POLICY_HEAD_OWNER" && -n "$POLICY_HEAD_BRANCH" ]]; then
-              echo "::error::GitHub did not provide valid PR workflow metadata."
+          if [[ "$GITHUB_EVENT_NAME" == pull_request_target ]]; then
+            if ! [[ "$POLICY_PR_NUMBER" =~ ^[1-9][0-9]*$ && "$POLICY_PR_HEAD" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::GitHub did not provide a valid PR number and head commit."
               exit 1
             fi
-            # GitHub can omit workflow_run.pull_requests for forks. Use the
-            # run identity without consuming its conclusion or artifacts.
-            filter="head=$POLICY_HEAD_OWNER:$POLICY_HEAD_BRANCH"
+            prs=$(jq -nc --argjson number "$POLICY_PR_NUMBER" --arg head "$POLICY_PR_HEAD" '[{$number, $head}]')
+            printf 'prs=%s\n' "$prs" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]]; then
+            echo "::error::Unsupported event for the policy check."
+            exit 1
           fi
           prs=$(gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" --paginate \
-            -f state=open -f "$filter" -F per_page=100 |
-            jq -ecs --arg event "$GITHUB_EVENT_NAME" --arg sha "$POLICY_HEAD_SHA" --arg head "$POLICY_HEAD_BRANCH" \
-              --arg head_id "$POLICY_HEAD_REPO_ID" --arg base_id "$POLICY_BASE_REPO_ID" \
-              --arg base "$POLICY_BASE_BRANCH" '
+            -f state=open -f "base=$POLICY_BASE_BRANCH" -F per_page=100 |
+            jq -ecs --argjson repo_id "$POLICY_REPO_ID" --arg base "$POLICY_BASE_BRANCH" '
                 if length == 0 or any(.[]; type != "array") then error("Missing or invalid PR list.")
                 else add end
-                | if $event == "workflow_run" then
-                    map(select(.state == "open" and .head.sha == $sha and .head.ref == $head
-                        and (.head.repo.id | tostring) == $head_id and (.base.repo.id | tostring) == $base_id))
-                    | if length == 0 then error("No open PR matches this workflow run head.")
-                      else map(select(.base.ref == $base)) end
-                    | if length > 1 then error("More than one open PR matches this workflow run head.")
-                      else . end
-                  elif all(.[]; .state == "open" and .base.ref == $base and (.base.repo.id | tostring) == $base_id)
+                | map(select(.head.repo.id == $repo_id and .base.repo.id == $repo_id))
+                | if all(.[]; .state == "open" and .base.ref == $base)
                     then .
                   else error("GitHub returned a PR outside the requested open PR list.") end
                 | map({number, head: .head.sha})')
@@ -81,7 +65,7 @@ jobs:
     needs: resolve-policy-prs
     if: needs.resolve-policy-prs.outputs.prs != ''
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ github.event_name == 'workflow_run' && 12 || 60 }}
+    timeout-minutes: ${{ github.event_name == 'pull_request_target' && 12 || 60 }}
     env:
       # The resolver requires the default branch for every entry point.
       POLICY_BASE_SHA: ${{ github.sha }}
