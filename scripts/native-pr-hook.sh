@@ -7,6 +7,9 @@ if [[ -z ${ARTIFACT_PLATFORM:-} ]]; then
 fi
 
 if [[ ${1:?phase is required} == after ]]; then
+  cargo test --locked --manifest-path src-tauri/Cargo.toml --target "${NATIVE_PR_TARGET:?}" \
+    --test credential_native -- --ignored
+
   python=python3
   case "$(uname -s)" in
     MINGW*|MSYS*|CYGWIN*) python=python ;;
@@ -34,5 +37,6 @@ curl --fail --silent --show-error --location --retry 3 \
     sha256sum --check
 )
 sudo apt-get install --yes --no-install-recommends "$directory/$package" \
-  gstreamer1.0-libav gstreamer1.0-plugins-good webkit2gtk-driver x11-utils xdotool
+  gstreamer1.0-libav gstreamer1.0-plugins-good webkit2gtk-driver x11-utils xdotool \
+  dbus gnome-keyring
 printf '%s\n' /usr/lib/jellyfin-ffmpeg >> "${GITHUB_PATH:?}"

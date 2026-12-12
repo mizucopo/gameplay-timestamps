@@ -11,8 +11,8 @@ struct State {
     legacy_accesses: usize,
     unavailable: bool,
     fail_write: bool,
+    disconnect_on_write: bool,
     ignore_delete: bool,
-    limit: Option<usize>,
 }
 #[derive(Clone, Default)]
 struct Fake(Arc<Mutex<State>>);
@@ -37,10 +37,13 @@ impl Backend for Fake {
         if account != ACCOUNT {
             state.legacy_accesses += 1;
         }
+        if state.disconnect_on_write {
+            state.unavailable = true;
+        }
         if state.unavailable || state.fail_write {
             return Err(failure());
         }
-        if state.limit.is_some_and(|limit| value.len() > limit) {
+        if account != ACCOUNT && value.encode_utf16().count() * 2 > 2560 {
             return Err(keyring::Error::TooLong("test".into(), 2560));
         }
         state.entries.insert(account.into(), value.into());
@@ -117,7 +120,6 @@ fn windows_keeps_existing_purpose_specific_items() {
     let dir = tempfile::tempdir().unwrap();
     {
         let mut state = backend.0.lock().unwrap();
-        state.limit = Some(2560);
         state
             .entries
             .insert(WINDOWS_ANALYSIS_ACCOUNT.into(), "old-a".into());
@@ -130,12 +132,31 @@ fn windows_keeps_existing_purpose_specific_items() {
         store.get(Field::Analysis).unwrap().as_deref(),
         Some("old-a")
     );
-    store.set(Field::Analysis, Some("new-a")).unwrap();
-    assert!(store.set(Field::Gemini, Some(&"x".repeat(2561))).is_err());
+    let limit = "x".repeat(1280);
+    store.set(Field::Analysis, Some(&limit)).unwrap();
+    assert!(store.set(Field::Analysis, Some(&"x".repeat(1281))).is_err());
+    assert!(store.get(Field::Analysis).unwrap().as_deref() == Some(limit.as_str()));
     assert_eq!(store.get(Field::Gemini).unwrap().as_deref(), Some("old-b"));
     let state = backend.0.lock().unwrap();
     assert_eq!(state.entries.len(), 2);
     assert!(!state.entries.contains_key(ACCOUNT));
+}
+
+#[test]
+fn first_failed_save_removes_only_a_confirmed_empty_configuration() {
+    let backend = Fake::default();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("lock");
+    let guard = configured_path(&path);
+    let store = Store::new(backend.clone(), path, Layout::Grouped);
+    backend.0.lock().unwrap().fail_write = true;
+    assert!(store.set(Field::Analysis, Some("first")).is_err());
+    assert!(!guard.exists());
+
+    // Losing the connection after the write starts leaves its outcome unknown.
+    backend.0.lock().unwrap().disconnect_on_write = true;
+    assert!(store.set(Field::Gemini, Some("second")).is_err());
+    assert!(guard.is_file());
 }
 
 #[test]
@@ -146,6 +167,7 @@ fn failure_preserves_stored_values_and_does_not_claim_deletion() {
     store.set(Field::Analysis, Some("value")).unwrap();
     backend.0.lock().unwrap().fail_write = true;
     assert!(store.set(Field::Analysis, Some("different")).is_err());
+    assert!(configured_path(&dir.path().join("lock")).is_file());
     backend.0.lock().unwrap().fail_write = false;
     assert_eq!(
         store.get(Field::Analysis).unwrap().as_deref(),

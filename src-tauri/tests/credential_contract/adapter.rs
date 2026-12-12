@@ -76,7 +76,8 @@ impl Backend for Fake {
         if state.unavailable {
             return Err(failure());
         }
-        if matches!(self.platform, Platform::Windows) && value.len() > 2560 {
+        // OsBackend uses keyring's UTF-16 password API for Windows.
+        if matches!(self.platform, Platform::Windows) && value.encode_utf16().count() * 2 > 2560 {
             return Err(keyring::Error::TooLong("test".into(), 2560));
         }
         state
