@@ -23,11 +23,10 @@ Linux と macOS の対応版では、起動時に安定版の更新が見つか�
 
 ### Linux x86_64 で起動する
 
-Linux 版は Ubuntu 22.04 x86_64 を基準にビルドしています。WebKitGTK 4.1 と GTK 3 が必要です。H.264／AAC の MP4 プレビューには GStreamer のデコーダーも使います。Ubuntu 22.04 のパッケージ名は次のとおりです。
+Linux 版は Ubuntu 22.04 x86_64 を基準にビルドしています。WebKitGTK 4.1 と GTK 3 が必要です。AppImage には H.264／AAC の MP4 プレビュー用の GStreamer プラグインを同梱します。Ubuntu 22.04 のパッケージ名は次のとおりです。
 
 ```sh
-sudo apt install libfuse2 libwebkit2gtk-4.1-0 libgtk-3-0 \
-  gstreamer1.0-plugins-good gstreamer1.0-libav
+sudo apt install libfuse2 libwebkit2gtk-4.1-0 libgtk-3-0
 ```
 
 解析には FFmpeg 6.1 以降の `ffmpeg` と `ffprobe` を用意してください。Ubuntu 22.04 標準の FFmpeg 4.4 には解析が使う `-fps_mode` がありません。[FFmpeg の配布元](https://ffmpeg.org/download.html)
