@@ -1,3 +1,6 @@
+#[cfg(target_os = "linux")]
+use secret_service_compat as secret_service;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::ErrorKind;
