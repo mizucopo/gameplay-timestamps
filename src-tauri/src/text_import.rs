@@ -23,7 +23,7 @@ pub async fn choose_description(
     app: AppHandle,
     duration: f64,
 ) -> Response<Option<Vec<ImportedRow>>> {
-    background(move || {
+    background(app, move |app| {
         let selection = app
             .dialog()
             .file()

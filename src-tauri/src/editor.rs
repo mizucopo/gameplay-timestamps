@@ -18,6 +18,7 @@ use crate::{
     autosave::{Autosave, Deletion, VideoKey},
     settings::Settings,
     thumbnail::{self, Thumbnails},
+    update_policy::UpdateGate,
 };
 
 const VIDEO_EXTENSIONS: &[&str] = &["mp4", "m4v", "mov", "webm", "mkv"];
@@ -301,18 +302,27 @@ fn error_message(error: anyhow::Error) -> String {
     format!("{error:#}")
 }
 
-pub async fn background<T: Send + 'static>(
-    operation: impl FnOnce() -> Result<T> + Send + 'static,
-) -> Response<T> {
-    tauri::async_runtime::spawn_blocking(operation)
-        .await
-        .map_err(|error| error.to_string())?
-        .map_err(error_message)
+pub async fn background<M, T>(
+    manager: M,
+    operation: impl FnOnce(M) -> Result<T> + Send + 'static,
+) -> Response<T>
+where
+    M: Manager<tauri::Wry> + Send + 'static,
+    T: Send + 'static,
+{
+    let guard = manager.state::<UpdateGate>().begin_work()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _work = guard;
+        operation(manager)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+    .map_err(error_message)
 }
 
 #[tauri::command]
 pub async fn choose_video(app: AppHandle) -> Response<Option<Video>> {
-    background(move || {
+    background(app, move |app| {
         let selection = app
             .dialog()
             .file()
@@ -330,7 +340,7 @@ pub async fn choose_video(app: AppHandle) -> Response<Option<Video>> {
 
 #[tauri::command]
 pub async fn save_autosave(app: AppHandle, video_id: u32, session: Session) -> Response<()> {
-    background(move || {
+    background(app, move |app| {
         app.state::<Editor>()
             .save(&app.state::<Autosave>(), video_id, &session)
     })
@@ -366,7 +376,7 @@ fn write_new_file(destination: &Path, write: impl FnOnce(&mut File) -> Result<()
 
 #[tauri::command]
 pub async fn lookup_game(app: AppHandle, query: String) -> Response<review::game::Lookup> {
-    background(move || {
+    background(app, move |app| {
         let (_, model) = app.state::<Settings>().analysis()?;
         review::game::lookup_with_settings(&query, &model)
     })
@@ -375,7 +385,7 @@ pub async fn lookup_game(app: AppHandle, query: String) -> Response<review::game
 
 #[tauri::command]
 pub async fn analyze_video(app: AppHandle, game: String) -> Response<Analysis> {
-    background(move || {
+    background(app, move |app| {
         let recording = app.state::<Editor>().get()?;
         let (tools, model) = app.state::<Settings>().analysis()?;
         let directory = app.path().app_local_data_dir()?.join("analysis");
@@ -395,7 +405,7 @@ pub async fn analyze_video(app: AppHandle, game: String) -> Response<Analysis> {
 #[tauri::command]
 pub async fn timeline_thumbnails(app: AppHandle) -> Response<Vec<Option<String>>> {
     let recording = app.state::<Editor>().get().map_err(error_message)?;
-    background(move || {
+    background(app, move |app| {
         let tools = app.state::<Settings>().video_tools()?;
         tools.thumbnails(&recording.path, recording.duration)
     })
@@ -405,7 +415,7 @@ pub async fn timeline_thumbnails(app: AppHandle) -> Response<Vec<Option<String>>
 #[tauri::command]
 pub async fn timeline_waveform(app: AppHandle) -> Response<Vec<f32>> {
     let recording = app.state::<Editor>().get().map_err(error_message)?;
-    background(move || {
+    background(app, move |app| {
         let tools = app.state::<Settings>().video_tools()?;
         tools.waveform(&recording.path, recording.duration)
     })
@@ -415,7 +425,7 @@ pub async fn timeline_waveform(app: AppHandle) -> Response<Vec<f32>> {
 #[tauri::command]
 pub async fn step_frame(app: AppHandle, position: f64, direction: i32) -> Response<f64> {
     let recording = app.state::<Editor>().get().map_err(error_message)?;
-    background(move || {
+    background(app, move |app| {
         let tools = app.state::<Settings>().video_tools()?;
         recording.frame_after_step(position, direction, &tools)
     })
@@ -429,7 +439,7 @@ pub async fn generate_thumbnail(
     hints: Vec<thumbnail::Hint>,
 ) -> Response<Option<thumbnail::Preview>> {
     let recording = app.state::<Editor>().get().map_err(error_message)?;
-    background(move || {
+    background(app, move |app| {
         let (tools, key) = app.state::<Settings>().thumbnail()?;
         let mut thumbnails = recording
             .thumbnails
@@ -458,7 +468,7 @@ pub async fn save_thumbnail(
     format: thumbnail::Format,
 ) -> Response<bool> {
     let recording = app.state::<Editor>().get().map_err(error_message)?;
-    background(move || {
+    background(app, move |app| {
         let bytes = recording
             .thumbnails
             .try_lock()
@@ -493,6 +503,7 @@ pub async fn save_thumbnail(
 
 #[tauri::command]
 pub fn copy_description(app: AppHandle, rows: Vec<ReviewRow>) -> Response<()> {
+    let _work = app.state::<UpdateGate>().begin_work()?;
     let text = review::render(rows).map_err(error_message)?;
     app.clipboard()
         .write_text(text)
@@ -501,7 +512,7 @@ pub fn copy_description(app: AppHandle, rows: Vec<ReviewRow>) -> Response<()> {
 
 #[tauri::command]
 pub async fn save_description(app: AppHandle, rows: Vec<ReviewRow>) -> Response<bool> {
-    background(move || {
+    background(app, move |app| {
         let text = review::render(rows)?;
         let dialog = app
             .dialog()
