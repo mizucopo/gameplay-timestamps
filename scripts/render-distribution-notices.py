@@ -1,4 +1,4 @@
-"""Render cargo-about's JSON and the installed Tauri JS runtime license."""
+"""Render cargo-about's JSON and the installed Tauri JS runtime licenses."""
 
 import json
 import sys
@@ -12,7 +12,7 @@ def read_license(path):
 print("""Gameplay Timestamps — third-party notices
 
 The listed components are distributed under their respective terms.
-The system copies of GTK, WebKitGTK, GStreamer and FFmpeg are installed separately.
+System dependencies and FFmpeg are installed separately.
 Links below identify the published source archives, including MPL-2.0 sources.
 """)
 npm = Path("node_modules/@tauri-apps/api")
@@ -20,6 +20,12 @@ version = json.loads((npm / "package.json").read_text(encoding="utf-8"))["versio
 print(f"@tauri-apps/api {version} — MIT")
 print(f"Source: https://registry.npmjs.org/@tauri-apps/api/-/api-{version}.tgz\n")
 print(read_license(npm / "LICENSE-MIT"))
+
+updater = Path("node_modules/@tauri-apps/plugin-updater")
+version = json.loads((updater / "package.json").read_text(encoding="utf-8"))["version"]
+print(f"\n@tauri-apps/plugin-updater {version} — MIT OR Apache-2.0")
+print(f"Source: https://registry.npmjs.org/@tauri-apps/plugin-updater/-/plugin-updater-{version}.tgz\n")
+print(read_license(updater / "LICENSE.spdx"))
 
 registry = "registry+https://github.com/rust-lang/crates.io-index"
 report = json.load(sys.stdin)

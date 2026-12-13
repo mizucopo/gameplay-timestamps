@@ -2,7 +2,7 @@
 set -euo pipefail
 
 if [[ $# -ne 3 ]]; then
-  printf 'Usage: %s TARGET EXECUTABLE ZIP\n' "$0" >&2
+  printf 'Usage: %s TARGET EXECUTABLE DISTRIBUTION\n' "$0" >&2
   exit 2
 fi
 
