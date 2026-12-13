@@ -7,6 +7,12 @@ if [[ -z ${ARTIFACT_PLATFORM:-} ]]; then
 fi
 
 if [[ ${1:?phase is required} == after ]]; then
+  # The release hook delegates here too. Only PR runners run the store tests.
+  if [[ -z ${RELEASE_SHA:-} ]]; then
+    cargo test --locked --manifest-path src-tauri/Cargo.toml --target "${NATIVE_PR_TARGET:?}" \
+      --test credential_native -- --ignored
+  fi
+
   python=python3
   case "$(uname -s)" in
     MINGW*|MSYS*|CYGWIN*) python=python ;;
@@ -35,4 +41,7 @@ curl --fail --silent --show-error --location --retry 3 \
 )
 sudo apt-get install --yes --no-install-recommends "$directory/$package" \
   gstreamer1.0-libav gstreamer1.0-plugins-good webkit2gtk-driver x11-utils xdotool
+if [[ -z ${RELEASE_SHA:-} ]]; then
+  sudo apt-get install --yes --no-install-recommends dbus gnome-keyring
+fi
 printf '%s\n' /usr/lib/jellyfin-ffmpeg >> "${GITHUB_PATH:?}"
