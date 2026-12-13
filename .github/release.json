@@ -63,7 +63,6 @@
   "publication": {
     "release_tag": "{version}",
     "github_release": true,
-    "tauri_tag_numbering": true,
     "release_paths": [
       "package.json",
       "src-tauri/tauri.conf.json",
