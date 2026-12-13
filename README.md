@@ -176,3 +176,13 @@ npm run tauri dev
 品質チェックは `npm run check`、デスクトップアプリのビルドは `npm run tauri build` です。
 
 ルートの Rust ライブラリを別プロジェクトから利用する場合は、既存のパス依存 `gameplay-timestamps` に `package = "gameplay-timestamps-core"` を追加してください。Rust コードの `gameplay_timestamps` はそのまま使えます。
+
+### OS ごとの API キー保存を検証する
+
+通常の `npm run check` ではメモリ上の偽ストアを使います。PR のネイティブ検証では、macOS のキーチェーン、Linux の Secret Service、Windows の資格情報マネージャーでダミー値の保存、別プロセスでの復元、個別更新、最後の削除までを確認します。実行ごとに専用のサービス ID を作り、その ID の検証用項目だけを片付けます。
+
+手元で実行する場合はテスト用の OS ユーザーを使ってください。Linux では `dbus-run-session` と `gnome-keyring-daemon` が必要です。テストが専用のセッションを起動し、Secret Service がない場合の動作も確認します。
+
+```sh
+cargo test --locked --manifest-path src-tauri/Cargo.toml --test credential_native -- --ignored
+```

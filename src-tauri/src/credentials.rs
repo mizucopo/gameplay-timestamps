@@ -184,19 +184,24 @@ impl<B: Backend> Store<B> {
         Ok(())
     }
 
-    fn mark_configured(&self) -> keyring::Result<()> {
+    fn mark_configured(&self) -> keyring::Result<bool> {
         let path = configured_path(&self.lock_path);
-        let file = OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(path)
-            .map_err(|_| {
-                keyring::Error::Invalid("credentials".into(), "configured state unavailable".into())
-            })?;
-        file.sync_all().map_err(|_| {
-            keyring::Error::Invalid("credentials".into(), "configured state unavailable".into())
-        })
+        let failure =
+            || keyring::Error::Invalid("credentials".into(), "configured state unavailable".into());
+        match File::create_new(&path) {
+            Ok(file) => {
+                if file.sync_all().is_err() {
+                    drop(file);
+                    self.clear_configured()?;
+                    return Err(failure());
+                }
+                Ok(true)
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists && path.is_file() => {
+                Ok(false)
+            }
+            Err(_) => Err(failure()),
+        }
     }
 
     fn clear_configured(&self) -> keyring::Result<()> {
@@ -221,13 +226,24 @@ impl<B: Backend> Store<B> {
         match self.layout {
             Layout::Grouped => {
                 let mut current = self.read_group()?;
+                let was_empty = current.is_empty();
                 *current.field_mut(field) = value.map(str::to_owned);
                 if current.is_empty() {
                     self.delete_verified(ACCOUNT)?;
                     self.clear_configured()
                 } else {
-                    self.mark_configured()?;
-                    self.backend.write(ACCOUNT, &encode(&current))
+                    let created = self.mark_configured()?;
+                    let result = self.backend.write(ACCOUNT, &encode(&current));
+                    // An interrupted write might have succeeded. Only restore
+                    // environment fallback after confirming the item is absent.
+                    if result.is_err()
+                        && created
+                        && was_empty
+                        && matches!(self.backend.read(ACCOUNT), Ok(None))
+                    {
+                        self.clear_configured()?;
+                    }
+                    result
                 }
             }
             Layout::Windows => match value {
