@@ -1,6 +1,6 @@
 // Connect the product's store to an isolated fake; never use a real OS store.
 use super::Platform;
-use gameplay_timestamps_desktop_lib::credentials::{
+use gameplay_timestamps_lib::credentials::{
     ACCOUNT, Backend, Field, Layout, Store, WINDOWS_ANALYSIS_ACCOUNT, WINDOWS_GEMINI_ACCOUNT,
 };
 use std::collections::BTreeMap;
@@ -76,7 +76,8 @@ impl Backend for Fake {
         if state.unavailable {
             return Err(failure());
         }
-        if matches!(self.platform, Platform::Windows) && value.len() > 2560 {
+        // OsBackend uses keyring's UTF-16 password API for Windows.
+        if matches!(self.platform, Platform::Windows) && value.encode_utf16().count() * 2 > 2560 {
             return Err(keyring::Error::TooLong("test".into(), 2560));
         }
         state
@@ -154,7 +155,7 @@ impl Harness {
     }
 
     fn read_settings(&self) -> serde_json::Value {
-        let settings = gameplay_timestamps_desktop_lib::settings::Settings::new(
+        let settings = gameplay_timestamps_lib::settings::Settings::new(
             self.directory.path().into(),
             "test-fake-only".into(),
         );
@@ -217,13 +218,11 @@ impl Harness {
     pub fn resolve_for_operation(&mut self, name: &str, fallback: &str) -> Result<String, ()> {
         let result = self.store().get(field(name));
         let guard = self.directory.path().join("guard");
-        let shared = gameplay_timestamps_desktop_lib::credentials::configured_path(
+        let shared = gameplay_timestamps_lib::credentials::configured_path(
             &self.directory.path().join(format!("{}.lock", self.scope)),
         );
-        match gameplay_timestamps_desktop_lib::settings::key_for_operation(
-            result, &guard, false, &shared,
-        )
-        .map_err(|_| ())?
+        match gameplay_timestamps_lib::settings::key_for_operation(result, &guard, false, &shared)
+            .map_err(|_| ())?
         {
             Some(value) => Ok(value),
             None => {
@@ -236,7 +235,7 @@ impl Harness {
         self.fallback_uses
     }
     pub fn run_local_operation(&self) -> Result<(), ()> {
-        gameplay_timestamps_desktop_lib::settings::Settings::new(
+        gameplay_timestamps_lib::settings::Settings::new(
             self.directory.path().into(),
             "test-local-only".into(),
         )
