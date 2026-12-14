@@ -19,7 +19,7 @@ jobs:
       - name: Install Rust toolchain
         run: rustup show
 
-      - name: Install FFmpeg for Rust quality checks
+      - name: Install Rust quality tools
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends ffmpeg
