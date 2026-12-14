@@ -1,0 +1,52 @@
+{
+  "intervals": [
+    [0, 60],
+    [60, 480],
+    [480, 10100]
+  ],
+  "events": [
+    { "id": "start", "heading": "配信開始", "start": [0, 0], "evidence": "0:00 配信開始" },
+    {
+      "id": "resume",
+      "heading": "CHAPTER3 雪に解けぬ死 続き",
+      "start": [32, 42],
+      "evidence": "0:37 ロード確認"
+    },
+    {
+      "id": "investigate",
+      "heading": "CHAPTER3 調査フェーズ開始",
+      "start": [1152, 1162],
+      "evidence": "19:21 調査フェーズ"
+    },
+    {
+      "id": "discuss",
+      "heading": "CHAPTER3 全体議論フェーズ開始",
+      "start": [6346, 6356],
+      "evidence": "1:45:55 全体議論"
+    },
+    {
+      "id": "vote",
+      "heading": "CHAPTER3 投票フェーズ開始",
+      "start": [6886, 6896],
+      "evidence": "1:54:55 投票フェーズ"
+    },
+    {
+      "id": "result",
+      "heading": "CHAPTER3 投票結果確定",
+      "start": [7030, 7040],
+      "evidence": "1:57:19 結果確定"
+    },
+    {
+      "id": "chapter4",
+      "heading": "CHAPTER4 18年前の僕へ",
+      "start": [8018, 8028],
+      "evidence": "2:14:05 章名"
+    },
+    {
+      "id": "investigate4",
+      "heading": "CHAPTER4 調査フェーズ開始",
+      "start": [10066, 10076],
+      "evidence": "2:47:54 調査フェーズ"
+    }
+  ]
+}

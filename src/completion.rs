@@ -375,7 +375,7 @@ fn trace(
     let mut words = BTreeMap::new();
     for chunk in seconds.chunks(48) {
         for (t, frame) in sample(video, chunk.to_vec())? {
-            words.insert(t, ocr::read(&frame.jpeg, a.ocr_command)?);
+            words.insert(t, ocr::read(&frame.jpeg, a.ocr_reader)?);
         }
     }
     let Some(scene) = exchange(&request, &words, card.seen) else {
@@ -392,7 +392,7 @@ fn trace(
     let mut close = BTreeMap::new();
     let mut light = BTreeMap::new();
     for (&t, frame) in &frames {
-        close.insert(t, ocr::read(&frame.jpeg, a.ocr_command)?);
+        close.insert(t, ocr::read(&frame.jpeg, a.ocr_reader)?);
         light.insert(t, Signal::measure(frame, None)?.mean);
     }
     let Some(intro) = opening(&request, &close, &light) else {

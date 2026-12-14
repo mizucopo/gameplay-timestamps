@@ -1,0 +1,16 @@
+{
+  "recording": "マーダーミステリーパラドクス #02",
+  "duration_seconds": 10100,
+  "split": "development",
+  "blind": "blind.json",
+  "original": "original.txt",
+  "reference_review": "original.tsv",
+  "runs": [
+    {
+      "audio": true,
+      "dictionary": false,
+      "timestamps": "after.txt",
+      "review": "after.tsv"
+    }
+  ]
+}

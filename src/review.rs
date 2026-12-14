@@ -1,7 +1,7 @@
 //! Shared entry points for the desktop review editor.
 use std::fs::File;
 use std::io::{BufRead, BufReader};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -38,11 +38,37 @@ pub fn analyze_with_overrides(
     tools: &video::VideoTools,
     model: &game::ModelOverrides,
 ) -> Result<Vec<Detection>> {
+    analyze_with_search(
+        game,
+        video,
+        output,
+        tools,
+        model,
+        &SearchSettings::default(),
+    )
+}
+
+/// Optional providers in order of preference. Never serialize the keys.
+#[derive(Clone, Default)]
+pub struct SearchSettings {
+    pub brave_key: Option<String>,
+    pub tavily_key: Option<String>,
+    pub command: Option<PathBuf>,
+}
+
+pub fn analyze_with_search(
+    game: &str,
+    video: &Path,
+    output: &Path,
+    tools: &video::VideoTools,
+    model: &game::ModelOverrides,
+    search: &SearchSettings,
+) -> Result<Vec<Detection>> {
     analyze_with_settings(
         game,
         video,
         output,
-        AnalysisSettings::resolve(tools, model)?,
+        AnalysisSettings::resolve(tools, model, search),
     )
 }
 
@@ -52,7 +78,9 @@ fn analyze_with_settings(
     output: &Path,
     settings: AnalysisSettings,
 ) -> Result<Vec<Detection>> {
-    generate(game, video, output, settings)?;
+    generate(game, video, output, settings, |analyzer, video| {
+        analyzer.run(video, crate::SCAN_STEP)
+    })?;
     BufReader::new(File::open(output.join("evidence.jsonl"))?)
         .lines()
         .map(|line| Ok(serde_json::from_str(&line?)?))

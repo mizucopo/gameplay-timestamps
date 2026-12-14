@@ -66,12 +66,12 @@ fn place(text: &str) -> Option<(String, String)> {
     Some((found[1].to_owned(), found[2].to_owned()))
 }
 
-pub(crate) fn stamp(frame: &Frame, command: Option<&Path>) -> Result<String> {
+pub(crate) fn stamp(frame: &Frame, ocr_reader: crate::ocr::Reader<'_>) -> Result<String> {
     let img = image::load_from_memory_with_format(&frame.jpeg, ImageFormat::Jpeg)?;
     let (w, h) = img.dimensions();
     let (x, y) = (w * 55 / 100, h * 66 / 100);
     let crop = img.crop_imm(x, y, w - x, (h * 94 / 100).saturating_sub(y).max(1));
-    recognize(&crop, command)
+    recognize(&crop, ocr_reader)
 }
 
 struct Visit {
@@ -113,7 +113,7 @@ impl Tracker {
         &mut self,
         frame: &Frame,
         image: &DynamicImage,
-        command: Option<&Path>,
+        ocr_reader: crate::ocr::Reader<'_>,
         dir: &Path,
     ) {
         let picture = Rc::new(Picture {
@@ -124,13 +124,13 @@ impl Tracker {
             dark: dark(image),
         });
         if picture.dark && self.recent.back().is_some_and(|previous| !previous.dark) {
-            self.finish(command, dir);
+            self.finish(ocr_reader, dir);
             self.transition = Some((frame.second, self.recent.iter().cloned().collect()));
         }
         if let Some((start, frames)) = &mut self.transition {
             frames.push(picture.clone());
             if frame.second - *start >= FOLLOW {
-                self.finish(command, dir);
+                self.finish(ocr_reader, dir);
             }
         }
         self.recent.push_back(picture);
@@ -139,15 +139,15 @@ impl Tracker {
         }
     }
 
-    pub(crate) fn finish(&mut self, command: Option<&Path>, dir: &Path) {
+    pub(crate) fn finish(&mut self, ocr_reader: crate::ocr::Reader<'_>, dir: &Path) {
         let Some((start, frames)) = self.transition.take() else {
             return;
         };
         match read_visit(start, &frames, dir, |frame, full| {
             if full {
-                ocr::read(&frame.jpeg, command)
+                ocr::read(&frame.jpeg, ocr_reader)
             } else {
-                stamp(frame, command)
+                stamp(frame, ocr_reader)
             }
         }) {
             Ok(Some(visit)) => self.visits.push(visit),
@@ -400,7 +400,11 @@ pub(crate) fn scenario_actor(event: &Event) -> Option<(u64, &str, Option<&str>)>
         .max_by_key(|(t, _, name)| (name.is_some(), *t == event.seen))
 }
 
-fn actor_field(jpeg: &[u8], command: Option<&Path>, title: &str) -> Result<Option<String>> {
+fn actor_field(
+    jpeg: &[u8],
+    ocr_reader: crate::ocr::Reader<'_>,
+    title: &str,
+) -> Result<Option<String>> {
     let image = image::load_from_memory_with_format(jpeg, ImageFormat::Jpeg)?;
     let (w, h) = image.dimensions();
     let crop = image.crop_imm(
@@ -409,7 +413,7 @@ fn actor_field(jpeg: &[u8], command: Option<&Path>, title: &str) -> Result<Optio
         (w * 43 / 100).max(1),
         (h * 19 / 100).max(1),
     );
-    let text = recognize(&crop, command)?;
+    let text = recognize(&crop, ocr_reader)?;
     let mut lines = text.lines().map(compact);
     let expected = compact(title);
     let label = lines.find(|line| line.trim_matches(['「', '」']) == expected);
@@ -509,7 +513,7 @@ pub(crate) fn merge(
             let frame = frames.get(&second)?;
             (frame.jpeg.clone(), save(a.dir, frame).ok()?)
         };
-        let actor = actor_field(&jpeg, a.ocr_command, title)
+        let actor = actor_field(&jpeg, a.ocr_reader, title)
             .ok()
             .flatten()
             .or_else(|| name.map(str::to_owned))?;

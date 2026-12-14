@@ -9,6 +9,11 @@ autobins = false
 [lib]
 name = "gameplay_timestamps"
 
+[[example]]
+name = "evaluate"
+path = "tools/evaluate.rs"
+test = true
+
 [dependencies]
 anyhow = "1"
 base64 = "0.23"
@@ -22,3 +27,7 @@ sha2 = "0.11"
 tempfile = "3"
 unicode-segmentation = "1"
 unicode-width = "0.2"
+
+[dev-dependencies]
+csv = "1"
+indexmap = { version = "2", features = ["serde"] }

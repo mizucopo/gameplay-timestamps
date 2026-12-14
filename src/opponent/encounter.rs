@@ -188,7 +188,7 @@ fn name_near(
                 outside.put_pixel(x, y, Rgb([32; 3]));
             }
         }
-        if !has_name(&crate::ocr::read(&jpeg(&outside)?, analyzer.ocr_command)?) {
+        if !has_name(&crate::ocr::read(&jpeg(&outside)?, analyzer.ocr_reader)?) {
             return Ok(true);
         }
     }
@@ -197,7 +197,7 @@ fn name_near(
         .to_rgb8();
     Ok(has_name(&crate::ocr::read(
         &jpeg(&crop)?,
-        analyzer.ocr_command,
+        analyzer.ocr_reader,
     )?))
 }
 
@@ -245,7 +245,7 @@ fn witness<'a>(
     }
     let mut text = String::new();
     if analyzer.use_ocr {
-        let Ok(full) = crate::ocr::read(&frame.jpeg, analyzer.ocr_command) else {
+        let Ok(full) = crate::ocr::read(&frame.jpeg, analyzer.ocr_reader) else {
             return Ok(None);
         };
         if !full.lines().any(|s| same_name(s, name))
@@ -254,7 +254,7 @@ fn witness<'a>(
             return Ok(None);
         }
         // The control and the occluded picture must use the same JPEG encoding.
-        text = crate::ocr::read(&jpeg(&image.to_rgb8())?, analyzer.ocr_command).unwrap_or_default();
+        text = crate::ocr::read(&jpeg(&image.to_rgb8())?, analyzer.ocr_reader).unwrap_or_default();
     }
     bars.sort_by_key(|b| {
         (
@@ -367,7 +367,7 @@ fn shared_meter(
 }
 
 fn standalone_title(frame: &Frame, name: &str, analyzer: &Analyzer<'_>) -> Result<bool> {
-    let source = crate::ocr::read(&frame.jpeg, analyzer.ocr_command)?;
+    let source = crate::ocr::read(&frame.jpeg, analyzer.ocr_reader)?;
     let mut words = source
         .lines()
         .filter(|s| s.chars().any(char::is_alphanumeric));
@@ -384,7 +384,7 @@ fn standalone_title(frame: &Frame, name: &str, analyzer: &Analyzer<'_>) -> Resul
                 masked.put_pixel(x, y, Rgb([32; 3]));
             }
         }
-        if crate::ocr::read(&jpeg(&masked)?, analyzer.ocr_command)?
+        if crate::ocr::read(&jpeg(&masked)?, analyzer.ocr_reader)?
             .lines()
             .any(|s| same_name(s, name))
         {
@@ -517,7 +517,7 @@ fn restart_since(
             .collect::<Vec<_>>();
         for (t, frame) in sample(video, seconds)?.into_iter().rev() {
             let result = if analyzer.use_ocr {
-                crate::ocr::read(&frame.jpeg, analyzer.ocr_command).map(history_screen)
+                crate::ocr::read(&frame.jpeg, analyzer.ocr_reader).map(history_screen)
             } else {
                 analyzer
                     .model
@@ -587,7 +587,7 @@ fn opening_screen(frame: &Frame, analyzer: &Analyzer<'_>) -> Result<bool> {
     }
     Ok(!unrelated_opening(&crate::ocr::read(
         &frame.jpeg,
-        analyzer.ocr_command,
+        analyzer.ocr_reader,
     )?))
 }
 

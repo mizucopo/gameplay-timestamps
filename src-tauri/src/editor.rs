@@ -377,7 +377,7 @@ fn write_new_file(destination: &Path, write: impl FnOnce(&mut File) -> Result<()
 #[tauri::command]
 pub async fn lookup_game(app: AppHandle, query: String) -> Response<review::game::Lookup> {
     background(app, move |app| {
-        let (_, model) = app.state::<Settings>().analysis()?;
+        let model = app.state::<Settings>().lookup()?;
         review::game::lookup_with_settings(&query, &model)
     })
     .await
@@ -387,15 +387,21 @@ pub async fn lookup_game(app: AppHandle, query: String) -> Response<review::game
 pub async fn analyze_video(app: AppHandle, game: String) -> Response<Analysis> {
     background(app, move |app| {
         let recording = app.state::<Editor>().get()?;
-        let (tools, model) = app.state::<Settings>().analysis()?;
+        let (tools, model, search) = app.state::<Settings>().analysis()?;
         let directory = app.path().app_local_data_dir()?.join("analysis");
         fs::create_dir_all(&directory)?;
         let batch = tempfile::Builder::new()
             .prefix("recording-")
             .tempdir_in(directory)?;
         let output = batch.path().join("timestamps");
-        let markers =
-            review::analyze_with_overrides(game.trim(), &recording.path, &output, &tools, &model)?;
+        let markers = review::analyze_with_search(
+            game.trim(),
+            &recording.path,
+            &output,
+            &tools,
+            &model,
+            &search,
+        )?;
         let _ = batch.keep();
         Ok(Analysis { markers, output })
     })

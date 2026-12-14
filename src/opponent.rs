@@ -949,7 +949,7 @@ mod tests {
                 "game":"試験","edition":"","entries":[{"name":"銀夜の守護者","aliases":["守護者"],"context":["白の塔"],"url":"https://guide.example/characters"}]
             }]))?,
         )?;
-        let dictionary = crate::dictionary::load("試験", "", dir.path(), false);
+        let dictionary = crate::dictionary::load("試験", "", dir.path(), &Default::default());
         let original = event();
         let boss = Picture {
             subject: Subject::BossHud,

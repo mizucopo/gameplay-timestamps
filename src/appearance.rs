@@ -311,7 +311,7 @@ fn title_between_fades(
         );
         let mut jpeg = Vec::new();
         image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 92).encode_image(&area)?;
-        let text = crate::ocr::read(&jpeg, a.ocr_command).unwrap_or_default();
+        let text = crate::ocr::read(&jpeg, a.ocr_reader).unwrap_or_default();
         Ok(text
             .lines()
             .map(str::trim)
@@ -682,7 +682,7 @@ fn inspect(event: &Event, a: &Analyzer<'_>, video: VideoSource<'_>) -> Result<Ed
         (event.screen_label.clone(), event.ocr.clone())
     } else {
         let text = if a.use_ocr {
-            crate::ocr::read(&frames[&seen].jpeg, a.ocr_command).unwrap_or_default()
+            crate::ocr::read(&frames[&seen].jpeg, a.ocr_reader).unwrap_or_default()
         } else {
             String::new()
         };

@@ -1,7 +1,6 @@
 //! Corroborate a place introduction with the travel objective before it and
 //! two neighboring frames showing the destination as a location afterwards.
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::path::Path;
 use std::sync::LazyLock;
 
 use anyhow::Result;
@@ -26,9 +25,9 @@ enum Region {
     CenterTitle,
 }
 
-fn read(frame: &Frame, region: Region, command: Option<&Path>) -> Result<String> {
+fn read(frame: &Frame, region: Region, ocr_reader: crate::ocr::Reader<'_>) -> Result<String> {
     if region == Region::Full {
-        return crate::ocr::read(&frame.jpeg, command);
+        return crate::ocr::read(&frame.jpeg, ocr_reader);
     }
     let image = image::load_from_memory_with_format(&frame.jpeg, ImageFormat::Jpeg)?;
     let (w, h) = (image.width(), image.height());
@@ -49,7 +48,7 @@ fn read(frame: &Frame, region: Region, command: Option<&Path>) -> Result<String>
     );
     let mut jpeg = Vec::new();
     JpegEncoder::new_with_quality(&mut jpeg, 92).encode_image(&crop.unsharpen(1.0, 2))?;
-    crate::ocr::read(&jpeg, command)
+    crate::ocr::read(&jpeg, ocr_reader)
 }
 
 fn compact(line: &str) -> String {
@@ -184,11 +183,11 @@ pub fn identify(
     until: u64,
     frames: &VecDeque<Frame>,
     words: &BTreeMap<u64, String>,
-    ocr_command: Option<&Path>,
+    ocr_reader: crate::ocr::Reader<'_>,
     complete: &mut bool,
 ) -> Option<LocationIntro> {
     identify_with(start, until, frames, words, |f, region| {
-        read(f, region, ocr_command)
+        read(f, region, ocr_reader)
             .inspect_err(|error| {
                 if *complete {
                     eprintln!("現在地の追加 OCR を読み取れません ({error})");
@@ -504,8 +503,7 @@ mod tests {
                 jpeg: jpeg.clone(),
             })
             .collect();
-        let dir = tempfile::tempdir()?;
-        let missing = dir.path().join("unavailable-ocr");
+        let missing = |_: &[u8]| anyhow::bail!("unavailable OCR");
         assert!(identify(15, 25, &frames, &screens, Some(&missing), &mut complete).is_none());
         assert!(!complete);
 
