@@ -12,19 +12,53 @@ use std::{
     thread,
 };
 
-fn settings(api_base: &str, model: &str, directory: &Path) -> AnalysisSettings {
+fn settings(api_base: &str, model: &str, directory: &Path) -> AnalysisSettings<'static> {
     AnalysisSettings {
-        api_base: api_base.into(),
-        model: Some(model.into()),
-        api_key: None,
+        model: super::game::ModelOverrides {
+            api_base: Some(api_base.into()),
+            model: Some(model.into()),
+            api_key: None,
+        },
         video_tools: Default::default(),
         dictionary_cache: directory.join("dictionaries"),
-        search_online: false,
-        transcriber: None,
+        search: Default::default(),
         use_ocr: false,
-        ocr_command: None,
-        inference_cache: None,
+        ocr_reader: None,
     }
+}
+
+// Supply deterministic observations while exercising the actual post-processing
+// and proof image selection, independent of the model's initial scan.
+fn observed(
+    video: &Path,
+    output: &Path,
+    settings: AnalysisSettings<'_>,
+    events: Value,
+) -> Result<()> {
+    crate::generate(
+        "敵役の検証",
+        video,
+        output,
+        settings,
+        |analyzer, video| {
+            let frames = analyzer.dir.join("frames");
+            fs::create_dir(&frames)?;
+            ensure!(
+                Command::new("ffmpeg")
+                    .args(["-nostdin", "-v", "error", "-i"])
+                    .arg(video.path)
+                    .args(["-start_number", "0", "-q:v", "3"])
+                    .arg(frames.join("%08d.jpg"))
+                    .status()?
+                    .success()
+            );
+            Ok(crate::analyze::Scan {
+                events: serde_json::from_value(events)?,
+                cursor_seconds: Default::default(),
+                complete: true,
+            })
+        },
+    )
 }
 
 fn model() -> Result<(String, thread::JoinHandle<Result<usize>>)> {
@@ -225,26 +259,6 @@ fn scene_changes_preserve_the_opening_nearby_quests_and_later_evidence() -> Resu
         ffmpeg: tool("ffmpeg")?,
         ffprobe: tool("ffprobe")?,
     };
-    let ocr_directory = tmp.path().join("ocr");
-    fs::create_dir(&ocr_directory)?;
-    let ocr_script = r#"#!/usr/bin/env python3
-from pathlib import Path
-import subprocess, sys
-game = Path(__file__).name
-rgb = subprocess.check_output(
-    ["ffmpeg", "-v", "error", "-i", "pipe:0", "-vf", "scale=1:1", "-frames:v", "1",
-     "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"], input=sys.stdin.buffer.read())
-if game == "先頭の検証" and rgb[2] > 120:
-    print("依頼名：灯台の配達\n依頼人：館長\n報酬：金貨\n達成条件：古地図を届ける")
-elif game == "再開の検証":
-    if rgb[2] > 120: print("ロード スロット")
-    if rgb[1] > 85: print("橋の修理の依頼を再開")
-elif game in ("地名の検証", "早い地名の検証"):
-    if rgb[0] > 185 and rgb[1] > 185: print("旧市街\nマップ")
-    elif 140 < rgb[0] < 180 and 140 < rgb[1] < 180: print("スキップ")
-    elif (35 < rgb[0] < 65 and 35 < rgb[1] < 65) or (rgb[2] > 150 and rgb[0] < 80):
-        print("宝石宮殿")
-"#;
     let (base, server) = model()?;
     let palace_scene = "drawbox=color=0xc8c8c8:t=fill,drawbox=color=0x646464:t=fill:enable='eq(t,2)',drawbox=color=0x303030:t=fill:enable='eq(t,3)',drawbox=color=0xa0a0a0:t=fill:enable='between(t,4,5)',drawbox=color=blue:t=fill:enable='gte(t,6)'";
     let palace_headings = "0:00 動画開始\n0:01 旧市街の紹介\n0:02 宝石宮殿の紹介\n";
@@ -284,12 +298,27 @@ elif game in ("地名の検証", "早い地名の検証"):
                 .success()
         );
         let out = tmp.path().join(game);
-        let ocr = ocr_directory.join(game);
-        fs::write(&ocr, ocr_script)?;
-        fs::set_permissions(&ocr, fs::Permissions::from_mode(0o755))?;
+        let ocr = |jpeg: &[u8]| -> Result<String> {
+            let [r, g, b] = crate::ocr::average_color(jpeg)?;
+            Ok(match game {
+                "先頭の検証" if b > 120 => {
+                    "依頼名：灯台の配達\n依頼人：館長\n報酬：金貨\n達成条件：古地図を届ける"
+                }
+                "再開の検証" if b > 120 => "ロード スロット",
+                "再開の検証" if g > 85 => "橋の修理の依頼を再開",
+                "地名の検証" | "早い地名の検証" => match (r, g, b) {
+                    (186.., 186.., _) => "旧市街\nマップ",
+                    (141..=179, 141..=179, _) => "スキップ",
+                    (36..=64, 36..=64, _) | (..=79, _, 151..) => "宝石宮殿",
+                    _ => "",
+                },
+                _ => "",
+            }
+            .into())
+        };
         let settings = AnalysisSettings {
             use_ocr: true,
-            ocr_command: Some(ocr),
+            ocr_reader: Some(&ocr),
             video_tools: video_tools.clone(),
             ..settings(&base, "fixture", tmp.path())
         };
@@ -332,6 +361,24 @@ elif game in ("地名の検証", "早い地名の検証"):
 }
 
 #[test]
+fn identical_inference_is_reused_within_one_analysis() -> Result<()> {
+    let cache = tempfile::tempdir()?;
+    let (base, server) = model()?;
+    let model = settings(&base, "test", cache.path())
+        .model
+        .connect(Some(cache.path()), std::time::Duration::from_secs(5))?;
+    let infer = || model.infer::<Value>("新規対象 0〜299", b"same image");
+    let first = infer()?;
+    assert_eq!(first["events"][0]["heading"], "再開");
+    assert_eq!(infer()?, first);
+    let mut stop =
+        std::net::TcpStream::connect(base.trim_start_matches("http://").trim_end_matches("/v1"))?;
+    stop.write_all(b"GET /stop HTTP/1.1\r\n\r\n")?;
+    assert_eq!(server.join().unwrap()?, 1);
+    Ok(())
+}
+
+#[test]
 fn silent_recording_keeps_distinct_starts_and_links_later_evidence() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let video = tmp.path().join("録画.mp4");
@@ -354,10 +401,7 @@ fn silent_recording_keeps_distinct_starts_and_links_later_evidence() -> Result<(
     let (base, server) = model()?;
     for name in ["first", "second"] {
         let out = tmp.path().join(name);
-        let settings = AnalysisSettings {
-            inference_cache: Some(tmp.path().join("cache")),
-            ..settings(&base, "test", tmp.path())
-        };
+        let settings = settings(&base, "test", tmp.path());
         analyze_with_settings("サンプル", &video, &out, settings)?;
         assert_eq!(
             fs::read_to_string(out.join("timestamps.txt"))?,
@@ -378,12 +422,13 @@ fn silent_recording_keeps_distinct_starts_and_links_later_evidence() -> Result<(
     let mut stop =
         std::net::TcpStream::connect(base.trim_start_matches("http://").trim_end_matches("/v1"))?;
     stop.write_all(b"GET /stop HTTP/1.1\r\n\r\n")?;
-    assert_eq!(server.join().unwrap()?, 4);
+    // Each run opens its own response cache and performs all four requests.
+    assert_eq!(server.join().unwrap()?, 8);
     Ok(())
 }
 
 #[test]
-fn cached_enemy_guesses_are_checked_at_their_original_frame_before_publication() -> Result<()> {
+fn enemy_guesses_are_checked_at_their_original_frame_before_publication() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let video = tmp.path().join("scene.mp4");
     let filter = [
@@ -419,32 +464,6 @@ fn cached_enemy_guesses_are_checked_at_their_original_frame_before_publication()
             .success()
     );
     let (base, server) = model()?;
-    let cache = tmp.path().join("cache");
-    let run = |name: &str| -> Result<()> {
-        let settings = AnalysisSettings {
-            inference_cache: Some(cache.clone()),
-            ..settings(&base, "fixture", tmp.path())
-        };
-        analyze_with_settings("敵役の検証", &video, &tmp.path().join(name), settings)?;
-        Ok(())
-    };
-    run("seed")?;
-    let obs = fs::read_dir(&cache)?
-        .collect::<std::io::Result<Vec<_>>>()?
-        .into_iter()
-        .find(|p| p.file_name().to_string_lossy().starts_with("observations-"))
-        .unwrap()
-        .path();
-    // Model the observations persisted before the naming check existed.
-    ensure!(
-        Command::new("ffmpeg")
-            .args(["-nostdin", "-y", "-v", "error", "-i"])
-            .arg(&video)
-            .args(["-start_number", "0", "-q:v", "3"])
-            .arg(obs.join("frames/%08d.jpg"))
-            .status()?
-            .success()
-    );
     let event = |start, seen, heading: &str, basis: &str, ocr: &str| {
         json!({
             "start":start,"seen":seen,"heading":heading,"basis":basis,"ocr":ocr,
@@ -531,55 +550,44 @@ fn cached_enemy_guesses_are_checked_at_their_original_frame_before_publication()
             ""
         ),
     ]);
-    let bytes = serde_json::to_vec(&original)?;
-    fs::write(obs.join("events.json"), &bytes)?;
-    let mut calls_cached = None;
-    for dest in ["corrected", "repeat"] {
-        run(dest)?;
-        let path = tmp.path().join(dest);
-        assert_eq!(
-            fs::read_to_string(path.join("timestamps.txt"))?,
-            "0:00 動画開始\n0:03 風見の実を入手\n0:03 石碑の発見\n0:04 装備のクローズアップ\n0:05 ボス「蒼の騎士」の攻撃をガード成功\n0:05 蒼の騎士戦開始\n0:07 白角のうさぎを倒す\n0:07 依頼「探索中に敵と遭遇」を受注\n0:07 衛兵と敵との戦闘について話す\n0:08 戦闘に敗北\n0:09 ボス「蒼の騎士」の攻撃をガード成功\n0:09 蒼の騎士戦開始\n0:11 紅の騎士戦開始\n2:30 紅の騎士戦開始\n"
-        );
-        let raw = fs::read_to_string(path.join("evidence.jsonl"))?;
-        assert!(!raw.contains("炎角の鳥") && !raw.contains("古い実"));
-        let rows = raw
-            .lines()
-            .map(serde_json::from_str::<Value>)
-            .collect::<serde_json::Result<Vec<_>>>()?;
-        assert_eq!(rows[3]["start_image"], rows[3]["evidence_image"]);
-        assert_eq!(rows[3]["seen"], 4);
-        assert_eq!(rows[4]["start_image"], "frames/00000005.jpg");
-        assert_eq!(rows[4]["evidence_image"], "frames/00000006.jpg");
-        let intro = &rows[rows.len() - 2];
-        assert_eq!(intro["start_image"], "frames/00000011.jpg");
-        assert_eq!(intro["evidence_image"], "frames/00000013.jpg");
-        assert_eq!(intro["seen"], 13);
-        assert_eq!(rows.last().unwrap()["start_image"], "frames/00000150.jpg");
-        assert_eq!(fs::read(obs.join("events.json"))?, bytes);
-        let entries = fs::read_dir(&cache)?
-            .filter_map(Result::ok)
-            .filter(|e| e.path().extension().is_some_and(|v| v == "json"))
-            .count();
-        if let Some(previous) = calls_cached {
-            assert_eq!(entries, previous);
-        }
-        calls_cached = Some(entries);
-    }
+    let path = tmp.path().join("corrected");
+    observed(
+        &video,
+        &path,
+        settings(&base, "fixture", tmp.path()),
+        original,
+    )?;
+    assert_eq!(
+        fs::read_to_string(path.join("timestamps.txt"))?,
+        "0:00 動画開始\n0:03 風見の実を入手\n0:03 石碑の発見\n0:04 装備のクローズアップ\n0:05 ボス「蒼の騎士」の攻撃をガード成功\n0:05 蒼の騎士戦開始\n0:07 白角のうさぎを倒す\n0:07 依頼「探索中に敵と遭遇」を受注\n0:07 衛兵と敵との戦闘について話す\n0:08 戦闘に敗北\n0:09 ボス「蒼の騎士」の攻撃をガード成功\n0:09 蒼の騎士戦開始\n0:11 紅の騎士戦開始\n2:30 紅の騎士戦開始\n"
+    );
+    let raw = fs::read_to_string(path.join("evidence.jsonl"))?;
+    assert!(!raw.contains("炎角の鳥") && !raw.contains("古い実"));
+    let rows = raw
+        .lines()
+        .map(serde_json::from_str::<Value>)
+        .collect::<serde_json::Result<Vec<_>>>()?;
+    assert_eq!(rows[3]["start_image"], rows[3]["evidence_image"]);
+    assert_eq!(rows[3]["seen"], 4);
+    assert_eq!(rows[4]["start_image"], "frames/00000005.jpg");
+    assert_eq!(rows[4]["evidence_image"], "frames/00000006.jpg");
+    let intro = &rows[rows.len() - 2];
+    assert_eq!(intro["start_image"], "frames/00000011.jpg");
+    assert_eq!(intro["evidence_image"], "frames/00000013.jpg");
+    assert_eq!(intro["seen"], 13);
+    assert_eq!(rows.last().unwrap()["start_image"], "frames/00000150.jpg");
     let mut stop =
         std::net::TcpStream::connect(base.trim_start_matches("http://").trim_end_matches("/v1"))?;
     stop.write_all(b"GET /stop HTTP/1.1\r\n\r\n")?;
-    // Native HUD reads (including repeated candidates) are shared across runs.
+    // Native HUD reads for repeated candidates are reused within this run.
     let calls = server.join().unwrap()?;
     assert!((10..=42).contains(&calls), "{calls} model calls");
     Ok(())
 }
 
-#[cfg(unix)]
 #[test]
 fn native_enemy_name_must_be_attached_to_a_stable_meter_even_with_a_wrong_model_position()
 -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
     let tmp = tempfile::tempdir()?;
     let video = tmp.path().join("hud.mp4");
     // The speaker's divider deliberately has the same geometry as the enemy HP.
@@ -618,53 +626,34 @@ fn native_enemy_name_must_be_attached_to_a_stable_meter_even_with_a_wrong_model_
             .status()?
             .success()
     );
-    let ocr = tmp.path().join("read-name");
-    fs::write(
-        &ocr,
-        r#"#!/usr/bin/env python3
-import subprocess,sys
-data=subprocess.check_output(["ffmpeg","-v","error","-i","pipe:0","-f","rawvideo","-pix_fmt","rgb24","pipe:1"],input=sys.stdin.buffer.read())
-if sum(g>100 and g>r+40 and g>b+40 for r,g,b in zip(data[::3],data[1::3],data[2::3]))>=19:
-    print("蒼の騎士")
-r,g,b=data[:3]
-if r>120 and 55<g<115 and b<75: print("人物図鑑　所持品\n蒼の騎士")
-if 55<r<95 and 96<g<135 and 55<b<105: print("逃走成功")
-if 185<r<225 and 150<g<195 and b>210: print("戦闘開始！")
-"#,
-    )?;
-    fs::set_permissions(&ocr, fs::Permissions::from_mode(0o755))?;
-    let (base, server) = model()?;
-    let cache = tmp.path().join("cache");
-    let run = |dir: &str| -> Result<()> {
-        let settings = AnalysisSettings {
-            use_ocr: true,
-            ocr_command: Some(ocr.clone()),
-            inference_cache: Some(cache.clone()),
-            ..settings(&base, "unreliable-hud-position", tmp.path())
-        };
-        analyze_with_settings("敵役の検証", &video, &tmp.path().join(dir), settings)?;
-        Ok(())
+    let ocr = |jpeg: &[u8]| -> Result<String> {
+        let data = image::load_from_memory(jpeg)?.into_rgb8();
+        let mut lines = Vec::new();
+        if data
+            .pixels()
+            .filter(|p| {
+                p[1] > 100 && p[1].saturating_sub(p[0]) > 40 && p[1].saturating_sub(p[2]) > 40
+            })
+            .count()
+            >= 19
+        {
+            lines.push("蒼の騎士");
+        }
+        let [r, g, b] = data.get_pixel(0, 0).0;
+        match (r, g, b) {
+            (121.., 56..=114, ..=74) => lines.push("人物図鑑　所持品\n蒼の騎士"),
+            (56..=94, 97..=134, ..=104) => lines.push("逃走成功"),
+            (186..=224, 151..=194, 211..) => lines.push("戦闘開始！"),
+            _ => (),
+        }
+        Ok(lines.join("\n"))
     };
-    run("seed")?;
-    let obs = fs::read_dir(&cache)?
-        .filter_map(Result::ok)
-        .find(|entry| {
-            entry
-                .file_name()
-                .to_string_lossy()
-                .starts_with("observations-")
-        })
-        .unwrap()
-        .path();
-    ensure!(
-        Command::new("ffmpeg")
-            .args(["-nostdin", "-y", "-v", "error", "-i"])
-            .arg(&video)
-            .args(["-start_number", "0", "-q:v", "3"])
-            .arg(obs.join("frames/%08d.jpg"))
-            .status()?
-            .success()
-    );
+    let (base, server) = model()?;
+    let settings = AnalysisSettings {
+        use_ocr: true,
+        ocr_reader: Some(&ocr),
+        ..settings(&base, "unreliable-hud-position", tmp.path())
+    };
     let mut events = vec![
         json!({"start":0,"seen":0,"heading":"動画開始","basis":"録画の先頭","ocr":"","start_image":"frames/00000000.jpg","evidence_image":"frames/00000000.jpg"}),
     ];
@@ -679,8 +668,12 @@ if 185<r<225 and 150<g<195 and b>210: print("戦闘開始！")
     ] {
         events.push(json!({"start":start,"seen":seen,"heading":"蒼の騎士戦開始","basis":"敵名・体力ゲージを照合","ocr":format!("{seen} 蒼の騎士"),"screen_label":"蒼の騎士","start_image":format!("frames/{start:08}.jpg"),"evidence_image":format!("frames/{seen:08}.jpg")}));
     }
-    fs::write(obs.join("events.json"), serde_json::to_vec(&events)?)?;
-    run("checked")?;
+    observed(
+        &video,
+        &tmp.path().join("checked"),
+        settings,
+        Value::Array(events),
+    )?;
     assert_eq!(
         fs::read_to_string(tmp.path().join("checked/timestamps.txt"))?,
         "0:00 動画開始\n0:07 蒼の騎士戦開始\n0:19 蒼の騎士戦開始\n0:26 蒼の騎士戦開始\n0:33 蒼の騎士戦開始\n"

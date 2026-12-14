@@ -3,7 +3,7 @@ mod contrast;
 #[cfg(test)]
 mod tests;
 
-use std::{collections::BTreeSet, path::Path};
+use std::collections::BTreeSet;
 
 use anyhow::{Context, Result};
 use image::{DynamicImage, ImageFormat};
@@ -142,8 +142,8 @@ pub(crate) fn confirmed_label(event: &Event) -> Option<&str> {
     (display.complete && display.label() == label).then_some(label)
 }
 
-fn center(image: &DynamicImage, command: Option<&Path>) -> DynamicImage {
-    if command.is_none() {
+fn center(image: &DynamicImage, ocr_reader: crate::ocr::Reader<'_>) -> DynamicImage {
+    if ocr_reader.is_none() {
         return contrast::title(image);
     }
     let (w, h) = (image.width(), image.height());
@@ -163,20 +163,25 @@ pub(crate) struct Candidates {
 impl Candidates {
     // Reuse the decoder already visiting every sampled second for HUD notices.
     // A title visible for only one second can be the only clue in this sheet.
-    pub(crate) fn observe(&mut self, second: u64, image: &DynamicImage, command: Option<&Path>) {
+    pub(crate) fn observe(
+        &mut self,
+        second: u64,
+        image: &DynamicImage,
+        ocr_reader: crate::ocr::Reader<'_>,
+    ) {
         if self.failed {
             return;
         }
         if crate::chapter_opening::color_clue(image) {
             self.chapters.insert(second);
         }
-        self.group.push((second, center(image, command)));
+        self.group.push((second, center(image, ocr_reader)));
         if self.group.len() == 12 {
-            self.flush(command);
+            self.flush(ocr_reader);
         }
     }
 
-    pub(crate) fn flush(&mut self, command: Option<&Path>) {
+    pub(crate) fn flush(&mut self, ocr_reader: crate::ocr::Reader<'_>) {
         // Either line can survive OCR on a contact sheet. The source reread
         // below must establish both, including when this was a tally or menu.
         let hint = |text: &str| {
@@ -185,7 +190,7 @@ impl Candidates {
                     .lines()
                     .any(|line| matches!(compact(line).as_str(), "開始" | "確定"))
         };
-        match read_group(&self.group, 3, command) {
+        match read_group(&self.group, 3, ocr_reader) {
             Ok(text) => {
                 let seconds = self.group.iter().map(|(second, _)| *second);
                 if hint(&text) {
@@ -204,14 +209,14 @@ impl Candidates {
     }
 }
 
-fn read(frame: &Frame, command: Option<&Path>) -> Result<Option<Reading>> {
+fn read(frame: &Frame, ocr_reader: crate::ocr::Reader<'_>) -> Result<Option<Reading>> {
     let image = image::load_from_memory_with_format(&frame.jpeg, ImageFormat::Jpeg)?;
-    let Some(mut card) = reading(&recognize(&center(&image, command), command)?) else {
+    let Some(mut card) = reading(&recognize(&center(&image, ocr_reader), ocr_reader)?) else {
         return Ok(None);
     };
     // Choices and questions may be outside the centered title. The full
     // picture can also recover a status which the reduced crop did not read.
-    let full = ocr::read(&frame.jpeg, command)?;
+    let full = ocr::read(&frame.jpeg, ocr_reader)?;
     if operation(&full) {
         return Ok(None);
     }
@@ -220,7 +225,7 @@ fn read(frame: &Frame, command: Option<&Path>) -> Result<Option<Reading>> {
     }
     if !card.complete {
         // Large, widely spaced state characters sometimes need their own line.
-        let lower = if command.is_none() {
+        let lower = if ocr_reader.is_none() {
             contrast::state(&image)
         } else {
             let (w, h) = (image.width(), image.height());
@@ -228,7 +233,7 @@ fn read(frame: &Frame, command: Option<&Path>) -> Result<Option<Reading>> {
                 .crop_imm(w / 4, h / 2, (w / 2).max(1), (h / 6).max(1))
                 .thumbnail(370, 150)
         };
-        let line = recognize(&lower, command)?;
+        let line = recognize(&lower, ocr_reader)?;
         if operation(&line) {
             return Ok(None);
         }
@@ -269,7 +274,7 @@ pub(crate) fn supplement(
     let mut readings = Vec::new();
     for chunk in seconds.chunks(48) {
         for (t, frame) in sample(video, chunk.to_vec())? {
-            match read(&frame, analyzer.ocr_command) {
+            match read(&frame, analyzer.ocr_reader) {
                 Ok(Some(r)) => readings.push((t, r)),
                 Ok(None) => (),
                 Err(error) => {

@@ -84,7 +84,7 @@ pub struct Analyzer<'a> {
     pub model: &'a Model,
     pub dir: &'a Path,
     pub use_ocr: bool,
-    pub ocr_command: Option<&'a Path>,
+    pub ocr_reader: crate::ocr::Reader<'a>,
 }
 
 pub struct Scan {
@@ -233,12 +233,12 @@ pub(crate) fn read_screen(
     words: &mut BTreeMap<u64, String>,
     available: &mut bool,
     frame: &Frame,
-    command: Option<&Path>,
+    ocr_reader: crate::ocr::Reader<'_>,
 ) {
     if !*available || words.contains_key(&frame.second) {
         return;
     }
-    match crate::ocr::read(&frame.jpeg, command) {
+    match crate::ocr::read(&frame.jpeg, ocr_reader) {
         Ok(text) => {
             words.insert(frame.second, text);
         }
@@ -326,7 +326,7 @@ impl Run<'_> {
                     end,
                     &self.frames,
                     &self.words,
-                    self.analyzer.ocr_command,
+                    self.analyzer.ocr_reader,
                     &mut self.complete,
                 )
             {
@@ -385,7 +385,7 @@ impl Run<'_> {
                 &mut self.words,
                 &mut self.ocr_available,
                 &self.frames[i],
-                self.analyzer.ocr_command,
+                self.analyzer.ocr_reader,
             );
         }
         for offer in crate::quest::offers(&self.words, &self.signals, from, until) {
@@ -448,7 +448,7 @@ impl Run<'_> {
                 &mut self.words,
                 &mut self.ocr_available,
                 frame,
-                a.ocr_command,
+                a.ocr_reader,
             );
             if let Some(text) = self.words.get(&frame.second) {
                 let lines: Vec<_> = text
@@ -798,7 +798,7 @@ JSON {{"events":[{{"start":整数,"seen":整数,"heading":"画面内の名称や
                         &mut self.words,
                         &mut self.ocr_available,
                         panels[&time],
-                        self.analyzer.ocr_command,
+                        self.analyzer.ocr_reader,
                     );
                 }
                 if let Some(t) = self.words.get(&time) {

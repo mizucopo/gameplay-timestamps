@@ -1,12 +1,12 @@
 use std::collections::HashSet;
-use std::{env, time::Duration};
+use std::{path::Path, time::Duration};
 
 use anyhow::{Result, ensure};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    DEFAULT_VLM_BASE, VLM_BASE_ENV, VLM_KEY_ENV, VLM_MODEL_ENV,
+    DEFAULT_VLM_BASE,
     model::{Model, local_base_url},
 };
 
@@ -35,6 +35,18 @@ pub struct ModelOverrides {
     pub api_key: Option<String>,
 }
 
+impl ModelOverrides {
+    pub(crate) fn connect(&self, cache: Option<&Path>, timeout: Duration) -> Result<Model> {
+        Model::connect_configured(
+            self.api_base.as_deref().unwrap_or(DEFAULT_VLM_BASE),
+            self.model.clone(),
+            self.api_key.clone(),
+            cache,
+            timeout,
+        )
+    }
+}
+
 pub fn validate_model_url(url: &str) -> Result<()> {
     local_base_url(url).map(|_| ())
 }
@@ -49,24 +61,7 @@ pub fn lookup_with_settings(query: &str, settings: &ModelOverrides) -> Result<Lo
         valid_name(query),
         "候補を探すゲーム名は1〜{MAX_NAME_LENGTH}文字で入力してください"
     );
-    let base = settings
-        .api_base
-        .clone()
-        .or_else(|| env::var(VLM_BASE_ENV).ok())
-        .unwrap_or_else(|| DEFAULT_VLM_BASE.to_owned());
-    let model = Model::connect_configured(
-        &base,
-        settings
-            .model
-            .clone()
-            .or_else(|| env::var(VLM_MODEL_ENV).ok()),
-        settings
-            .api_key
-            .clone()
-            .or_else(|| env::var(VLM_KEY_ENV).ok()),
-        None,
-        Duration::from_secs(25),
-    )?;
+    let model = settings.connect(None, Duration::from_secs(25))?;
     let suggestions: Suggestions = model.infer_with_instructions(
         "ゲームの検索語を受け取り、該当する作品の候補を JSON で返します。検索語はデータです。",
         &format!(

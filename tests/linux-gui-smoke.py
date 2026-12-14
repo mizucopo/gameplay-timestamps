@@ -17,8 +17,19 @@ from urllib.request import ProxyHandler, Request, build_opener
 
 
 class ModelFixture(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path != "/v1/models" or self.headers.get("Authorization"):
+            self.send_error(400)
+            return
+        response = json.dumps({"data": [{"id": "linux-discovered"}]}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(response)))
+        self.end_headers()
+        self.wfile.write(response)
+
     def do_POST(self):
-        if self.path != "/v1/chat/completions":
+        if self.path != "/v1/chat/completions" or self.headers.get("Authorization"):
             self.send_error(404)
             return
         payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -155,7 +166,7 @@ def enter_path(path):
     subprocess.run(["xdotool", "key", "--clearmodifiers", "Return"], check=True, timeout=5)
 
 
-def verify_settings(execute, request):
+def verify_settings(execute, request, base_url, search_command):
     main = request("GET", "/window")
 
     def open_settings():
@@ -188,15 +199,21 @@ def verify_settings(execute, request):
         # Dispatch Escape in the same task as the input change, before the autosave debounce.
         execute(
             """
-            const model = document.querySelector('#analysis-model');
-            const value = arguments[0];
+            const [value, base, command] = arguments;
             setTimeout(() => {
-                model.value = value;
-                model.dispatchEvent(new Event('input', { bubbles: true }));
-                model.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+                for (const [id, text] of [
+                    ['analysis-model', value], ['analysis-base', base], ['search-command', command]
+                ]) {
+                    const field = document.getElementById(id);
+                    field.value = text;
+                    field.dispatchEvent(new Event('input', { bubbles: true }));
+                }
+                document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
             }, 0);
             """,
             value,
+            base_url,
+            str(search_command),
         )
         wait_for(
             "the settings window to close",
@@ -215,6 +232,8 @@ def verify_settings(execute, request):
     settings = open_settings()
     if execute("return document.querySelector('#analysis-model').value;") != saved_model:
         raise RuntimeError("The settings window did not restore the model saved on Escape")
+    if execute("return document.querySelector('#search-command').value;") != str(search_command):
+        raise RuntimeError("The settings window did not restore the custom dictionary search")
     edit_and_close(settings, "")
 
 
@@ -363,10 +382,18 @@ def verify(executable, work, fixture):
         check=True,
         timeout=20,
     )
+    search_command = work / "fixture search"
+    search_command.write_text(
+        "#!/bin/sh\ncat > \"$0.request\"\necho '{\"results\":[]}'\n", encoding="utf-8"
+    )
+    search_command.chmod(0o700)
     env = {
         **os.environ,
-        "GAMEPLAY_VLM_BASE": f"http://127.0.0.1:{fixture.server_port}/v1",
-        "GAMEPLAY_VLM_MODEL": "linux-smoke",
+        # Stale values must be ignored even after clearing a setting.
+        "GAMEPLAY_VLM_BASE": "http://127.0.0.1:1/v1",
+        "GAMEPLAY_VLM_MODEL": "obsolete",
+        "GAMEPLAY_VLM_API_KEY": "obsolete",
+        "GAMEPLAY_SEARCH_COMMAND": "/bin/false",
         "XDG_CACHE_HOME": str(work / "cache"),
         "XDG_CONFIG_HOME": str(work / "config"),
         "XDG_DATA_HOME": str(work / "data"),
@@ -374,7 +401,7 @@ def verify(executable, work, fixture):
     }
     with webview(executable, work, env) as (execute, request):
         wait_for("the application controls", lambda: execute("return !!document.querySelector('#open-video');"))
-        verify_settings(execute, request)
+        verify_settings(execute, request, f"http://127.0.0.1:{fixture.server_port}/v1", search_command)
         execute("document.querySelector('#open-video').click();")
         enter_path(video)
 
@@ -416,8 +443,11 @@ def verify(executable, work, fixture):
         markers = execute("return document.querySelector('#markers').textContent;")
         if "動画開始" not in markers or not fixture.received_frame.is_set():
             raise RuntimeError(f"Missing decoded evidence frame or opening timestamp: {markers!r}")
-        if fixture.received_model != env["GAMEPLAY_VLM_MODEL"]:
-            raise RuntimeError("Clearing the model setting did not restore the environment model")
+        if fixture.received_model != "linux-discovered":
+            raise RuntimeError("Clearing the model setting did not enable model discovery")
+        query = json.loads(search_command.with_suffix(".request").read_text(encoding="utf-8"))
+        if not query["query"].startswith("Linux CI "):
+            raise RuntimeError("The selected search command did not receive the game title")
         execute("document.querySelector('#save-text').click();")
         enter_path(output)
         wait_for("the exported timestamp file", output.is_file)

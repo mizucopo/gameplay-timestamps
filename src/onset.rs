@@ -174,7 +174,7 @@ fn read_region(frame: &Frame, control: bool, a: &Analyzer<'_>) -> Result<String>
     };
     let mut jpeg = Vec::new();
     JpegEncoder::new_with_quality(&mut jpeg, 92).encode_image(&region)?;
-    crate::ocr::read(&jpeg, a.ocr_command)
+    crate::ocr::read(&jpeg, a.ocr_reader)
 }
 
 fn talk_control(text: &str) -> bool {
@@ -218,7 +218,7 @@ fn interaction(
             continue;
         };
         let text = read_region(frame, true, a)?;
-        if talk_control(&text) || talk_control(&crate::ocr::read(&frame.jpeg, a.ocr_command)?) {
+        if talk_control(&text) || talk_control(&crate::ocr::read(&frame.jpeg, a.ocr_reader)?) {
             count = if last == t.checked_sub(1) {
                 count + 1
             } else {
@@ -469,13 +469,11 @@ mod tests {
         assert_eq!(audio_start(&cues, 27, 34), None);
     }
 
-    #[cfg(unix)]
     #[test]
     fn silent_in_place_interaction_preserves_the_separate_outcome_picture() -> Result<()> {
-        use std::{fs, os::unix::fs::PermissionsExt, process::Command};
+        use std::{fs, process::Command};
         let dir = tempfile::tempdir()?;
         let video = dir.path().join("conversation.mp4");
-        let ocr = dir.path().join("game-ocr");
         let filters = [
             "drawbox=color=0xbf7038:t=fill:enable='between(t,9,10)'",
             "drawbox=color=0x305a93:t=fill:enable='between(t,11,19)'",
@@ -502,20 +500,18 @@ mod tests {
                 .status()?
                 .success()
         );
-        fs::write(
-            &ocr,
-            r#"#!/usr/bin/env python3
-import subprocess,sys
-pixel=subprocess.check_output(["ffmpeg","-v","error","-i","pipe:0","-vf","scale=1:1","-frames:v","1","-f","rawvideo","-pix_fmt","rgb24","pipe:1"],input=sys.stdin.buffer.read())
-r,g,b=pixel
-if r>150 and g<150: print("A 話す")
-if 110<r<150 and b>130: print("リオ\n初めてこの街へ来たのですか。")
-if r<80 and b>125:
-    print("セナ")
-    print("誰かと思ったら、こんばんは。" if g<103 else "珍しい薬草を預かりました。" if g<125 else "持ち帰ってくださって、ありがとう。")
-"#,
-        )?;
-        fs::set_permissions(&ocr, fs::Permissions::from_mode(0o755))?;
+        let ocr = |jpeg: &[u8]| -> Result<String> {
+            let [r, g, b] = crate::ocr::average_color(jpeg)?;
+            Ok(match (r, g, b) {
+                (151.., ..=149, _) => "A 話す",
+                (111..=149, _, 131..) => "リオ\n初めてこの街へ来たのですか。",
+                (..=79, ..=102, 126..) => "セナ\n誰かと思ったら、こんばんは。",
+                (..=79, ..=124, 126..) => "セナ\n珍しい薬草を預かりました。",
+                (..=79, _, 126..) => "セナ\n持ち帰ってくださって、ありがとう。",
+                _ => "",
+            }
+            .into())
+        };
         fs::create_dir(dir.path().join("frames"))?;
         let model =
             crate::model::Model::connect("http://127.0.0.1:1/v1", Some("unused".into()), None)?;
@@ -525,7 +521,7 @@ if r<80 and b>125:
             model: &model,
             dir: dir.path(),
             use_ocr: true,
-            ocr_command: Some(&ocr),
+            ocr_reader: Some(&ocr),
         };
         let originals = sample(VideoSource::from_path(&video), vec![8, 10, 33, 34])?;
         let evidence = save(dir.path(), &originals[&34])?;

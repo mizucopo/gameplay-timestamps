@@ -1,8 +1,5 @@
 //! Check the selected title menu, the first playable scene and the opening film.
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    path::Path,
-};
+use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::Result;
 use image::{DynamicImage, imageops::FilterType};
@@ -47,13 +44,13 @@ fn words<const N: usize>(readings: [(u64, &str); N]) -> String {
 }
 
 struct Reader<'a> {
-    command: Option<&'a Path>,
+    ocr_reader: crate::ocr::Reader<'a>,
     warned: bool,
 }
 
 impl Reader<'_> {
     fn read(&mut self, frame: &Frame) -> String {
-        supplemental_ocr(ocr::read(&frame.jpeg, self.command), &mut self.warned)
+        supplemental_ocr(ocr::read(&frame.jpeg, self.ocr_reader), &mut self.warned)
     }
 
     fn crop(&mut self, frame: &Frame, bounds: [u32; 4], high_contrast: bool) -> Result<String> {
@@ -82,7 +79,7 @@ impl Reader<'_> {
             region = DynamicImage::ImageLuma8(gray);
         }
         Ok(supplemental_ocr(
-            recognize(&region, self.command),
+            recognize(&region, self.ocr_reader),
             &mut self.warned,
         ))
     }
@@ -369,7 +366,7 @@ pub(super) fn detect(
         return Ok(Vec::new());
     }
     let mut ocr = Reader {
-        command: a.ocr_command,
+        ocr_reader: a.ocr_reader,
         warned: false,
     };
     Ok([

@@ -61,10 +61,10 @@ pub(crate) use fishing::{
     underwater as diving_hud,
 };
 
-fn recognize(img: &DynamicImage, command: Option<&Path>) -> Result<String> {
+fn recognize(img: &DynamicImage, ocr_reader: crate::ocr::Reader<'_>) -> Result<String> {
     let mut bytes = Vec::new();
     JpegEncoder::new_with_quality(&mut bytes, 94).encode_image(img)?;
-    ocr::read(&bytes, command)
+    ocr::read(&bytes, ocr_reader)
 }
 
 fn valid_name(name: &str) -> bool {

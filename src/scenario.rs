@@ -1,5 +1,5 @@
 //! A chart or a synopsis can show a title before the scenario is played.
-use std::{collections::BTreeMap, path::Path};
+use std::collections::BTreeMap;
 
 use anyhow::Result;
 use image::{
@@ -49,10 +49,13 @@ fn fields(text: &str) -> Option<(String, Option<String>)> {
     Some((heading, actor))
 }
 
-fn at_button(image: &DynamicImage, command: Option<&Path>, warned: &mut bool) -> bool {
-    supplemental_ocr(recognize(&crop(image, [34, 69, 66, 83]), command), warned)
-        .lines()
-        .any(|line| compact(line) == "はじめる")
+fn at_button(image: &DynamicImage, ocr_reader: crate::ocr::Reader<'_>, warned: &mut bool) -> bool {
+    supplemental_ocr(
+        recognize(&crop(image, [34, 69, 66, 83]), ocr_reader),
+        warned,
+    )
+    .lines()
+    .any(|line| compact(line) == "はじめる")
 }
 
 fn enlarged(img: &DynamicImage) -> DynamicImage {
@@ -92,11 +95,11 @@ fn date_region(image: &DynamicImage) -> DynamicImage {
 
 fn card(
     image: &DynamicImage,
-    command: Option<&Path>,
+    ocr_reader: crate::ocr::Reader<'_>,
     warned: &mut bool,
 ) -> Option<(String, Option<String>)> {
     let region = crop(image, [50, 14, 92, 35]);
-    let mut reading = fields(&supplemental_ocr(recognize(&region, command), warned));
+    let mut reading = fields(&supplemental_ocr(recognize(&region, ocr_reader), warned));
     for refine in [
         |_: &DynamicImage, region: &DynamicImage| enlarged(region),
         |image: &DynamicImage, _: &DynamicImage| heading_region(image),
@@ -105,7 +108,7 @@ fn card(
             break;
         }
         if let Some((label, actor)) = fields(&supplemental_ocr(
-            recognize(&refine(image, &region), command),
+            recognize(&refine(image, &region), ocr_reader),
             warned,
         )) {
             match &mut reading {
@@ -162,7 +165,7 @@ struct Scene<'a> {
 fn scene_after_fade<'a>(
     frames: &'a BTreeMap<u64, Frame>,
     fade: u64,
-    command: Option<&Path>,
+    ocr_reader: crate::ocr::Reader<'_>,
     warned: &mut bool,
 ) -> Result<Option<Scene<'a>>> {
     let mut scene = None;
@@ -183,7 +186,7 @@ fn scene_after_fade<'a>(
         // visible while the scene is still dark, so check it on two seconds.
         if scene.is_none()
             && supplemental_ocr(
-                recognize(&enlarged(&crop(&image, [85, 88, 100, 100])), command),
+                recognize(&enlarged(&crop(&image, [85, 88, 100, 100])), ocr_reader),
                 warned,
             )
             .split(|c: char| !c.is_ascii_alphabetic())
@@ -200,10 +203,10 @@ fn scene_after_fade<'a>(
         if dated.as_ref().is_some_and(|(day, _)| !day.ends_with('日')) {
             continue;
         }
-        let day = match date(&supplemental_ocr(stamp(frame, command), warned)) {
+        let day = match date(&supplemental_ocr(stamp(frame, ocr_reader), warned)) {
             Some(day) if !day.ends_with('日') => Some(day),
             short => date(&supplemental_ocr(
-                recognize(&date_region(&image), command),
+                recognize(&date_region(&image), ocr_reader),
                 warned,
             ))
             .or(short),
@@ -232,14 +235,14 @@ fn played(
     // a partially faded title without moving the start back to chart selection.
     for (_, frame) in frames.range(fade.saturating_sub(5)..fade).rev() {
         let image = image::load_from_memory(&frame.jpeg)?;
-        if dark(&image) || !at_button(&image, a.ocr_command, warned) {
+        if dark(&image) || !at_button(&image, a.ocr_reader, warned) {
             if launch.is_some() || fade - frame.second > 2 {
                 break;
             }
             continue;
         }
         launch.get_or_insert(frame);
-        if let Some((title, name)) = card(&image, a.ocr_command, warned) {
+        if let Some((title, name)) = card(&image, a.ocr_reader, warned) {
             readings.push((frame, title, name));
         }
     }
@@ -258,7 +261,7 @@ fn played(
     let Some(Scene {
         frame: scene,
         date: dated,
-    }) = scene_after_fade(frames, fade, a.ocr_command, warned)?
+    }) = scene_after_fade(frames, fade, a.ocr_reader, warned)?
     else {
         return Ok(None);
     };
@@ -434,19 +437,13 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_failed_date_read_preserves_the_scene_proven_during_the_fade() -> Result<()> {
         use image::codecs::jpeg::JpegEncoder;
-        use std::{fs, os::unix::fs::PermissionsExt};
-
-        let dir = tempfile::tempdir()?;
-        let command = dir.path().join("read-control");
-        fs::write(
-            &command,
-            "#!/bin/sh\nwidth=$(ffprobe -v error -show_entries stream=width -of csv=p=0 -i pipe:0)\n[ \"$width\" = 30 ] || exit 1\nprintf 'AUTO\\n'\n",
-        )?;
-        fs::set_permissions(&command, fs::Permissions::from_mode(0o755))?;
+        let ocr_reader = |jpeg: &[u8]| -> Result<String> {
+            anyhow::ensure!(image::load_from_memory(jpeg)?.width() == 30, "date missing");
+            Ok("AUTO".into())
+        };
         let mut jpeg = Vec::new();
         JpegEncoder::new(&mut jpeg).encode_image(&DynamicImage::new_rgb8(100, 100))?;
         let frames = [11, 12]
@@ -462,7 +459,7 @@ mod tests {
             })
             .collect();
         let mut warned = false;
-        let scene = scene_after_fade(&frames, 11, Some(&command), &mut warned)?
+        let scene = scene_after_fade(&frames, 11, Some(&ocr_reader), &mut warned)?
             .expect("the two source frames confirm the control");
         assert_eq!(scene.frame.second, 11);
         assert!(scene.date.is_none());

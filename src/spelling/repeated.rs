@@ -41,7 +41,7 @@ fn continuous(
     place: &str,
     day: &str,
     video: VideoSource<'_>,
-    command: Option<&Path>,
+    ocr_reader: crate::ocr::Reader<'_>,
 ) -> Result<bool> {
     if first.seen == second.seen && first.evidence_image == second.evidence_image {
         return Ok(true);
@@ -59,7 +59,7 @@ fn continuous(
             return Ok(false);
         }
         if light_panels(&image) {
-            let Ok(read) = read_card(&image, command, true) else {
+            let Ok(read) = read_card(&image, ocr_reader, true) else {
                 return Ok(false);
             };
             if read.dates.iter().any(|s| s != day)
@@ -94,7 +94,7 @@ pub(super) fn consolidate(
     events: &mut Vec<Event>,
     changed: &[bool],
     video: VideoSource<'_>,
-    command: Option<&Path>,
+    ocr_reader: crate::ocr::Reader<'_>,
 ) -> Result<()> {
     let mut sorted: Vec<_> = events.drain(..).zip(changed.iter().copied()).collect();
     sorted.sort_by_key(|(e, _)| e.start);
@@ -103,7 +103,7 @@ pub(super) fn consolidate(
         if let Some((previous, previous_fresh)) = keep.last_mut()
             && (fresh || *previous_fresh)
             && let Some((place, day)) = shared_card(previous, &event)
-            && continuous(previous, &event, place, &day, video, command)?
+            && continuous(previous, &event, place, &day, video, ocr_reader)?
         {
             // A reread can move another action onto an existing, correct arrival.
             if *previous_fresh && !fresh {
@@ -159,7 +159,7 @@ mod tests {
         consolidate(
             &mut rows,
             &[true, false],
-            VideoSource::from_path(Path::new("unused")),
+            VideoSource::from_path(std::path::Path::new("unused")),
             None,
         )?;
         assert_eq!(rows.len(), 1);

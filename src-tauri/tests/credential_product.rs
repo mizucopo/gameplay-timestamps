@@ -9,6 +9,7 @@ use std::sync::{Arc, Barrier, Mutex};
 struct State {
     entries: BTreeMap<String, String>,
     legacy_accesses: usize,
+    reads: usize,
     unavailable: bool,
     fail_write: bool,
     disconnect_on_write: bool,
@@ -24,6 +25,7 @@ fn failure() -> keyring::Error {
 impl Backend for Fake {
     fn read(&self, account: &str) -> keyring::Result<Option<String>> {
         let mut state = self.0.lock().unwrap();
+        state.reads += 1;
         if account != ACCOUNT {
             state.legacy_accesses += 1;
         }
@@ -61,6 +63,94 @@ impl Backend for Fake {
             state.entries.remove(account);
         }
         Ok(())
+    }
+}
+
+#[test]
+fn grouped_settings_read_attempts_access_only_once_even_when_locked() {
+    use gameplay_timestamps_lib::settings::Settings;
+    let dir = tempfile::tempdir().unwrap();
+    let settings = Settings::new(dir.path().into(), "test-only".into());
+    for unavailable in [true, false] {
+        let backend = Fake::default();
+        backend.0.lock().unwrap().unavailable = unavailable;
+        let view = settings
+            .read_with_backend(backend.clone(), dir.path().join("lock"), Layout::Grouped)
+            .unwrap();
+        let view = serde_json::to_value(view).unwrap();
+        assert_eq!(
+            view["errors"].as_object().unwrap().len(),
+            if unavailable { 4 } else { 0 }
+        );
+        assert_eq!(backend.0.lock().unwrap().reads, 1);
+    }
+}
+
+#[test]
+fn search_keys_survive_restart_without_disclosing_secrets_or_changing_other_keys() {
+    use gameplay_timestamps_lib::settings::Settings;
+
+    for layout in [Layout::Grouped, Layout::Windows] {
+        let backend = Fake::default();
+        let dir = tempfile::tempdir().unwrap();
+        let lock = dir.path().join("lock");
+        let store = || Store::new(backend.clone(), lock.clone(), layout);
+        let original = "1:8:6:analysisgemini";
+        if matches!(layout, Layout::Grouped) {
+            backend.write(ACCOUNT, original).unwrap();
+        } else {
+            store().set(Field::Analysis, Some("analysis")).unwrap();
+            store().set(Field::Gemini, Some("gemini")).unwrap();
+        }
+        store().set(Field::Brave, Some("brave:secret")).unwrap();
+        store().set(Field::Tavily, Some("tavily:secret")).unwrap();
+        let expected_items = if matches!(layout, Layout::Windows) {
+            4
+        } else {
+            1
+        };
+        assert_eq!(backend.0.lock().unwrap().entries.len(), expected_items);
+
+        let settings = Settings::new(dir.path().into(), "test-only".into());
+        let view = settings
+            .read_with_backend(backend.clone(), lock.clone(), layout)
+            .unwrap();
+        let view = serde_json::to_value(view).unwrap();
+        assert_eq!(view["braveKeySet"], true);
+        assert_eq!(view["tavilyKeySet"], true);
+        assert!(!view.to_string().contains("secret"));
+        assert!(!dir.path().join("settings.json").exists());
+
+        store().set(Field::Brave, Some("updated")).unwrap();
+        assert_eq!(
+            store().get(Field::Brave).unwrap().as_deref(),
+            Some("updated")
+        );
+        store().set(Field::Brave, None).unwrap();
+        assert!(store().get(Field::Brave).unwrap().is_none());
+        assert_eq!(
+            store().get(Field::Tavily).unwrap().as_deref(),
+            Some("tavily:secret")
+        );
+        store().set(Field::Tavily, None).unwrap();
+        assert_eq!(
+            store().get(Field::Analysis).unwrap().as_deref(),
+            Some("analysis")
+        );
+        assert_eq!(
+            store().get(Field::Gemini).unwrap().as_deref(),
+            Some("gemini")
+        );
+        if matches!(layout, Layout::Grouped) {
+            assert_eq!(backend.read(ACCOUNT).unwrap().as_deref(), Some(original));
+            assert_eq!(backend.0.lock().unwrap().legacy_accesses, 0);
+        }
+        store().set(Field::Tavily, Some("new")).unwrap();
+        store().set(Field::Analysis, None).unwrap();
+        store().set(Field::Gemini, None).unwrap();
+        assert_eq!(store().get(Field::Tavily).unwrap().as_deref(), Some("new"));
+        store().set(Field::Tavily, None).unwrap();
+        assert!(backend.0.lock().unwrap().entries.is_empty());
     }
 }
 

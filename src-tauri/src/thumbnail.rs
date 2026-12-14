@@ -13,8 +13,7 @@ pub use gemini::Gemini;
 use gemini::Scene;
 
 pub fn client(key: Option<String>) -> Result<Gemini> {
-    let key = key.unwrap_or_else(|| std::env::var("GEMINI_API_KEY").unwrap_or_default());
-    Gemini::new(api_key(&key)?)
+    Gemini::new(api_key(key.as_deref().unwrap_or_default())?)
 }
 
 fn api_key(key: &str) -> Result<HeaderValue> {
@@ -325,6 +324,23 @@ mod tests {
             },
             context: String::new(),
         }
+    }
+
+    #[test]
+    fn cleared_gemini_key_does_not_use_the_environment() {
+        if std::env::var_os("GEMINI_API_KEY").is_some() {
+            assert!(client(None).is_err());
+            return;
+        }
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "thumbnail::tests::cleared_gemini_key_does_not_use_the_environment",
+            ])
+            .env("GEMINI_API_KEY", "obsolete")
+            .output()
+            .unwrap();
+        assert!(result.status.success());
     }
 
     #[test]

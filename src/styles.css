@@ -838,6 +838,10 @@ dialog p {
   gap: 6px;
 }
 
+.search-command-file {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+}
+
 .settings-hint,
 .settings-error {
   margin: 0;

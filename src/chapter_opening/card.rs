@@ -3,7 +3,6 @@ mod lettering;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::Path,
     sync::LazyLock,
 };
 
@@ -146,8 +145,12 @@ struct Screen {
     interrupted: bool,
 }
 
-fn inspect(frame: &Frame, image: &image::DynamicImage, command: Option<&Path>) -> Result<Screen> {
-    let full = ocr::read(&frame.jpeg, command)?;
+fn inspect(
+    frame: &Frame,
+    image: &image::DynamicImage,
+    ocr_reader: crate::ocr::Reader<'_>,
+) -> Result<Screen> {
+    let full = ocr::read(&frame.jpeg, ocr_reader)?;
     if controls(&full) {
         return Ok(Screen {
             interrupted: true,
@@ -185,7 +188,7 @@ fn inspect(frame: &Frame, image: &image::DynamicImage, command: Option<&Path>) -
     let Some(top) = ink.line(0) else {
         return Ok(screen);
     };
-    let line = recognize(&top, command)?;
+    let line = recognize(&top, ocr_reader)?;
     if ink.rows() == 1 {
         screen.date = date(&line);
         return Ok(screen);
@@ -204,7 +207,7 @@ fn inspect(frame: &Frame, image: &image::DynamicImage, command: Option<&Path>) -
         && let Some(card) = reading(&format!(
             "{}\n{}",
             marker.marker,
-            recognize(&lower, command)?
+            recognize(&lower, ocr_reader)?
         ))
     {
         screen.card = Some(card);
@@ -215,7 +218,7 @@ fn inspect(frame: &Frame, image: &image::DynamicImage, command: Option<&Path>) -
 fn read_seconds(
     video: VideoSource<'_>,
     seconds: &BTreeSet<u64>,
-    command: Option<&Path>,
+    ocr_reader: crate::ocr::Reader<'_>,
     screens: &mut BTreeMap<u64, Screen>,
 ) -> Result<bool> {
     let missing: Vec<_> = seconds
@@ -226,7 +229,7 @@ fn read_seconds(
     for chunk in missing.chunks(48) {
         for (t, frame) in sample(video, chunk.to_vec())? {
             let image = image::load_from_memory(&frame.jpeg)?;
-            match inspect(&frame, &image, command) {
+            match inspect(&frame, &image, ocr_reader) {
                 Ok(screen) => {
                     screens.insert(t, screen);
                 }
@@ -331,7 +334,7 @@ pub(super) fn supplement(
         return Ok(true);
     }
     let mut screens = BTreeMap::new();
-    if !read_seconds(video, &seeds, analyzer.ocr_command, &mut screens)? {
+    if !read_seconds(video, &seeds, analyzer.ocr_reader, &mut screens)? {
         return Ok(false);
     }
     let mut follow = BTreeSet::new();
@@ -348,14 +351,14 @@ pub(super) fn supplement(
             last_date = Some((t, date));
         }
     }
-    if !read_seconds(video, &follow, analyzer.ocr_command, &mut screens)? {
+    if !read_seconds(video, &follow, analyzer.ocr_reader, &mut screens)? {
         return Ok(false);
     }
     let before: BTreeSet<_> = openings(&screens)
         .into_iter()
         .flat_map(|o| o.first.saturating_sub(INTRO_SECONDS)..o.first)
         .collect();
-    if !read_seconds(video, &before, analyzer.ocr_command, &mut screens)? {
+    if !read_seconds(video, &before, analyzer.ocr_reader, &mut screens)? {
         return Ok(false);
     }
     for Opening {

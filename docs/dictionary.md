@@ -1,18 +1,30 @@
 # 作品別の表記辞書
 
-デスクトップアプリは、解析時にゲーム名を使って公式資料・攻略情報を検索します。人物・地名・依頼・ボスの表記を、その出典 URL とともにローカルに保存します。次の Part を同じゲーム名・辞書ディレクトリで処理すると、取得済みの辞書を再利用します。辞書ディレクトリは `GAMEPLAY_DICTIONARIES` で指定できます。
+アプリは解析の開始時に、入力したゲーム名に対応する手動辞書と取得済みの検索結果を読みます。次の Part でも同じゲーム名を使ってください。略称と正式名称で別の辞書になることがあります。「候補を探す」では辞書のオンライン検索を行いません。
 
-アプリを起動する環境に、次のいずれかを設定できます。上から順に、最初に見つかった設定を使います。どれも設定していない場合は、保存済みの検索結果とローカルの確認済み表記を使います。[環境変数を設定してアプリを起動する方法](../README.md#解析環境の設定)
+## 検索先を設定する
 
-| 環境変数                  | 動作                                                                                            |
-| ------------------------- | ----------------------------------------------------------------------------------------------- |
-| `BRAVE_SEARCH_API_KEY`    | Brave Web Search を呼び出します。                                                               |
-| `TAVILY_API_KEY`          | Tavily Search の basic 検索を呼び出します。                                                     |
-| `GAMEPLAY_SEARCH_COMMAND` | 指定した実行ファイルを使います。契約に含まれる検索 API や自前の検索インデックスを接続できます。 |
+歯車の「作品別辞書のオンライン検索」で登録・変更できます。以前の環境変数は、設定を解除しても読みません。上から最初に設定された1つを使います。別の検索先に切り替えるときは上位の設定を解除します。3つとも解除すると、新規検索を止めて保存済みの語だけを使います。
 
-Brave と Tavily の検索には `curl` が必要です。最初の解析では作品名に公式資料向けと攻略向けの固定語を添え、最大2件の検索を行います。キーのプランに応じて検索料金が発生します。検索先に渡すデータはこの検索文と検索オプションです。検索失敗時も取得済みの用語とローカル映像で続行します。[Brave Search API](https://api-dashboard.search.brave.com/app/documentation/web-search)・[Tavily Search API](https://docs.tavily.com/documentation/api-reference/endpoint/search)
+| 設定項目              | 旧環境変数                | 用途                                                                                 |
+| --------------------- | ------------------------- | ------------------------------------------------------------------------------------ |
+| Brave Search API キー | `BRAVE_SEARCH_API_KEY`    | Brave Web Search                                                                     |
+| Tavily API キー       | `TAVILY_API_KEY`          | Tavily Search の basic 検索                                                          |
+| 独自検索コマンド      | `GAMEPLAY_SEARCH_COMMAND` | 信頼できる実行ファイルの絶対パス。Windows はローカルドライブの `.exe` を指定します。 |
 
-`GAMEPLAY_SEARCH_COMMAND` で指定した実行ファイルはシェルを経由せずに起動します。標準入力に `{"query":"…"}` を渡すので、標準出力に `{"results":[{"title":"作品名を含むページタイトル","url":"https://…","content":"検索抜粋"}]}` を UTF-8 で返してください。実行ファイルでは契約先の認証を扱えます。録画・評価用の見本・動画説明欄をインデックスに含めず、公式資料や攻略資料を対象としてください。
+API キーは OS の資格情報ストアに保存します。通常の設定ファイルに保存する検索設定は実行ファイルのパスだけです。キーをコマンドの引数やパスに含めないでください。[保存形式と旧版へ戻す手順](../README.md#旧版からの移行)
+
+Brave と Tavily の検索には `curl` が必要です。作品名に公式資料向けと攻略向けの固定語を添え、選択中の検索先で未取得のものだけを最大2件照会します。キーのプランに応じて検索料金が発生します。検索先に渡すデータはこの検索文と検索オプションです。検索失敗時も取得済みの用語とローカル映像で続行します。[Brave Search API](https://api-dashboard.search.brave.com/app/documentation/web-search)・[Tavily Search API](https://docs.tavily.com/documentation/api-reference/endpoint/search)
+
+「独自検索コマンド」で指定した実行ファイルはシェルを経由せずに起動します。標準入力に `{"query":"…"}` を渡すので、標準出力に `{"results":[{"title":"作品名を含むページタイトル","url":"https://…","content":"検索抜粋"}]}` を UTF-8 で返してください。実行ファイルでは契約先の認証を扱えます。録画・評価用の見本・動画説明欄をインデックスに含めず、公式資料や攻略資料を対象としてください。
+
+## 既存の辞書を移す
+
+保存先は `gameplay-timestamps/dictionaries` です。基点は `XDG_CACHE_HOME`、`LOCALAPPDATA`、`HOME/.cache`、OS の一時フォルダの順に選びます。一般的な Windows では `%LOCALAPPDATA%\gameplay-timestamps\dictionaries`、macOS や Linux で前の2つが未設定なら `~/.cache/gameplay-timestamps/dictionaries` です。これまで標準の保存先を使っていた場合は移動不要です。
+
+1. アプリを閉じ、旧 `GAMEPLAY_DICTIONARIES` のフォルダと移行先をバックアップします。移行先がなければ作成します。
+2. 手動辞書 `local.json` と、取得済みの `<作品ID>-<検索先>-official.json`、`<作品ID>-<検索先>-guide.json` を名前を変えずにコピーします。同名ファイルは上書きせず、手動辞書は作品と版ごとに `entries` を統合し、検索結果は出典と内容を比較して残す版を選びます。
+3. 新規検索を止めた状態で同じゲーム名を入力して解析し、既知の表記が使われることを確認します。検索を再開する場合は設定画面で検索先を登録します。旧推論キャッシュや走査画像はコピー不要です。
 
 ## 画面との照合
 
@@ -28,17 +40,7 @@ Brave と Tavily の検索には `curl` が必要です。最初の解析では�
 
 標準では Tesseract の日本語・英語データ（`jpn` と `eng`）を使用します。`tesseract --list-langs` でインストール状況を確認できます。認識した単語を画面上の行にまとめ、信頼度の低い行と記号だけの行を除きます。[Tesseract のコマンドラインと TSV 出力](https://tesseract-ocr.github.io/tessdoc/Command-Line-Usage.html)
 
-日本語認識に対応する macOS では、Apple Vision を使う OCR コマンドもビルドできます。リポジトリのルートで次を実行してください。
-
-```sh
-mkdir -p target
-swiftc -O tools/vision-ocr.swift -o target/vision-ocr
-export GAMEPLAY_OCR_COMMAND="$PWD/target/vision-ocr"
-```
-
-同じターミナルからアプリを起動して解析します。`GAMEPLAY_OCR_COMMAND` にはローカルの実行ファイルを指定します。各画像を引数なしのコマンドの標準入力に JPEG として渡し、標準出力から UTF-8 のテキストを読みます。読み取りが成功して文字がなければ空の出力、コマンドが失敗したときは非ゼロの終了コードを返してください。[Apple Vision の文字認識](https://developer.apple.com/documentation/vision/vnrecognizetextrequest)
-
-同梱の `vision-ocr --batch` は複数画像を同じプロセスで順番に処理できます。各 JPEG の前に4バイトのビッグエンディアン符号なし整数でバイト長を付け、標準入力に連結して送ります。画像ごとに認識した文字列を JSON でエンコードし、改行で区切って標準出力に返します。
+`GAMEPLAY_OCR_COMMAND` で Apple Vision などを呼び出していた場合も、アプリからは `PATH` 上の `tesseract` を起動します。言語データ不足などで OCR が失敗しても映像推論を続けますが、文字に基づく補正が減ります。
 
 ## 確認済みの別名を取り込む
 

@@ -216,7 +216,7 @@ pub(crate) fn confirmed_ending(event: &Event) -> bool {
 }
 
 fn read(frame: &Frame, a: &Analyzer<'_>, warned: &mut bool) -> String {
-    supplemental_ocr(ocr::read(&frame.jpeg, a.ocr_command), warned)
+    supplemental_ocr(ocr::read(&frame.jpeg, a.ocr_reader), warned)
 }
 
 // The small, outlined text can be buried in a full-screen OCR reading.
@@ -256,7 +256,7 @@ fn read_text_region(
         }
     });
     Ok(supplemental_ocr(
-        super::recognize(&DynamicImage::ImageLuma8(gray), a.ocr_command),
+        super::recognize(&DynamicImage::ImageLuma8(gray), a.ocr_reader),
         warned,
     ))
 }

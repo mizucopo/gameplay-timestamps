@@ -4,9 +4,10 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
-use crate::credentials::{Backend, Field, Layout, OsBackend, Store, configured_path, lock_path};
+use crate::credentials::{Backend, Field, Layout, OsBackend, Store, lock_path};
 use anyhow::{Context, Result, anyhow, ensure};
 use gameplay_timestamps::review::{
+    SearchSettings,
     game::{ModelOverrides, validate_model_url},
     video::VideoTools,
 };
@@ -22,6 +23,9 @@ pub enum SettingField {
     AnalysisModel,
     AnalysisKey,
     GeminiKey,
+    BraveKey,
+    TavilyKey,
+    SearchCommand,
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -31,14 +35,39 @@ struct FileSettings {
     ffprobe_path: Option<PathBuf>,
     analysis_base: Option<String>,
     analysis_model: Option<String>,
+    search_command: Option<PathBuf>,
 }
 
 impl FileSettings {
+    fn model(&self, api_key: Option<String>) -> ModelOverrides {
+        ModelOverrides {
+            api_base: self.analysis_base.clone(),
+            model: self.analysis_model.clone(),
+            api_key,
+        }
+    }
+
     fn video_tools(&self) -> VideoTools {
         VideoTools {
             ffmpeg: self.ffmpeg_path.clone(),
             ffprobe: self.ffprobe_path.clone(),
         }
+    }
+
+    fn search(
+        &self,
+        known: &mut KnownKeys,
+        mut read: impl FnMut(Field, &mut bool) -> Result<Option<String>>,
+    ) -> Result<SearchSettings> {
+        let mut search = SearchSettings::default();
+        if let Some(key) = read(Field::Brave, &mut known.brave)? {
+            search.brave_key = Some(key);
+        } else if let Some(key) = read(Field::Tavily, &mut known.tavily)? {
+            search.tavily_key = Some(key);
+        } else if let Some(path) = &self.search_command {
+            search.command = Some(executable_path(path)?);
+        }
+        Ok(search)
     }
 }
 
@@ -49,6 +78,8 @@ pub struct SettingsView {
     values: FileSettings,
     analysis_key_set: bool,
     gemini_key_set: bool,
+    brave_key_set: bool,
+    tavily_key_set: bool,
     errors: BTreeMap<SettingField, String>,
 }
 
@@ -56,6 +87,8 @@ pub struct SettingsView {
 struct KnownKeys {
     analysis: bool,
     gemini: bool,
+    brave: bool,
+    tavily: bool,
 }
 
 pub struct Settings {
@@ -91,30 +124,51 @@ impl Settings {
     }
 
     pub fn read(&self) -> Result<SettingsView> {
-        self.read_with(|key, guard, present| key.read(&self.service, guard, present))
+        let lock = match lock_path(&self.service) {
+            Ok(path) => path,
+            Err(error) => {
+                // A missing credential directory must not disable local tool settings.
+                let message = keyring_error(error).to_string();
+                return self.read_fields(|_| Err(message.clone()));
+            }
+        };
+        self.read_with_backend(
+            OsBackend {
+                service: &self.service,
+            },
+            lock,
+            credential_layout(),
+        )
     }
 
     /// Exercise the same settings read with an injected isolated store.
-    pub fn read_with_backend<B: Backend + Clone>(
+    pub fn read_with_backend<B: Backend>(
         &self,
         backend: B,
         lock: PathBuf,
         layout: Layout,
     ) -> Result<SettingsView> {
-        self.read_with(|key, guard, present| {
-            record_key_read(
-                Store::new(backend.clone(), lock.clone(), layout)
-                    .get(key.field())
-                    .and_then(|value| value.ok_or(keyring::Error::NoEntry)),
-                guard,
-                present,
-            )
+        let store = Store::new(backend, lock, layout);
+        let mut read = store.reader();
+        let mut group_error: Option<String> = None;
+        self.read_fields(|key| {
+            // A denied read of one OS item should not prompt again for each key.
+            if let Some(error) = &group_error {
+                return Err(error.clone());
+            }
+            read(key).map_err(|error| {
+                let message = keyring_error(error).to_string();
+                if matches!(layout, Layout::Grouped) {
+                    group_error = Some(message.clone());
+                }
+                message
+            })
         })
     }
 
-    fn read_with(
+    fn read_fields(
         &self,
-        mut read_key: impl FnMut(SecureKey, &Path, &mut bool) -> keyring::Result<Option<String>>,
+        mut read: impl FnMut(Field) -> Result<Option<String>, String>,
     ) -> Result<SettingsView> {
         let mut known = self.lock()?;
         let known = &mut *known;
@@ -122,24 +176,24 @@ impl Settings {
         let mut errors = BTreeMap::new();
         for (key, field, present) in [
             (
-                SecureKey::Analysis,
+                Field::Analysis,
                 SettingField::AnalysisKey,
                 &mut known.analysis,
             ),
-            (
-                SecureKey::Gemini,
-                SettingField::GeminiKey,
-                &mut known.gemini,
-            ),
+            (Field::Gemini, SettingField::GeminiKey, &mut known.gemini),
+            (Field::Brave, SettingField::BraveKey, &mut known.brave),
+            (Field::Tavily, SettingField::TavilyKey, &mut known.tavily),
         ] {
-            if let Err(error) = read_key(key, &key.guard_path(&self.path), present) {
-                errors.insert(field, keyring_error(error).to_string());
+            if let Err(error) = record_key_read(read(key), &key.guard_path(&self.path), present) {
+                errors.insert(field, error);
             }
         }
         Ok(SettingsView {
             values,
             analysis_key_set: known.analysis,
             gemini_key_set: known.gemini,
+            brave_key_set: known.brave,
+            tavily_key_set: known.tavily,
             errors,
         })
     }
@@ -147,24 +201,15 @@ impl Settings {
     pub fn set(&self, field: SettingField, value: Option<String>) -> Result<()> {
         let mut known = self.lock()?;
         let value = value.as_deref().filter(|value| !value.trim().is_empty());
-        match field {
-            SettingField::AnalysisKey => {
-                return SecureKey::Analysis.write(
-                    &self.service,
-                    &self.path,
-                    value,
-                    &mut known.analysis,
-                );
-            }
-            SettingField::GeminiKey => {
-                return SecureKey::Gemini.write(
-                    &self.service,
-                    &self.path,
-                    value,
-                    &mut known.gemini,
-                );
-            }
-            _ => {}
+        let key = match field {
+            SettingField::AnalysisKey => Some((Field::Analysis, &mut known.analysis)),
+            SettingField::GeminiKey => Some((Field::Gemini, &mut known.gemini)),
+            SettingField::BraveKey => Some((Field::Brave, &mut known.brave)),
+            SettingField::TavilyKey => Some((Field::Tavily, &mut known.tavily)),
+            _ => None,
+        };
+        if let Some((key, present)) = key {
+            return key.write(&self.service, &self.path, value, present);
         }
         let mut settings = self.file()?;
         match field {
@@ -195,7 +240,13 @@ impl Settings {
                 );
                 settings.analysis_model = value.map(str::to_owned);
             }
-            SettingField::AnalysisKey | SettingField::GeminiKey => unreachable!(),
+            SettingField::SearchCommand => {
+                settings.search_command = value.map(Path::new).map(executable_path).transpose()?;
+            }
+            SettingField::AnalysisKey
+            | SettingField::GeminiKey
+            | SettingField::BraveKey
+            | SettingField::TavilyKey => unreachable!(),
         }
         let config_dir = self.path.parent().context("設定フォルダを取得できません")?;
         fs::create_dir_all(config_dir).context("設定フォルダを作成できません")?;
@@ -213,25 +264,54 @@ impl Settings {
         Ok(self.file()?.video_tools())
     }
 
-    pub fn analysis(&self) -> Result<(VideoTools, ModelOverrides)> {
+    fn store(&self) -> Result<Store<OsBackend<'_>>> {
+        Ok(Store::new(
+            OsBackend {
+                service: &self.service,
+            },
+            lock_path(&self.service).map_err(keyring_error)?,
+            credential_layout(),
+        ))
+    }
+
+    fn operation_keys<B: Backend>(
+        &self,
+        store: &Store<B>,
+    ) -> impl FnMut(Field, &mut bool) -> Result<Option<String>> {
+        let mut read = store.reader();
+        let shared_guard = store.configured_path();
+        move |key, present| {
+            let guard = key.guard_path(&self.path);
+            let result = record_key_read(read(key), &guard, present);
+            key_for_operation(result, &guard, *present, &shared_guard)
+        }
+    }
+
+    pub fn lookup(&self) -> Result<ModelOverrides> {
         let mut known = self.lock()?;
         let settings = self.file()?;
-        let api_key =
-            SecureKey::Analysis.for_operation(&self.service, &self.path, &mut known.analysis)?;
-        Ok((
-            settings.video_tools(),
-            ModelOverrides {
-                api_base: settings.analysis_base,
-                model: settings.analysis_model,
-                api_key,
-            },
-        ))
+        let key = self.operation_keys(&self.store()?)(Field::Analysis, &mut known.analysis)?;
+        Ok(settings.model(key))
+    }
+
+    pub fn analysis(&self) -> Result<(VideoTools, ModelOverrides, SearchSettings)> {
+        let store = self.store()?;
+        let mut known = self.lock()?;
+        let settings = self.file()?;
+        let mut read = self.operation_keys(&store);
+        let model = settings.model(read(Field::Analysis, &mut known.analysis)?);
+        let search = settings.search(&mut known, read).unwrap_or_else(|error| {
+            // Never send a query to a different provider when the selected key cannot be read.
+            eprintln!("検索設定を読み取れないため、保存済みの辞書を使います: {error}");
+            SearchSettings::default()
+        });
+        Ok((settings.video_tools(), model, search))
     }
 
     pub fn thumbnail(&self) -> Result<(VideoTools, Option<String>)> {
         let mut known = self.lock()?;
         let tools = self.file()?.video_tools();
-        let key = SecureKey::Gemini.for_operation(&self.service, &self.path, &mut known.gemini)?;
+        let key = self.operation_keys(&self.store()?)(Field::Gemini, &mut known.gemini)?;
         Ok((tools, key))
     }
 }
@@ -239,15 +319,19 @@ impl Settings {
 fn tool_path(value: &str, name: &str, other: &str) -> Result<PathBuf> {
     let path = Path::new(value);
     ensure!(
-        path.is_absolute(),
-        "実行ファイルを絶対パスで指定してください"
-    );
-    ensure!(
         !path
             .file_stem()
             .and_then(|stem| stem.to_str())
             .is_some_and(|stem| stem.eq_ignore_ascii_case(other)),
         "{name} の実行ファイルを指定してください"
+    );
+    executable_path(path)
+}
+
+fn executable_path(path: &Path) -> Result<PathBuf> {
+    ensure!(
+        path.is_absolute(),
+        "実行ファイルを絶対パスで指定してください"
     );
     #[cfg(windows)]
     {
@@ -282,58 +366,9 @@ fn tool_path(value: &str, name: &str, other: &str) -> Result<PathBuf> {
     Ok(path.to_path_buf())
 }
 
-#[derive(Clone, Copy)]
-enum SecureKey {
-    Analysis,
-    Gemini,
-}
-
-impl SecureKey {
-    fn account(self) -> &'static str {
-        match self {
-            Self::Analysis => "analysis-api-key",
-            Self::Gemini => "gemini-api-key",
-        }
-    }
-
+impl Field {
     fn guard_path(self, settings_path: &Path) -> PathBuf {
         settings_path.with_file_name(format!("{}.configured", self.account()))
-    }
-
-    fn field(self) -> Field {
-        match self {
-            Self::Analysis => Field::Analysis,
-            Self::Gemini => Field::Gemini,
-        }
-    }
-
-    fn read(
-        self,
-        service: &str,
-        guard: &Path,
-        present: &mut bool,
-    ) -> keyring::Result<Option<String>> {
-        record_key_read(
-            lock_path(service).and_then(|path| {
-                Store::new(OsBackend { service }, path, credential_layout())
-                    .get(self.field())
-                    .and_then(|value| value.ok_or(keyring::Error::NoEntry))
-            }),
-            guard,
-            present,
-        )
-    }
-
-    fn for_operation(
-        self,
-        service: &str,
-        settings_path: &Path,
-        present: &mut bool,
-    ) -> Result<Option<String>> {
-        let guard = self.guard_path(settings_path);
-        let result = self.read(service, &guard, present);
-        let shared_guard = configured_path(&lock_path(service).map_err(keyring_error)?);
-        key_for_operation(result, &guard, *present, &shared_guard)
     }
 
     fn write(
@@ -346,7 +381,7 @@ impl SecureKey {
         let value = value.map(str::trim);
         if let Some(key) = value {
             let limit = match self {
-                Self::Analysis => 1024,
+                Self::Analysis | Self::Brave | Self::Tavily => 1024,
                 Self::Gemini => 512,
             };
             ensure!(
@@ -361,7 +396,7 @@ impl SecureKey {
                 lock_path(service)?,
                 credential_layout(),
             )
-            .set(self.field(), value)
+            .set(self, value)
         })?;
         *present = value.is_some();
         Ok(())
@@ -376,19 +411,15 @@ fn credential_layout() -> Layout {
     }
 }
 
-fn record_key_read(
-    result: keyring::Result<String>,
+fn record_key_read<E>(
+    result: Result<Option<String>, E>,
     guard: &Path,
     present: &mut bool,
-) -> keyring::Result<Option<String>> {
+) -> Result<Option<String>, E> {
     match result {
         Ok(key) => {
-            *present = true;
-            Ok(Some(key))
-        }
-        Err(keyring::Error::NoEntry) => {
-            *present = false;
-            Ok(None)
+            *present = key.is_some();
+            Ok(key)
         }
         Err(error) => {
             *present |= guard.is_file();
@@ -565,6 +596,51 @@ mod tests {
     }
 
     #[test]
+    fn search_uses_the_first_available_key_then_the_saved_command() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = test_settings(dir.path());
+        let exe = std::env::current_exe().unwrap();
+        settings
+            .set(
+                SettingField::SearchCommand,
+                Some(exe.to_str().unwrap().into()),
+            )
+            .unwrap();
+        let mut known = KnownKeys::default();
+        let saved = test_settings(dir.path()).file().unwrap();
+        let brave = saved
+            .search(&mut known, |field, _| match field {
+                Field::Brave => Ok(Some("brave".into())),
+                _ => panic!("should not read another key"),
+            })
+            .unwrap();
+        assert_eq!(brave.brave_key.as_deref(), Some("brave"));
+        assert!(brave.command.is_none());
+        let tavily = saved
+            .search(&mut known, |field, _| match field {
+                Field::Brave => Ok(None),
+                Field::Tavily => Ok(Some("tavily".into())),
+                _ => panic!("unexpected key"),
+            })
+            .unwrap();
+        assert_eq!(tavily.tavily_key.as_deref(), Some("tavily"));
+        assert!(
+            saved
+                .search(&mut known, |_, _| Err(keyring_error(locked_keyring())))
+                .is_err()
+        );
+        let command = saved.search(&mut known, |_, _| Ok(None)).unwrap();
+        assert_eq!(command.command.as_ref(), Some(&exe));
+        settings.set(SettingField::SearchCommand, None).unwrap();
+        let disabled = settings
+            .file()
+            .unwrap()
+            .search(&mut known, |_, _| Ok(None))
+            .unwrap();
+        assert!(disabled.command.is_none());
+    }
+
+    #[test]
     fn invalid_input_leaves_last_saved_file_untouched() {
         let dir = tempfile::tempdir().unwrap();
         let settings = test_settings(dir.path());
@@ -582,6 +658,10 @@ mod tests {
             (SettingField::AnalysisModel, "invalid\0model"),
             (SettingField::AnalysisKey, "invalid\nkey"),
             (SettingField::GeminiKey, "invalid key"),
+            (SettingField::BraveKey, "invalid\r\nkey"),
+            (SettingField::TavilyKey, "invalid key"),
+            (SettingField::SearchCommand, "relative/search"),
+            (SettingField::SearchCommand, dir.path().to_str().unwrap()),
         ] {
             assert!(settings.set(field, Some(invalid.into())).is_err());
             assert_eq!(saved, fs::read(&settings.path).unwrap());
@@ -593,11 +673,11 @@ mod tests {
     }
 
     #[test]
-    fn credential_guard_prevents_environment_fallback_when_the_store_is_locked() {
+    fn credential_guard_preserves_presence_when_the_store_is_locked() {
         let dir = tempfile::tempdir().unwrap();
         let settings = test_settings(dir.path());
-        let analysis = SecureKey::Analysis.guard_path(&settings.path);
-        let gemini = SecureKey::Gemini.guard_path(&settings.path);
+        let analysis = Field::Analysis.guard_path(&settings.path);
+        let gemini = Field::Gemini.guard_path(&settings.path);
         let shared = dir.path().join("shared");
         assert!(key_for_operation(Err(locked_keyring()), &analysis, false, &shared).is_err());
         let platform_failure =
@@ -612,11 +692,7 @@ mod tests {
         assert!(key_for_operation(locked, &analysis, restarted_known, &shared).is_err());
         assert!(key_for_operation(Err(locked_keyring()), &gemini, false, &shared).is_err());
 
-        let missing = record_key_read(
-            Err(keyring::Error::NoEntry),
-            &analysis,
-            &mut restarted_known,
-        );
+        let missing = record_key_read(Ok(None), &analysis, &mut restarted_known);
         assert!(!restarted_known);
         assert!(
             key_for_operation(missing, &analysis, restarted_known, &shared)
@@ -708,7 +784,7 @@ mod tests {
     fn credential_failure_leaves_the_previous_presence_intact() {
         let dir = tempfile::tempdir().unwrap();
         let settings = test_settings(dir.path());
-        let guard = SecureKey::Analysis.guard_path(&settings.path);
+        let guard = Field::Analysis.guard_path(&settings.path);
         let first_write = write_guarded_key(&guard, true, || {
             assert!(guard.is_file());
             Err(locked_keyring())

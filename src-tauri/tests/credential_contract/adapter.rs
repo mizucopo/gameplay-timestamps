@@ -110,6 +110,7 @@ fn account(platform: Platform, name: &str) -> &'static str {
         (Platform::Windows, Field::Gemini) => "fixture-obsolete-gemini",
         (_, Field::Analysis) => WINDOWS_ANALYSIS_ACCOUNT,
         (_, Field::Gemini) => WINDOWS_GEMINI_ACCOUNT,
+        (_, Field::Brave | Field::Tavily) => unreachable!("contract exercises providers a and b"),
     }
 }
 fn is_legacy(platform: Platform, name: &str) -> bool {
