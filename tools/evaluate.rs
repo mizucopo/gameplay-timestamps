@@ -34,13 +34,31 @@ struct Row {
     note: Option<String>,
 }
 
+// The old evaluator accepted Unicode decimal digits. Convert only for arithmetic,
+// keeping the original timestamp verbatim for matching existing worksheets.
+fn ascii_digit(c: char) -> char {
+    if c.is_ascii_digit() {
+        return c;
+    }
+    static DECIMAL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d").unwrap());
+    // Unicode decimal digits occur in contiguous sets of 0..9, sometimes adjacent.
+    let preceding = (0..c as u32)
+        .rev()
+        .map_while(char::from_u32)
+        .take_while(|ch| DECIMAL.is_match(ch.encode_utf8(&mut [0; 4])))
+        .count();
+    char::from(b'0' + (preceding % 10) as u8)
+}
+
 fn timestamps(path: &Path) -> Result<Vec<Row>> {
-    static STAMP: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^(([0-9]+):([0-5][0-9])(?::([0-5][0-9]))?)\s+(.+)$").unwrap()
-    });
+    // Match splitlines(), counting CRLF as one line break.
+    static BREAK: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\r\n|[\n\r\x0B\x0C\x1C-\x1E\x85\u{2028}\u{2029}]").unwrap());
+    static STAMP: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^((\d+):([0-5]\d)(?::([0-5]\d))?)\s+(.+)$").unwrap());
     let data = fs::read_to_string(path).with_context(|| path.display().to_string())?;
     let mut rows = Vec::new();
-    for (index, raw) in data.trim_start_matches('\u{feff}').lines().enumerate() {
+    for (index, raw) in BREAK.split(data.trim_start_matches('\u{feff}')).enumerate() {
         let line = index + 1;
         if raw.trim().is_empty() {
             continue;
@@ -53,7 +71,12 @@ fn timestamps(path: &Path) -> Result<Vec<Row>> {
         })?;
         let mut second = 0_i64;
         for part in parts.iter().skip(2).take(3).flatten() {
-            let value: i64 = part.as_str().parse()?;
+            let value: i64 = part
+                .as_str()
+                .chars()
+                .map(ascii_digit)
+                .collect::<String>()
+                .parse()?;
             second = second
                 .checked_mul(60)
                 .and_then(|n| n.checked_add(value))

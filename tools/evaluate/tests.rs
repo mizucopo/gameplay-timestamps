@@ -309,6 +309,40 @@ fn sheet_preserves_source_line_numbers_and_quoted_headings() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn original_lines_keep_their_positions_with_mixed_line_breaks() -> Result<()> {
+    let dir = tempdir()?;
+    let path = dir.path().join("original.txt");
+    fs::write(
+        &path,
+        "0:00 開始\r0:05 移動\r\n\r0:10 到着\u{2028}0:12 会話",
+    )?;
+    let mut out = Vec::new();
+    sheet(&path, &mut out)?;
+    let lines = String::from_utf8(out)?;
+    assert_eq!(
+        lines.lines().skip(1).map(str::trim_end).collect::<Vec<_>>(),
+        [
+            "1\t0:00\t開始",
+            "2\t0:05\t移動",
+            "4\t0:10\t到着",
+            "5\t0:12\t会話"
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn original_stamp_keeps_its_digits_when_converted_to_seconds() -> Result<()> {
+    let dir = tempdir()?;
+    let path = dir.path().join("original.txt");
+    fs::write(&path, "１:2３ 戦闘\n𝟙:0𝟚:0𝟛 終幕")?;
+    let rows = timestamps(&path)?;
+    assert_eq!((rows[0].time.as_str(), rows[0].second), ("１:2３", 83));
+    assert_eq!((rows[1].time.as_str(), rows[1].second), ("𝟙:0𝟚:0𝟛", 3723));
+    Ok(())
+}
+
 // docs/evaluation-issue-26.md, evaluation-issues-32-33.md and evaluation-issue-34.md.
 // Timing and correspondence only. Generated headings were reconstructed from the tables.
 #[test]
