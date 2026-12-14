@@ -1,3 +1,6 @@
+#[cfg(target_os = "linux")]
+use zbus_compat as zbus;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::ErrorKind;
