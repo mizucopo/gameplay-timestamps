@@ -1,15 +1,15 @@
-_commit: 541132f
+_commit: fdd4934
 _src_path: git@github.com:mizucopo/repo-template.git
 author_email: mizu.copo@gmail.com
 author_name: みず
-dependabot_root_npm_group_exclude_patterns: []
 homebrew_tap_repository: mizucopo/homebrew-tap
 node_version: '24'
 project_description: ゲームタイトルとプレイ動画から、YouTube の概要欄に貼れる日本語タイムスタンプを生成するプロジェクト。
 project_name: gameplay-timestamps
 project_version: 0.1.0
 release_type: tauri
-rust_quality_ffmpeg: true
+rust_quality_tools:
+- ffmpeg
 rust_version: stable
 tauri_identifier: dev.mizu.gameplay-timestamps
 tauri_product_name: Gameplay Timestamps
@@ -20,4 +20,3 @@ use_python: false
 use_rust: true
 use_tauri: true
 repo_template_tauri_branding_assets_created: true
-repo_template_tauri_updater_detected: true
