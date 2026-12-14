@@ -2,6 +2,7 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
+import { startUpdater } from "./lib/updater.js";
 import { VideoAutosave } from "./lib/autosave.js";
 import { confirmDialog } from "./lib/confirm.js";
 import { element, errorMessage } from "./lib/dom.js";
@@ -86,6 +87,17 @@ let pendingPosition = 0;
 let refreshingClock = false;
 let menuAnchor: HTMLElement | null = null;
 const composingInputs = new Set<EventTarget>();
+// Keep a typed game name and the active recording safe across pending autosaves.
+const refreshUpdater = startUpdater(
+  () =>
+    source !== null ||
+    game.value !== "" ||
+    busy ||
+    suspending ||
+    document.body.inert ||
+    gameChoice.open,
+);
+gameChoice.addEventListener("close", refreshUpdater);
 const saves = new VideoAutosave(
   () => ({
     version: 1,
@@ -132,6 +144,7 @@ function notice(message: string, error = false): void {
 
 function restoreEditor(): void {
   document.body.inert = false;
+  refreshUpdater();
   delete document.body.dataset.settingsOpen;
   openSettings.focus();
 }
@@ -142,6 +155,7 @@ async function showSettings(): Promise<void> {
   }
   closeMenu();
   document.body.inert = true;
+  refreshUpdater();
   document.body.dataset.settingsOpen = "";
   try {
     await invoke("open_settings");
@@ -240,6 +254,7 @@ function controlState(): void {
 
 function begin(message: string, blockSettings = false): void {
   busy = true;
+  refreshUpdater();
   openSettings.disabled = blockSettings;
   notice(message);
   controlState();
@@ -247,6 +262,7 @@ function begin(message: string, blockSettings = false): void {
 
 function end(): void {
   busy = false;
+  refreshUpdater();
   openSettings.disabled = false;
   controlState();
 }
@@ -264,6 +280,7 @@ async function saveOrConfirmDiscard(): Promise<boolean> {
 function pauseEditor(): boolean {
   const wasPlaying = !video.paused;
   suspending = true;
+  refreshUpdater();
   workspace.inert = true;
   closeMenu();
   video.pause();
@@ -273,6 +290,7 @@ function pauseEditor(): boolean {
 
 function resumeEditor(wasPlaying: boolean): void {
   suspending = false;
+  refreshUpdater();
   workspace.inert = false;
   if (wasPlaying) {
     void video.play().catch((error: unknown) => notice(errorMessage(error), true));
@@ -955,6 +973,7 @@ element("analyze-form", HTMLFormElement).addEventListener("submit", (event) => {
   void analyzeVideo();
 });
 game.addEventListener("input", (event) => {
+  refreshUpdater();
   controlState();
   if (!composingInputs.has(game) && !(event instanceof InputEvent && event.isComposing)) {
     scheduleAutosave();

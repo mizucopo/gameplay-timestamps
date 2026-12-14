@@ -1,3 +1,9 @@
+#[cfg(target_os = "linux")]
+mod appimage;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod update_commands;
+pub mod update_policy;
+
 mod autosave;
 pub mod credentials;
 mod editor;
@@ -40,7 +46,7 @@ fn editor_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
 }
 
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .menu(editor_menu)
         .on_menu_event(|app, event| {
             if event.id() == QUIT_EDITOR
@@ -79,7 +85,19 @@ pub fn run() {
             app.manage(preview::Preview::start()?);
             Ok(())
         })
+        .manage(update_policy::UpdateGate::default());
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    builder
         .invoke_handler(tauri::generate_handler![
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            update_commands::should_offer_update,
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            update_commands::skip_update,
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            update_commands::download_update,
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            update_commands::install_update,
             editor::choose_video,
             editor::save_autosave,
             editor::lookup_game,
