@@ -4,16 +4,18 @@
 
 ## インストール
 
-[GitHub Releases](https://github.com/mizucopo/gameplay-timestamps/releases) から、お使いの PC に合う配布 ZIP をダウンロードしてください。
+[GitHub Releases](https://github.com/mizucopo/gameplay-timestamps/releases) から、お使いの PC に合う配布ファイルをダウンロードします。ZIP は展開してから開いてください。
 
-| OS                     | ZIP の末尾          | 展開後に開くファイル      |
-| ---------------------- | ------------------- | ------------------------- |
-| Windows x64            | `windows-x64.zip`   | `gameplay-timestamps.exe` |
-| Windows ARM64          | `windows-arm64.zip` | `gameplay-timestamps.exe` |
-| macOS（Apple Silicon） | `macos-arm64.zip`   | `Gameplay Timestamps.app` |
-| Linux x86_64           | `linux-x86_64.zip`  | `gameplay-timestamps`     |
+| OS                     | 配布ファイルの末尾      | 起動するファイル          |
+| ---------------------- | ----------------------- | ------------------------- |
+| Windows x64            | `windows-x64.zip`       | `gameplay-timestamps.exe` |
+| Windows ARM64          | `windows-arm64.zip`     | `gameplay-timestamps.exe` |
+| macOS（Apple Silicon） | `macos-arm64.zip`       | `Gameplay Timestamps.app` |
+| Linux x86_64           | `linux-x86_64.AppImage` | ダウンロードした AppImage |
 
 公開済みの ZIP で実行ファイル名が異なる場合は、表と起動例の名前を展開したファイル名に読み替えてください。
+
+Linux と macOS の対応版では、起動時に安定版の更新が見つかると通知します。更新は「更新して再起動」を選択したときにだけ適用されます。Windows 版は新しい ZIP を手動で入れ替えてください。
 
 録画を開くには、FFmpeg の `ffmpeg` と `ffprobe` をインストールしてください。右上の歯車から実行ファイルを個別に指定できます。空欄の項目はまずアプリの `PATH` から探します。macOS では、そこに見つからない場合に Homebrew の標準ディレクトリ（Apple Silicon は `/opt/homebrew/bin`、Intel Mac は `/usr/local/bin`）も探します。標準の場所に Homebrew でインストールした場合、Finder から起動しても自動検出できます。
 
@@ -21,19 +23,19 @@
 
 ### Linux x86_64 で起動する
 
-Linux 版は Ubuntu 22.04 x86_64 を基準にビルドしています。WebKitGTK 4.1 と GTK 3 が必要です。H.264／AAC の MP4 プレビューには GStreamer のデコーダーも使います。Ubuntu 22.04 のパッケージ名は次のとおりです。
+Linux 版は Ubuntu 22.04 x86_64 を基準にビルドしています。WebKitGTK 4.1 と GTK 3 が必要です。AppImage には H.264／AAC の MP4 プレビュー用の GStreamer プラグインを同梱します。Ubuntu 22.04 のパッケージ名は次のとおりです。
 
 ```sh
-sudo apt install unzip libwebkit2gtk-4.1-0 libgtk-3-0 \
-  gstreamer1.0-plugins-good gstreamer1.0-libav
+sudo apt install libfuse2 libwebkit2gtk-4.1-0 libgtk-3-0
 ```
 
 解析には FFmpeg 6.1 以降の `ffmpeg` と `ffprobe` を用意してください。Ubuntu 22.04 標準の FFmpeg 4.4 には解析が使う `-fps_mode` がありません。[FFmpeg の配布元](https://ffmpeg.org/download.html)
 
-ダウンロードした `gameplay-timestamps-<version>-linux-x86_64.zip` を展開し、展開先で次を実行します。
+ダウンロードした AppImage は自分が書き込める場所に置き、ファイル名を `gameplay-timestamps.AppImage` に変更して次を実行します。
 
 ```sh
-./gameplay-timestamps
+chmod +x gameplay-timestamps.AppImage
+./gameplay-timestamps.AppImage
 ```
 
 動画プレビューは `127.0.0.1` を使い、選択した録画を同じ PC のアプリ内で読み込みます。

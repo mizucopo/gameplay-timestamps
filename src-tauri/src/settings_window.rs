@@ -65,7 +65,7 @@ fn center_over(window: &WebviewWindow, parent: &WebviewWindow) {
 
 #[tauri::command]
 pub async fn open_settings(main: WebviewWindow) -> Response<()> {
-    background(move || {
+    background(main, move |main| {
         ensure!(main.label() == "main", "メイン画面から設定を開いてください");
         let app = main.app_handle();
         if let Some(window) = app.get_webview_window(LABEL) {
@@ -99,7 +99,7 @@ pub async fn open_settings(main: WebviewWindow) -> Response<()> {
 
 #[tauri::command]
 pub async fn plan_autosave_deletion(window: WebviewWindow) -> Response<AutosaveDeletionPlan> {
-    background(move || {
+    background(window, move |window| {
         from_settings(&window)?;
         window.state::<Editor>().autosave_deletion_plan()
     })
@@ -108,7 +108,7 @@ pub async fn plan_autosave_deletion(window: WebviewWindow) -> Response<AutosaveD
 
 #[tauri::command]
 pub async fn delete_autosaves(window: WebviewWindow, video_id: Option<u32>) -> Response<Deletion> {
-    background(move || {
+    background(window, move |window| {
         from_settings(&window)?;
         window
             .state::<Editor>()
@@ -125,7 +125,7 @@ pub fn close_settings(window: WebviewWindow) -> Response<()> {
 
 #[tauri::command]
 pub async fn read_settings(window: WebviewWindow) -> Response<SettingsView> {
-    background(move || {
+    background(window, move |window| {
         from_settings(&window)?;
         window.state::<Settings>().read()
     })
@@ -138,7 +138,7 @@ pub async fn update_setting(
     field: SettingField,
     value: Option<String>,
 ) -> Response<()> {
-    background(move || {
+    background(window, move |window| {
         from_settings(&window)?;
         window.state::<Settings>().set(field, value)
     })
@@ -147,7 +147,7 @@ pub async fn update_setting(
 
 #[tauri::command]
 pub async fn choose_tool(window: WebviewWindow, field: SettingField) -> Response<Option<String>> {
-    background(move || {
+    background(window, move |window| {
         from_settings(&window)?;
         let name = match field {
             SettingField::FfmpegPath => "FFmpeg",
