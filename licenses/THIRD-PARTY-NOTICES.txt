@@ -6427,11 +6427,13 @@ windows-core 0.62.2: https://crates.io/api/v1/crates/windows-core/0.62.2/downloa
 windows-future 0.3.2: https://crates.io/api/v1/crates/windows-future/0.3.2/download
 windows-implement 0.60.2: https://crates.io/api/v1/crates/windows-implement/0.60.2/download
 windows-interface 0.59.3: https://crates.io/api/v1/crates/windows-interface/0.59.3/download
+windows-link 0.101.0: https://crates.io/api/v1/crates/windows-link/0.101.0/download
 windows-link 0.2.1: https://crates.io/api/v1/crates/windows-link/0.2.1/download
 windows-numerics 0.3.1: https://crates.io/api/v1/crates/windows-numerics/0.3.1/download
 windows-registry 0.6.1: https://crates.io/api/v1/crates/windows-registry/0.6.1/download
 windows-result 0.4.1: https://crates.io/api/v1/crates/windows-result/0.4.1/download
 windows-strings 0.5.1: https://crates.io/api/v1/crates/windows-strings/0.5.1/download
+windows-sys 0.101.0: https://crates.io/api/v1/crates/windows-sys/0.101.0/download
 windows-sys 0.52.0: https://crates.io/api/v1/crates/windows-sys/0.52.0/download
 windows-sys 0.59.0: https://crates.io/api/v1/crates/windows-sys/0.59.0/download
 windows-sys 0.60.2: https://crates.io/api/v1/crates/windows-sys/0.60.2/download
