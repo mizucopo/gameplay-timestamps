@@ -855,6 +855,11 @@ dialog p {
   color: var(--error);
 }
 
+#settings-version {
+  text-align: right;
+  white-space: nowrap;
+}
+
 #delete-autosaves {
   justify-self: start;
 }
