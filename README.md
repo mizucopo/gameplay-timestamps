@@ -168,7 +168,7 @@ macOS・Linux では、検索キーを保存すると同じ OS 資格情報項�
 
 ## ソースから開発する
 
-Node.js 24 と OS ごとの [Tauri 開発環境](https://v2.tauri.app/start/prerequisites/) を用意し、リポジトリのルートで実行します。
+[`.node-version`](.node-version) で指定した Node.js 26 LTS の最新パッチ版と、OS ごとの [Tauri 開発環境](https://v2.tauri.app/start/prerequisites/) を用意し、リポジトリのルートで実行します。
 
 ```sh
 npm ci
