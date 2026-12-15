@@ -54,23 +54,7 @@ pub(crate) fn local_base_url(base: &str) -> Result<Url> {
 impl Model {
     #[cfg(test)]
     pub fn connect(base: &str, model: Option<String>, cache: Option<&Path>) -> Result<Self> {
-        Self::connect_with_timeout(base, model, cache, Duration::from_secs(600))
-    }
-
-    #[cfg(test)]
-    pub(crate) fn connect_with_timeout(
-        base: &str,
-        model: Option<String>,
-        cache: Option<&Path>,
-        timeout: Duration,
-    ) -> Result<Self> {
-        Self::connect_configured(
-            base,
-            model,
-            std::env::var(crate::VLM_KEY_ENV).ok(),
-            cache,
-            timeout,
-        )
+        Self::connect_configured(base, model, None, cache, Duration::from_secs(600))
     }
 
     pub(crate) fn connect_configured(
@@ -95,16 +79,14 @@ impl Model {
                     request = request.bearer_auth(token);
                 }
                 let models = request.send().and_then(|r| r.error_for_status())
-                    .context("ローカル映像モデルに接続できません。サーバーの起動と GAMEPLAY_VLM_BASE を確認してください")?
+                    .context("ローカル映像モデルに接続できません。サーバーの起動と設定画面の接続先 URL を確認してください")?
                     .json::<Value>()?;
                 match models["data"].as_array().map(Vec::as_slice) {
                     Some([model]) => model["id"]
                         .as_str()
                         .context("モデルの ID がありません")?
                         .to_owned(),
-                    _ => bail!(
-                        "サーバーに読み込んだ視覚モデルを GAMEPLAY_VLM_MODEL で指定してください"
-                    ),
+                    _ => bail!("サーバーに読み込んだ視覚モデルの名前を設定画面で指定してください"),
                 }
             }
         };
@@ -118,10 +100,6 @@ impl Model {
             token,
             cache: cache.map(Path::to_owned),
         })
-    }
-
-    pub fn identity(&self) -> String {
-        format!("{} {}", self.endpoint, self.name)
     }
 
     fn response_schema<T: schemars::JsonSchema>() -> schemars::Schema {
@@ -220,6 +198,64 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn analysis_ignores_retired_environment_settings() -> Result<()> {
+        use crate::{AnalysisSettings, SearchSettings, VideoTools, review::game::ModelOverrides};
+        const CHILD: &str = "TEST_RETIRED_ANALYSIS_SETTINGS";
+        if let Some(root) = std::env::var_os(CHILD) {
+            let settings = AnalysisSettings::resolve(
+                &VideoTools::default(),
+                &ModelOverrides::default(),
+                &SearchSettings::default(),
+            );
+            assert_eq!(
+                settings.dictionary_cache,
+                Path::new(&root).join("gameplay-timestamps/dictionaries")
+            );
+            assert!(settings.use_ocr && settings.ocr_reader.is_none());
+            assert!(settings.model.model.is_none());
+            let model = ModelOverrides {
+                model: Some("selected".into()),
+                ..settings.model
+            }
+            .connect(None, Duration::from_secs(1))?;
+            assert_eq!(
+                model.endpoint.as_str(),
+                "http://127.0.0.1:8000/v1/chat/completions"
+            );
+            assert!(model.token.is_none());
+            assert!(settings.search.brave_key.is_none() && settings.search.tavily_key.is_none());
+            assert!(settings.search.command.is_none());
+            return Ok(());
+        }
+        // Isolate process-wide variables from the other tests.
+        let root = tempfile::tempdir()?;
+        let mut test = std::process::Command::new(std::env::current_exe()?);
+        test.args([
+            "--exact",
+            "model::tests::analysis_ignores_retired_environment_settings",
+        ])
+        .env(CHILD, root.path())
+        .env("XDG_CACHE_HOME", root.path());
+        for name in [
+            "GAMEPLAY_VLM_BASE",
+            "GAMEPLAY_VLM_MODEL",
+            "GAMEPLAY_VLM_API_KEY",
+            "GAMEPLAY_DICTIONARIES",
+            "GAMEPLAY_INFERENCE_CACHE",
+            "GAMEPLAY_OCR_COMMAND",
+            "BRAVE_SEARCH_API_KEY",
+            "TAVILY_API_KEY",
+            "GAMEPLAY_SEARCH_COMMAND",
+            "GAMEPLAY_TRANSCRIBER",
+            "GAMEPLAY_WHISPER_MODEL",
+        ] {
+            test.env(name, "obsolete");
+        }
+        assert!(test.status()?.success());
+        Ok(())
+    }
 
     #[test]
     fn rejects_remote_and_credentialed_endpoints_before_connecting() {

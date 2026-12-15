@@ -117,6 +117,13 @@ fn probe(video: VideoSource<'_>, only_video: bool) -> Result<Probe> {
     serde_json::from_slice(&output.stdout).context("ffprobe の出力を読み取れません")
 }
 
+pub(crate) fn has_audio(video: VideoSource<'_>) -> Result<bool> {
+    Ok(probe(video, false)?
+        .streams
+        .iter()
+        .any(|s| s.codec_type == "audio"))
+}
+
 pub(crate) fn playback_range(video: VideoSource<'_>) -> Result<(f64, f64)> {
     let info = probe(video, true)?;
     ensure!(!info.streams.is_empty(), "映像トラックがありません");
@@ -309,18 +316,16 @@ fn next_jpeg(source: &mut impl BufRead) -> Result<Option<Vec<u8>>> {
 }
 
 /// Read UTF-8 SRT/WebVTT beside the video (Japanese variants first), or one
-/// embedded subtitle track, preferring Japanese. When enabled, the optional
-/// local speech recognizer receives the video as its sole argument and must
-/// emit SRT or WebVTT on stdout, relative to playback zero.
-pub fn cues(video: VideoSource<'_>, use_audio: bool, transcriber: Option<&Path>) -> Vec<Cue> {
+/// embedded subtitle track, preferring Japanese.
+pub fn cues(video: VideoSource<'_>) -> Vec<Cue> {
     let mut cues = ["ja.srt", "ja.vtt", "jpn.srt", "jpn.vtt", "srt", "vtt"]
         .iter()
         .filter_map(|ext| fs::read_to_string(video.path.with_extension(ext)).ok())
         .map(|text| parse_cues(&text))
         .find(|cues| !cues.is_empty())
         .unwrap_or_default();
-    let streams = probe(video, false).map(|p| p.streams).unwrap_or_default();
     if cues.is_empty() {
+        let streams = probe(video, false).map(|p| p.streams).unwrap_or_default();
         let mut tracks: Vec<_> = streams
             .iter()
             .filter(|s| s.codec_type == "subtitle")
@@ -344,23 +349,18 @@ pub fn cues(video: VideoSource<'_>, use_audio: bool, transcriber: Option<&Path>)
             }
         }
     }
-    if let Some(program) = transcriber
-        && use_audio
-        && streams.iter().any(|s| s.codec_type == "audio")
-    {
-        match timed_output(Command::new(program).arg(video.path)) {
-            Ok(speech) => cues.extend(speech),
-            Err(error) => eprintln!("文字起こしをスキップします: {error}"),
-        }
-    }
+    sort_cues(&mut cues);
+    cues.dedup();
+    cues
+}
+
+pub(crate) fn sort_cues(cues: &mut [Cue]) {
     cues.sort_by(|a, b| {
         a.start
             .total_cmp(&b.start)
             .then(a.end.total_cmp(&b.end))
             .then(a.text.cmp(&b.text))
     });
-    cues.dedup();
-    cues
 }
 
 fn timed_output(command: &mut Command) -> Result<Vec<Cue>> {
@@ -576,15 +576,12 @@ mod tests {
         );
         assert_eq!(frames[0].jpeg, frames[2].jpeg);
         assert_ne!(frames[2].jpeg, frames[3].jpeg); // First blue PTS is 2.25 s.
-        assert!(cues(VideoSource::from_path(&video), true, None).is_empty());
+        assert!(cues(VideoSource::from_path(&video)).is_empty());
         fs::write(
             video.with_extension("ja.vtt"),
             "WEBVTT\n\n00:01.000 --> 00:02.250\n洞窟へ\n",
         )?;
-        assert_eq!(
-            cues(VideoSource::from_path(&video), false, None)[0].text,
-            "洞窟へ"
-        );
+        assert_eq!(cues(VideoSource::from_path(&video))[0].text, "洞窟へ");
         Ok(())
     }
 
@@ -636,39 +633,24 @@ mod tests {
             end: 1.3,
             text: "出発".to_string(),
         }];
-        assert_eq!(cues(VideoSource::from_path(&video), false, None), expected);
+        let video = VideoSource::from_path(&video);
+        assert_eq!(cues(video), expected);
+        fs::write(video.path.with_extension("ja.vtt"), "WEBVTT\n")?;
+        fs::write(
+            video.path.with_extension("srt"),
+            "1\n00:00:02,000 --> 00:00:02,750\n発話です\n\n2\n00:00:01,000 --> 00:00:02,000\n準備\n",
+        )?;
+        let external = cues(video);
+        assert_eq!(external.len(), 2);
+        assert_eq!(external[0].text, "準備");
         assert_eq!(
-            cues(
-                VideoSource::from_path(&video),
-                true,
-                Some(&dir.path().join("missing-transcriber"))
+            (
+                external[1].start,
+                external[1].end,
+                external[1].text.as_str()
             ),
-            expected
+            (2.0, 2.75, "発話です")
         );
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let recognizer = dir.path().join("local-recognizer");
-            fs::write(
-                &recognizer,
-                "#!/bin/sh\ntest -f \"$1\" || exit 1\nprintf 'WEBVTT\\n\\n00:02.000 --> 00:02.750\\n発話です\\n'\n",
-            )?;
-            fs::set_permissions(&recognizer, fs::Permissions::from_mode(0o700))?;
-            assert_eq!(
-                cues(VideoSource::from_path(&video), false, Some(&recognizer)),
-                expected
-            );
-            let with_speech = cues(VideoSource::from_path(&video), true, Some(&recognizer));
-            assert_eq!(with_speech.len(), 2);
-            assert_eq!(
-                with_speech[1],
-                Cue {
-                    start: 2.0,
-                    end: 2.75,
-                    text: "発話です".to_string()
-                }
-            );
-        }
         Ok(())
     }
 }

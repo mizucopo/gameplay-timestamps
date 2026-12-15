@@ -1,9 +1,6 @@
 //! Recover named quest notifications which can appear over an unrelated HUD
 //! objective or conversation. A reading in two source seconds is required.
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    path::Path,
-};
+use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context, Result};
 use image::{
@@ -188,10 +185,10 @@ fn crop(img: &DynamicImage, zoom: bool) -> DynamicImage {
     region
 }
 
-pub(crate) fn recognize(img: &DynamicImage, command: Option<&Path>) -> Result<String> {
+pub(crate) fn recognize(img: &DynamicImage, ocr_reader: crate::ocr::Reader<'_>) -> Result<String> {
     let mut bytes = Vec::new();
     JpegEncoder::new_with_quality(&mut bytes, 92).encode_image(img)?;
-    ocr::read(&bytes, command)
+    ocr::read(&bytes, ocr_reader)
 }
 
 pub(crate) fn supplemental_ocr(result: Result<String>, warned: &mut bool) -> String {
@@ -212,7 +209,7 @@ pub(crate) fn supplemental_ocr(result: Result<String>, warned: &mut bool) -> Str
 pub(crate) fn read_group(
     group: &[(u64, DynamicImage)],
     columns: usize,
-    command: Option<&Path>,
+    ocr_reader: crate::ocr::Reader<'_>,
 ) -> Result<String> {
     if group.is_empty() {
         return Ok(String::new());
@@ -225,31 +222,31 @@ pub(crate) fn read_group(
     for (i, (_, region)) in group.iter().enumerate() {
         sheet.copy_from(&region.to_rgb8(), i as u32 % cols * w, i as u32 / cols * h)?;
     }
-    recognize(&DynamicImage::ImageRgb8(sheet), command)
+    recognize(&DynamicImage::ImageRgb8(sheet), ocr_reader)
 }
 
 fn nominate_group(
     group: &[(u64, DynamicImage)],
-    command: Option<&Path>,
+    ocr_reader: crate::ocr::Reader<'_>,
     seeds: &mut BTreeSet<u64>,
 ) -> Result<()> {
-    if clue(&read_group(group, 2, command)?) {
+    if clue(&read_group(group, 2, ocr_reader)?) {
         seeds.extend(group.iter().map(|(sec, _)| *sec));
     }
     Ok(())
 }
 
-fn read(frame: &Frame, command: Option<&Path>) -> Result<Reading> {
+fn read(frame: &Frame, ocr_reader: crate::ocr::Reader<'_>) -> Result<Reading> {
     let img = image::load_from_memory_with_format(&frame.jpeg, ImageFormat::Jpeg)?;
     let mut reading = Reading {
         picture: Sha256::digest(img.as_bytes()).into(),
         ..Default::default()
     };
     for zoom in [false, true] {
-        reading.add(&recognize(&crop(&img, zoom), command)?, true);
+        reading.add(&recognize(&crop(&img, zoom), ocr_reader)?, true);
     }
     if !reading.names.is_empty() {
-        let full = ocr::read(&frame.jpeg, command)?;
+        let full = ocr::read(&frame.jpeg, ocr_reader)?;
         if full.lines().any(|s| {
             matches!(
                 s.trim(),
@@ -461,13 +458,13 @@ pub fn supplement(
         // cannot change how later, unrelated frames are presented to OCR.
         let block = frame.second / (4 * u64::from(step));
         if previous.replace(block).is_some_and(|prev| prev != block) {
-            nominate_group(&group, a.ocr_command, &mut seeds)?;
+            nominate_group(&group, a.ocr_reader, &mut seeds)?;
             group.clear();
         }
         let img = image::load_from_memory_with_format(&frame.jpeg, ImageFormat::Jpeg)?;
-        visits.observe(&frame, &img, a.ocr_command, a.dir);
+        visits.observe(&frame, &img, a.ocr_reader, a.dir);
         story.observe(frame.second, &img);
-        phases.observe(frame.second, &img, a.ocr_command);
+        phases.observe(frame.second, &img, a.ocr_reader);
         if !scan.cursor_seconds.contains(&frame.second) {
             drops.observe(&frame, &img);
             if !seeds.contains(&frame.second) {
@@ -476,9 +473,9 @@ pub fn supplement(
         }
         Ok(())
     })
-    .and_then(|()| nominate_group(&group, a.ocr_command, &mut seeds));
-    visits.finish(a.ocr_command, a.dir);
-    phases.flush(a.ocr_command);
+    .and_then(|()| nominate_group(&group, a.ocr_reader, &mut seeds));
+    visits.finish(a.ocr_reader, a.dir);
+    phases.flush(a.ocr_reader);
     if let Err(error) = sweep {
         eprintln!("依頼通知の追加走査を続けられません ({error})");
         return Ok((phases, None));
@@ -495,7 +492,7 @@ pub fn supplement(
     let mut readings = BTreeMap::new();
     for chunk in seconds.chunks(48) {
         for (second, frame) in speech::frames::sample(video, chunk.to_vec())? {
-            match read(&frame, a.ocr_command) {
+            match read(&frame, a.ocr_reader) {
                 Ok(reading) => {
                     readings.insert(second, reading);
                 }
@@ -580,10 +577,9 @@ mod tests {
         assert!(confirmed_notice(&e).is_none());
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_silent_card_outside_an_unrelated_observation_is_recovered() -> Result<()> {
-        use std::{fs, os::unix::fs::PermissionsExt, process::Command};
+        use std::{fs, process::Command};
 
         let tmp = tempfile::tempdir()?;
         let video = tmp.path().join("game.mkv");
@@ -603,18 +599,20 @@ mod tests {
             .arg(&video)
             .status()?;
         assert!(run.success());
-        let adapter = tmp.path().join("read-color");
-        fs::write(
-            &adapter,
-            r#"#!/usr/bin/env python3
-import subprocess, sys
-pixels = subprocess.check_output(['ffmpeg', '-v', 'error', '-i', 'pipe:0', '-vf', 'scale=48:30',
-    '-frames:v', '1', '-pix_fmt', 'rgb24', '-f', 'rawvideo', 'pipe:1'], input=sys.stdin.buffer.read())
-if any(b > 150 and b > r + 60 for r, g, b in zip(pixels[::3], pixels[1::3], pixels[2::3])):
-    print('クエスト完了\n北の渡し')
-"#,
-        )?;
-        fs::set_permissions(&adapter, fs::Permissions::from_mode(0o755))?;
+        let adapter = |jpeg: &[u8]| -> Result<String> {
+            let pixels = image::load_from_memory(jpeg)?
+                .resize_exact(48, 30, image::imageops::FilterType::Triangle)
+                .into_rgb8();
+            Ok(if pixels
+                .pixels()
+                .any(|p| p[2] > 150 && p[2].saturating_sub(p[0]) > 60)
+            {
+                "クエスト完了\n北の渡し"
+            } else {
+                ""
+            }
+            .into())
+        };
         fs::create_dir(tmp.path().join("frames"))?;
         let model = crate::model::Model::connect("http://localhost", Some("unused".into()), None)?;
         let analyzer = Analyzer {
@@ -623,7 +621,7 @@ if any(b > 150 and b > r + 60 for r, g, b in zip(pixels[::3], pixels[1::3], pixe
             model: &model,
             dir: tmp.path(),
             use_ocr: true,
-            ocr_command: Some(&adapter),
+            ocr_reader: Some(&adapter),
         };
         let mut scan = Scan {
             events: vec![event(0, 0, "動画開始"), event(5, 5, "石碑を発見")],
@@ -653,20 +651,18 @@ if any(b > 150 and b > r + 60 for r, g, b in zip(pixels[::3], pixels[1::3], pixe
 
         // Complete sheets can nominate these seconds even if the OCR then
         // fails on an individual notice. Keep the ordinary candidates.
-        fs::write(
-            &adapter,
-            r#"#!/usr/bin/env python3
-from pathlib import Path
-import subprocess, sys
-width = subprocess.check_output(["ffprobe", "-v", "error", "-select_streams", "v:0",
-    "-show_entries", "stream=width", "-of", "csv=p=0", "-i", "pipe:0"],
-    input=sys.stdin.buffer.read())
-if int(width) < 100:
-    Path(__file__).with_suffix(".single").touch()
-    sys.exit(1)
-print("クエスト完了\n北の渡し")
-"#,
-        )?;
+        let single = std::cell::Cell::new(false);
+        let fail_single = |jpeg: &[u8]| -> Result<String> {
+            if image::load_from_memory(jpeg)?.width() < 100 {
+                single.set(true);
+                anyhow::bail!("unreadable notice");
+            }
+            Ok("クエスト完了\n北の渡し".into())
+        };
+        let analyzer = Analyzer {
+            ocr_reader: Some(&fail_single),
+            ..analyzer
+        };
         scan.events.truncate(2);
         let (_, coverage) = supplement(
             &analyzer,
@@ -677,7 +673,7 @@ print("クエスト完了\n北の渡し")
             &mut crate::visit::Tracker::default(),
             &mut crate::story::Tracker::default(),
         )?;
-        assert!(adapter.with_extension("single").exists());
+        assert!(single.get());
         assert_eq!(coverage, None);
         assert_eq!(scan.events.len(), 2);
         Ok(())

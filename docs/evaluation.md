@@ -1,6 +1,6 @@
 # 録画ごとのタイムスタンプ評価
 
-採点は生成後にローカルで行う。見本の掲載漏れと生成結果の誤検出を区別するため、録画を通して調べた区間と、見本を起点に個別に確認した出来事を別々に記録する。採点ツールは Python 3 の標準ライブラリで動く。
+採点は生成後にローカルで行う。見本の掲載漏れと生成結果の誤検出を区別するため、録画を通して調べた区間と、見本を起点に個別に確認した出来事を別々に記録する。採点・比較はリポジトリのルートから Cargo で実行する。Rust のテストも含めて Python は不要。録画の解析や音声抽出のテストには FFmpeg と ffprobe を用意する。
 
 各 Issue の評価記録に出てくる CLI やオプションは、評価時点の解析条件を記したもの。現行アプリの操作手順は [README](../README.md#タイムスタンプを作成する) を参照する。
 
@@ -21,11 +21,16 @@
 1. 録画、生成結果、採点資料の保存先を分ける。生成処理が読む素材は元動画と利用を許可した字幕・辞書だけにする。手作業の見本、採点票、対象動画の概要欄をプロンプト、辞書作成、文字起こしの補完に使わない。
 2. 評価者に動画だけを渡し、選定済みの連続区間を始めから終わりまで見てもらう。選定時に見本の空白区間と最終行の後も含める。評価者には見本や生成結果を表示しない。各出来事の開始を許せる最早秒・最遅秒と、それを判断した画面の再生時刻を `blind.json` に記録する。導入が区間の外なら、その場面も見られるよう区間を広げる。
 3. この記録を保存してから原文の見本を開く。原文は一字も直さず `original.txt` に保存する。見本にだけある出来事は映像で確認し、必要に応じて公式資料の表記と照合する。追加で確認した出来事を `verified.json` に保存し、原文の各行と照合する。表記の訂正や頭出しの修正理由は採点票の `note` に残す。
-4. 同じ録画で、音声あり／なし × 辞書あり／なしの 4 条件を実行する。それぞれの `timestamps.txt` と `evidence.jsonl`、根拠画像を別のディレクトリに保存する。録画を識別できるハッシュ、生成コミット、モデル、サンプリング設定、字幕・発話の取得状況、辞書の版を記録する。比較する条件以外は固定する。利用可能な発話が 0 件だった録画も、その旨を記す。
+4. 同じ録画で、検証する条件を選ぶ。過去の4条件は、発話の追加あり／なし × 辞書あり／なし。それぞれの `timestamps.txt` と `evidence.jsonl`、根拠画像を別のディレクトリに保存する。録画を識別できるハッシュ、生成コミット、モデル、サンプリング設定、字幕・発話の取得状況、辞書の版を記録する。比較する条件以外は固定する。利用可能な発話が 0 件だった録画も、その旨を記す。
 5. 各条件の開始秒・見出し・根拠画像を元映像と確認し、同じ出来事を指す行に同じイベント ID を付ける。言い換えも意味で対応付ける。再開した依頼、同一地点の別イベント、開始・終了、形態は区別する。同じ表示時刻や名称だけで同一と判断しない。
 6. 開発中に使った録画は `development`、凍結した設定の確認は `validation` とする。汎用性の最終確認には、設計、調整、辞書の手修正、見本の参照のいずれにも使っていない録画をあらかじめ `holdout` に取り置く。7 本をすべて開発に使った場合は別の録画を使う。未使用の録画に原文見本がなくても、映像だけで決めた連続区間を採点できる。
 
-音声なしの条件では `GAMEPLAY_TRANSCRIBER` を設定せず、添付・内蔵字幕は音声ありの条件と揃える。辞書なしの条件では検索用の環境変数3つを解除し、空のディレクトリを `GAMEPLAY_DICTIONARIES` に指定する。条件を設定した環境からアプリを起動し、「解析完了」に表示される保存先から結果を取得する。[解析環境の設定](../README.md#解析環境の設定)・[辞書検索の環境変数](dictionary.md)
+### 現行版で条件をそろえる
+
+- 旧環境変数12項目は参照しない。解析モデル・キーとオンライン検索先は[設定画面に再登録](../README.md#旧版からの移行)する。旧 `GAMEPLAY_DICTIONARIES` の `local.json` と取得済みの JSON は[標準の辞書フォルダへコピー](dictionary.md#既存の辞書を移す)する。OCR は Tesseract の `jpn+eng` に固定し、バージョンと言語データを記録する。推論や映像走査は実行間で共有しない。
+- `audio: false` は既存字幕のみ、`true` は音声由来の発話を追加した条件とする。現在は音声認識を呼び出さない。比較には同じ録画のコピーを別々のフォルダに置き、一方に基準の字幕、もう一方に同じ字幕と確認済みの発話を合わせた同名の `.ja.srt` または `.ja.vtt` を用意する。動画内字幕も残したい場合は事前に抽出して合わせる。外部字幕が優先され、複数の字幕は自動で結合されない。発話を用意できなければ `false` だけで採点できる。過去の自動認識による結果とは区別する。
+- `dictionary: false` は検索3項目を解除し、辞書フォルダが空の状態で実行する。評価専用の OS ユーザーやテスト用の `XDG_CACHE_HOME` を使い、普段の辞書を消さずに分離する。`true` は手動辞書のみ、取得済みを含む固定辞書、新規検索を許可した辞書を別の採点票に分ける。検索設定を解除しても取得済みの語は残る。
+- アプリで「解析」を実行し、「解析完了」の保存先から出力を取得する。辞書を固定する場合は各回の前に同じスナップショットに戻す。録画、モデル、辞書、OCR、字幕、版のうち比較項目だけを変えて、掲載の変化、開始位置、編集時間を別々に記録する。
 
 同じ見本に複数の生成行が対応しそうなときや、開始時刻が離れているときは、見本と生成行の両方の再生位置を見直す。たとえば再開画面ならセーブ地点と作中の時代を、同じ相手との再戦なら直前の敗北とロードを照合し、根拠秒を `note` に残す。長い会話が後の依頼票に続いている場合は、導入から依頼名の表示までを一つの出来事として扱える。
 
@@ -99,8 +104,8 @@
 見本と各生成結果について、次のコマンドで空の照合用 TSV を一度ずつ作る。
 
 ```sh
-python3 tools/evaluate.py sheet /path/to/case/original.txt > /path/to/case/original.tsv
-python3 tools/evaluate.py sheet /path/to/case/a1d1/timestamps.txt > /path/to/case/a1d1/review.tsv
+cargo run --locked --example evaluate -- sheet /path/to/case/original.txt > /path/to/case/original.tsv
+cargo run --locked --example evaluate -- sheet /path/to/case/a1d1/timestamps.txt > /path/to/case/a1d1/review.tsv
 ```
 
 `line`、`time`、`heading` は入力に対応する。入力を更新したら照合をやり直す。残りの列は次のように記入する。
@@ -118,8 +123,8 @@ python3 tools/evaluate.py sheet /path/to/case/a1d1/timestamps.txt > /path/to/cas
 ## 集計
 
 ```sh
-python3 tools/evaluate.py score /path/to/elliott-part5/case.json > /path/to/elliott-report.json
-python3 tools/evaluate.py score /path/to/cases/*/case.json > /path/to/study-report.json
+cargo run --locked --example evaluate -- score /path/to/elliott-part5/case.json > /path/to/elliott-report.json
+cargo run --locked --example evaluate -- score /path/to/cases/*/case.json > /path/to/study-report.json
 ```
 
 `recordings` は録画別の結果で、冒頭の `original_lines` は見本の合計行数。各録画の `reference` に原文の判定、`events` に確認済みの表記・開始許容範囲・根拠、`runs` に各条件の生成結果を保存する。最初の 1 条件から採点できる。残りは `missing_conditions` に出る。
@@ -141,7 +146,22 @@ python3 tools/evaluate.py score /path/to/cases/*/case.json > /path/to/study-repo
 同じ録画・調査区間・採点対象で変更前後の `score` を保存し、次のコマンドを実行する。
 
 ```sh
-python3 tools/evaluate.py compare-revisions before.json after.json > comparison.json
+cargo run --locked --example evaluate -- compare-revisions before.json after.json > comparison.json
 ```
 
 各録画について両方にある音声・辞書の条件を照合する。`gained` と `lost` は新しく拾えた出来事と消えた出来事のID、`count_changes` は余分な行や重複を含む件数の増減。両方で拾えた出来事には、各版の代表行が開始許容範囲から何秒早いか（負）・遅いか（正）を `drift_seconds` に記録する。`entered_start_window` と `left_start_window` は、それぞれ範囲内に入ったIDと範囲外になったIDを示す。
+
+## Rust 移行時の照合
+
+[人手の8件と開始範囲](evaluation-issue-26.md)、[変更前の7行](evaluation-issues-32-33.md)、[変更後の8行](evaluation-issue-34.md)から、辞書が空の条件を[テスト用に再構成](../tests/fixtures/evaluation)した。元録画の再解析や当時の全出力の再採点は行っていない。照合対象は公開された時刻と対応判定で、見出しは表から復元した。
+
+```sh
+cargo test --locked
+cargo run --locked --example evaluate -- score tests/fixtures/evaluation/before.json > before.json
+cargo run --locked --example evaluate -- score tests/fixtures/evaluation/after.json > after.json
+cargo run --locked --example evaluate -- compare-revisions before.json after.json
+```
+
+旧版（`c043559`）と Rust 版で空の照合票の TSV と、両条件の採点・版間比較の JSON の内容が一致した。対応は7件から8件、開始が許容範囲内のものは6件から8件に増えた。第3章再開の遅れは許容範囲より8秒遅い状態から範囲内に入り、第4章の導入が加わった。
+
+`cargo test --locked` は旧評価6件と音声分割2件に加え、上の記録、TSV の引用符、完全無音を挟む微小音、境界をまたぐ重複、FFmpeg で作った遅延音声などを検証する。認識には時刻付きの固定結果を使う。実際の日本語の認識精度は方式決定後に別途測る。

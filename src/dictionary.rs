@@ -1,10 +1,10 @@
 //! Sourced spellings for one game and edition. Search runs before the video is read.
+use crate::review::SearchSettings;
 use anyhow::{Context, Result, bail, ensure};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
-use std::env;
 use std::fs::{self, File};
 use std::io::{ErrorKind, Read, Seek, Write};
 use std::path::Path;
@@ -145,13 +145,43 @@ fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Option<T>> {
     Ok(Some(serde_json::from_reader(file)?))
 }
 
-pub fn load(game: &str, edition: &str, cache: &Path, search_online: bool) -> Dictionary {
+#[derive(Clone, Copy)]
+enum Provider<'a> {
+    Brave(&'a str),
+    Tavily(&'a str),
+    Command(&'a Path),
+}
+
+impl Provider<'_> {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Brave(_) => "brave",
+            Self::Tavily(_) => "tavily",
+            Self::Command(_) => "command",
+        }
+    }
+}
+
+fn selected(settings: &SearchSettings) -> Option<Provider<'_>> {
+    let present = |s: &&str| !s.trim().is_empty();
+    settings
+        .brave_key
+        .as_deref()
+        .filter(present)
+        .map(Provider::Brave)
+        .or_else(|| {
+            settings
+                .tavily_key
+                .as_deref()
+                .filter(present)
+                .map(Provider::Tavily)
+        })
+        .or_else(|| settings.command.as_deref().map(Provider::Command))
+}
+
+pub fn load(game: &str, edition: &str, cache: &Path, settings: &SearchSettings) -> Dictionary {
     let mut dictionary = Dictionary::default();
-    let selected = if search_online {
-        PROVIDERS.into_iter().find(|name| configured(name))
-    } else {
-        None
-    };
+    let provider = selected(settings);
     // Hand-verified aliases and edition-specific context can coexist with fetched entries.
     match read_json::<Vec<Glossary>>(&cache.join("local.json")) {
         Ok(Some(glossaries)) => {
@@ -181,13 +211,13 @@ pub fn load(game: &str, edition: &str, cache: &Path, search_online: bool) -> Dic
                     continue;
                 }
             }
-            if selected != Some(source) {
+            let Some(provider) = provider.filter(|p| p.name() == source) else {
                 continue;
-            }
+            };
             let query = format!(
                 "{game} {edition} {words} -実況 -タイムスタンプ -site:youtube.com -site:youtu.be"
             );
-            let entries = match search(source, &query) {
+            let entries = match search(provider, &query) {
                 Ok(response) => extract(&response, source, game, edition),
                 Err(error) => {
                     eprintln!(
@@ -224,67 +254,54 @@ fn save(cache: &Path, path: &Path, glossary: &Glossary) -> Result<()> {
     }
 }
 
-fn setting(source: &str) -> &'static str {
-    match source {
-        "brave" => "BRAVE_SEARCH_API_KEY",
-        "tavily" => "TAVILY_API_KEY",
-        _ => "GAMEPLAY_SEARCH_COMMAND",
-    }
-}
-
-fn configured(source: &str) -> bool {
-    env::var(setting(source)).is_ok_and(|value| !value.trim().is_empty())
-}
-
-fn search(source: &str, query: &str) -> Result<Value> {
-    let key =
-        env::var(setting(source)).with_context(|| format!("{} が未設定です", setting(source)))?;
-    ensure!(
-        !key.trim().is_empty() && !key.chars().any(char::is_control),
-        "検索設定の値が不正です"
-    );
+fn search(provider: Provider<'_>, query: &str) -> Result<Value> {
     let mut command;
     let input;
-    if source == "command" {
-        command = Command::new(key);
-        input = json!({"query": query}).to_string();
-    } else {
-        command = Command::new("curl");
-        command.args([
-            "--disable",
-            "--fail",
-            "--silent",
-            "--show-error",
-            "--max-time",
-            "20",
-            "--header",
-            "@-",
-        ]);
-        if source == "brave" {
+    match provider {
+        Provider::Command(path) => {
+            ensure!(path.is_absolute(), "検索コマンドの絶対パスが必要です");
+            command = Command::new(path);
+            input = json!({"query": query}).to_string();
+        }
+        Provider::Brave(key) | Provider::Tavily(key) => {
+            ensure!(!key.chars().any(char::is_control), "検索設定の値が不正です");
+            command = Command::new("curl");
             command.args([
-                "--get",
-                "--data-urlencode",
-                &format!("q={query}"),
-                "--data",
-                "country=JP",
-                "--data",
-                "count=10",
-                "--data",
-                "text_decorations=false",
-                "https://api.search.brave.com/res/v1/web/search",
-            ]);
-            input = format!("X-Subscription-Token: {key}\n");
-        } else {
-            let request = json!({"query":query, "search_depth":"basic", "max_results":10,
-                "exclude_domains":VIDEO_HOSTS, "include_answer":false});
-            command.args([
+                "--disable",
+                "--fail",
+                "--silent",
+                "--show-error",
+                "--max-time",
+                "20",
                 "--header",
-                "Content-Type: application/json",
-                "--data-binary",
-                &request.to_string(),
-                "https://api.tavily.com/search",
+                "@-",
             ]);
-            input = format!("Authorization: Bearer {key}\n");
+            if matches!(provider, Provider::Brave(_)) {
+                command.args([
+                    "--get",
+                    "--data-urlencode",
+                    &format!("q={query}"),
+                    "--data",
+                    "country=JP",
+                    "--data",
+                    "count=10",
+                    "--data",
+                    "text_decorations=false",
+                    "https://api.search.brave.com/res/v1/web/search",
+                ]);
+                input = format!("X-Subscription-Token: {key}\n");
+            } else {
+                let request = json!({"query":query, "search_depth":"basic", "max_results":10,
+                "exclude_domains":VIDEO_HOSTS, "include_answer":false});
+                command.args([
+                    "--header",
+                    "Content-Type: application/json",
+                    "--data-binary",
+                    &request.to_string(),
+                    "https://api.tavily.com/search",
+                ]);
+                input = format!("Authorization: Bearer {key}\n");
+            }
         }
     }
     // File-backed output also lets us time out an unresponsive local adapter without
@@ -740,6 +757,64 @@ mod tests {
     }
 
     #[test]
+    fn clearing_search_settings_selects_the_next_provider_or_goes_offline() {
+        let mut settings = SearchSettings {
+            brave_key: Some("first".into()),
+            tavily_key: Some("second".into()),
+            command: Some("custom".into()),
+        };
+        assert!(matches!(
+            selected(&settings),
+            Some(Provider::Brave("first"))
+        ));
+        settings.brave_key = None;
+        assert!(matches!(
+            selected(&settings),
+            Some(Provider::Tavily("second"))
+        ));
+        settings.tavily_key = None;
+        assert!(matches!(selected(&settings), Some(Provider::Command(_))));
+        settings.command = None;
+        assert!(selected(&settings).is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn custom_search_fetches_missing_topics_once_and_keeps_terms_after_clear() -> Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("query tool");
+        fs::write(
+            &path,
+            r#"#!/bin/sh
+printf '%s\n' "$(cat)" >> "$0.calls"
+echo '{"results":[{"title":"星の旅 公式","url":"https://game.example.jp/world","content":"「赤の植物園」（別名「紅苑」）"}]}'
+"#,
+        )?;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o700))?;
+        let settings = SearchSettings {
+            command: Some(path),
+            ..Default::default()
+        };
+        for search in [&settings, &settings, &SearchSettings::default()] {
+            let dict = load("星の旅", "", dir.path(), search);
+            assert_eq!(
+                dict.resolve("紅苑に到着", &frame("場所：紅苑")),
+                "赤の植物園に到着"
+            );
+        }
+        let calls = fs::read_to_string(dir.path().join("query tool.calls"))?;
+        assert_eq!(calls.lines().count(), TOPICS.len());
+        for (line, (_, words)) in calls.lines().zip(TOPICS) {
+            let request: Value = serde_json::from_str(line)?;
+            assert_eq!(request.as_object().unwrap().len(), 1);
+            let query = request["query"].as_str().unwrap();
+            assert!(query.starts_with("星の旅 ") && query.contains(words));
+        }
+        Ok(())
+    }
+
+    #[test]
     fn only_sources_for_the_requested_game_and_edition_are_used() {
         let response = json!({"web":{"results":[
             {"title":"星の旅 HD版 公式", "url":"https://game.example.jp/world", "description":"<b>植物研究施設</b>「赤の植物園」（別名「紅苑」）"},
@@ -928,7 +1003,8 @@ mod tests {
         )
         .unwrap();
         let load_for = |edition| {
-            load(game, edition, dir.path(), false).resolve("暁塔で探索", &frame("場所：暁塔"))
+            load(game, edition, dir.path(), &Default::default())
+                .resolve("暁塔で探索", &frame("場所：暁塔"))
         };
         assert_eq!(load_for("移植版"), "夜明けの塔で探索");
         assert_eq!(load_for("原作"), "暁塔で探索");
@@ -951,7 +1027,7 @@ mod tests {
             )
         };
         save_entries(&entries)?;
-        let load_for = |edition| load("物語", edition, dir.path(), false);
+        let load_for = |edition| load("物語", edition, dir.path(), &Default::default());
         let book = load_for("原作");
         assert_eq!(book.chapter_title("3"), Some(("海の朝", source)));
         assert_eq!(book.chapter_title("2"), None);

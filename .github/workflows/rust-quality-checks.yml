@@ -19,7 +19,7 @@ jobs:
       - name: Install Rust toolchain
         run: rustup show
 
-      - name: Install FFmpeg for Rust quality checks
+      - name: Install Rust quality tools
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends ffmpeg
@@ -32,6 +32,3 @@ jobs:
           cargo fmt --all --check
           cargo clippy --locked --all-targets --all-features -- -D warnings
           cargo test --locked --all-targets --all-features
-          if compgen -G 'tests/test_*.py' > /dev/null; then
-            python3 -m unittest discover -s tests -p 'test_*.py' -v
-          fi

@@ -158,7 +158,7 @@ fn confirm_arrival(
         let sampled = sample(video, seconds.collect())?;
         let words = sampled
             .iter()
-            .map(|(&t, f)| Ok((t, ocr::read(&f.jpeg, a.ocr_command)?)))
+            .map(|(&t, f)| Ok((t, ocr::read(&f.jpeg, a.ocr_reader)?)))
             .collect::<Result<_>>()?;
         frames.extend(sampled);
         Ok(words)
@@ -345,7 +345,7 @@ fn dialogue_opening(
         let Some(before) = frames.get(&(start - 1)) else {
             continue;
         };
-        if picker(&ocr::read(&before.jpeg, a.ocr_command)?)
+        if picker(&ocr::read(&before.jpeg, a.ocr_reader)?)
             && onset::same_request_dialogue(&frames, start, seen, speaker, a)?
         {
             return Ok(frames.remove(&start));

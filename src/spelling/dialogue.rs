@@ -161,10 +161,10 @@ fn correct_inverted(
         return Ok(());
     };
     let image = image::load_from_memory_with_format(&frame.jpeg, ImageFormat::Jpeg)?;
-    let Ok(label) = read_panel(&image, [215, 718, 450, 791], 3, a.ocr_command) else {
+    let Ok(label) = read_panel(&image, [215, 718, 450, 791], 3, a.ocr_reader) else {
         return Ok(());
     };
-    let Ok(words) = read_panel(&image, [80, 700, 900, 980], 1, a.ocr_command) else {
+    let Ok(words) = read_panel(&image, [80, 700, 900, 980], 1, a.ocr_reader) else {
         return Ok(());
     };
     if label.trim() != speaker || !compact(&words).contains(&quote) {
@@ -173,10 +173,10 @@ fn correct_inverted(
     let mut prior = BTreeMap::new();
     for (&second, frame) in frames.range(..e.seen) {
         let image = image::load_from_memory_with_format(&frame.jpeg, ImageFormat::Jpeg)?;
-        let Ok(label) = read_panel(&image, [215, 718, 450, 791], 3, a.ocr_command) else {
+        let Ok(label) = read_panel(&image, [215, 718, 450, 791], 3, a.ocr_reader) else {
             continue;
         };
-        let Ok(utterance) = read_panel(&image, [125, 650, 825, 975], 2, a.ocr_command) else {
+        let Ok(utterance) = read_panel(&image, [125, 650, 825, 975], 2, a.ocr_reader) else {
             continue;
         };
         prior.insert(second, (label.trim().to_owned(), utterance));
@@ -247,7 +247,7 @@ pub(super) fn verify(
     let mut labels = BTreeMap::new();
     for (&second, frame) in &frames {
         let image = image::load_from_memory_with_format(&frame.jpeg, ImageFormat::Jpeg)?;
-        let Ok(label) = read_panel(&image, [215, 718, 450, 791], 3, a.ocr_command) else {
+        let Ok(label) = read_panel(&image, [215, 718, 450, 791], 3, a.ocr_reader) else {
             break;
         };
         let label = label.trim();
@@ -271,7 +271,7 @@ pub(super) fn verify(
         if let Some((name, solo, joint)) = conversation_pair(&labels, &speaker, e.seen)
             && let Ok(picture) =
                 image::load_from_memory_with_format(&frames[&solo].jpeg, ImageFormat::Jpeg)
-            && let Ok(reply) = read_panel(&picture, [125, 650, 825, 975], 2, a.ocr_command)
+            && let Ok(reply) = read_panel(&picture, [125, 650, 825, 975], 2, a.ocr_reader)
             && compact(&reply).contains(topic)
             && compact(&reply).contains(&speaker)
         {

@@ -1,24 +1,23 @@
 use std::io::Write;
-use std::path::Path;
 use std::process::{Command, Stdio};
 use std::thread;
 
 use anyhow::{Context, Result, ensure};
 
-/// Read screen text from one JPEG. A custom executable receives only the image
-/// on stdin and returns UTF-8 lines on stdout.
-pub fn read(jpeg: &[u8], command: Option<&Path>) -> Result<String> {
-    let program = command.unwrap_or_else(|| Path::new("tesseract"));
-    let mut process = Command::new(program);
-    if command.is_none() {
-        process.args(["stdin", "stdout", "-l", "jpn+eng", "--psm", "11", "tsv"]);
+/// Tests can supply deterministic readings for synthetic frames.
+pub(crate) type Reader<'a> = Option<&'a dyn Fn(&[u8]) -> Result<String>>;
+
+pub fn read(jpeg: &[u8], reader: Reader<'_>) -> Result<String> {
+    if let Some(reader) = reader {
+        return reader(jpeg);
     }
-    let mut child = process
+    let mut child = Command::new("tesseract")
+        .args(["stdin", "stdout", "-l", "jpn+eng", "--psm", "11", "tsv"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .with_context(|| format!("OCR {} を起動できません", program.display()))?;
+        .context("Tesseract を起動できません")?;
     let mut stdin = child.stdin.take().expect("piped OCR stdin");
     let (output, write) = thread::scope(|scope| {
         let write = scope.spawn(move || stdin.write_all(jpeg));
@@ -30,18 +29,13 @@ pub fn read(jpeg: &[u8], command: Option<&Path>) -> Result<String> {
     let output = output.context("OCR の応答を取得できません")?;
     let errors = String::from_utf8_lossy(&output.stderr);
     ensure!(
-        output.status.success()
-            && (command.is_some() || !errors.contains("Failed loading language")),
-        "OCR {} ({}) {}",
-        program.display(),
+        output.status.success() && !errors.contains("Failed loading language"),
+        "Tesseract ({}) {}",
         output.status,
         errors.trim().chars().take(400).collect::<String>()
     );
     write.context("OCR に画像を渡せません")?;
     let text = std::str::from_utf8(&output.stdout).context("OCR の出力が UTF-8 ではありません")?;
-    if command.is_some() {
-        return Ok(text.trim().to_owned());
-    }
     tesseract_lines(text)
 }
 
@@ -78,16 +72,17 @@ fn tesseract_lines(tsv: &str) -> Result<String> {
 }
 
 #[cfg(test)]
+pub(crate) fn average_color(jpeg: &[u8]) -> Result<[u8; 3]> {
+    Ok(image::load_from_memory(jpeg)?
+        .resize_exact(1, 1, image::imageops::FilterType::Triangle)
+        .into_rgb8()
+        .get_pixel(0, 0)
+        .0)
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
-
-    #[cfg(unix)]
-    #[test]
-    fn custom_command_reads_stdin_and_reports_failure() {
-        let text = "東の庭園\n第12章";
-        assert_eq!(read(text.as_bytes(), Some(Path::new("cat"))).unwrap(), text);
-        assert!(read(b"data", Some(Path::new("false"))).is_err());
-    }
 
     #[test]
     fn tesseract_keeps_short_names_and_digits_in_supported_lines() {

@@ -82,9 +82,9 @@ fn endings(
         for frame in frames.values() {
             let image = image::load_from_memory(&frame.jpeg)?;
             let region = crop(&image, [18, 34, 82, 65]);
-            let mut text = supplemental_ocr(recognize(&region, a.ocr_command), warned);
+            let mut text = supplemental_ocr(recognize(&region, a.ocr_reader), warned);
             let heading = ending_card(&text).or_else(|| {
-                text = supplemental_ocr(ocr::read(&frame.jpeg, a.ocr_command), warned);
+                text = supplemental_ocr(ocr::read(&frame.jpeg, a.ocr_reader), warned);
                 ending_card(&text)
             });
             let Some(heading) = heading else {
@@ -222,12 +222,12 @@ fn narration<'a>(
 ) -> Result<Option<Reading<'a>>> {
     for frame in frames {
         let region = caption(frame)?;
-        let text = supplemental_ocr(recognize(&region, a.ocr_command), warned);
+        let text = supplemental_ocr(recognize(&region, a.ocr_reader), warned);
         if predicate(&text) {
             return Ok(Some((frame, text)));
         }
         if use_ink {
-            let text = supplemental_ocr(recognize(&caption_ink(&region), a.ocr_command), warned);
+            let text = supplemental_ocr(recognize(&caption_ink(&region), a.ocr_reader), warned);
             if predicate(&text) {
                 return Ok(Some((frame, text)));
             }
@@ -337,7 +337,7 @@ fn memory_exit(
         return Ok(None);
     };
     for prior in frames.range(..cut.start).rev().map(|(_, f)| f) {
-        let text = supplemental_ocr(ocr::read(&prior.jpeg, a.ocr_command), warned);
+        let text = supplemental_ocr(ocr::read(&prior.jpeg, a.ocr_reader), warned);
         if !compact(&text).contains("更新ページを開く") {
             continue;
         }

@@ -234,7 +234,7 @@ const PANELS: [Panel; 6] = [
     },
 ];
 
-fn panel_read(frame: &Frame, panel: Panel, command: Option<&Path>) -> Result<Reading> {
+fn panel_read(frame: &Frame, panel: Panel, ocr_reader: crate::ocr::Reader<'_>) -> Result<Reading> {
     let img = image::load_from_memory_with_format(&frame.jpeg, ImageFormat::Jpeg)?;
     let (w, h) = (img.width(), img.height());
     let mut read = Reading::default();
@@ -256,7 +256,7 @@ fn panel_read(frame: &Frame, panel: Panel, command: Option<&Path>) -> Result<Rea
         };
         let mut jpeg = Vec::new();
         JpegEncoder::new_with_quality(&mut jpeg, 92).encode_image(&crop)?;
-        let text = crate::ocr::read(&jpeg, command)?;
+        let text = crate::ocr::read(&jpeg, ocr_reader)?;
         if interface(&text) || crate::quest::is_offer_screen(&text) {
             return Ok(Reading::default());
         }
@@ -306,7 +306,7 @@ impl Tracker {
         let screen = ScreenText {
             words,
             is_cursor: &|second| maps.is_cursor(second),
-            read_full: &|frame| crate::ocr::read(&frame.jpeg, analyzer.ocr_command),
+            read_full: &|frame| crate::ocr::read(&frame.jpeg, analyzer.ocr_reader),
         };
         self.observe_with(
             from,
@@ -314,7 +314,7 @@ impl Tracker {
             screen,
             analyzer.dir,
             complete,
-            |frame, panel| panel_read(frame, panel, analyzer.ocr_command),
+            |frame, panel| panel_read(frame, panel, analyzer.ocr_reader),
         )
     }
 

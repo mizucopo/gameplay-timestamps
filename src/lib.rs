@@ -1,5 +1,6 @@
 mod analyze;
 mod appearance;
+pub mod audio;
 mod battle;
 mod captions;
 mod chapter_opening;
@@ -18,7 +19,6 @@ mod meetings;
 mod model;
 mod notice;
 mod objective;
-mod observations;
 mod ocr;
 mod onset;
 mod opponent;
@@ -34,69 +34,36 @@ mod story;
 mod video_tool;
 mod visit;
 
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use std::{env, fs};
 
 use anyhow::{Context, Result, ensure};
 use media::VideoTools;
-use review::game::ModelOverrides;
+use review::{SearchSettings, game::ModelOverrides};
 
 const DEFAULT_VLM_BASE: &str = "http://127.0.0.1:8000/v1";
-const VLM_BASE_ENV: &str = "GAMEPLAY_VLM_BASE";
-const VLM_MODEL_ENV: &str = "GAMEPLAY_VLM_MODEL";
-const VLM_KEY_ENV: &str = "GAMEPLAY_VLM_API_KEY";
 const SCAN_STEP: u32 = 1;
 
-struct AnalysisSettings {
-    api_base: String,
-    model: Option<String>,
-    api_key: Option<String>,
+struct AnalysisSettings<'a> {
+    model: ModelOverrides,
     video_tools: VideoTools,
     dictionary_cache: PathBuf,
-    search_online: bool,
-    transcriber: Option<PathBuf>,
+    search: SearchSettings,
     use_ocr: bool,
-    ocr_command: Option<PathBuf>,
-    inference_cache: Option<PathBuf>,
+    ocr_reader: ocr::Reader<'a>,
 }
 
-impl AnalysisSettings {
-    fn resolve(tools: &VideoTools, overrides: &ModelOverrides) -> Result<Self> {
-        let path = |name: &str| match env::var_os(name) {
-            Some(value) if value.is_empty() => {
-                anyhow::bail!("環境変数 {name} にパスを指定してください")
-            }
-            value => Ok(value.map(PathBuf::from)),
-        };
-        let text = |name: &str| match env::var(name) {
-            Ok(value) => Ok(Some(value)),
-            Err(env::VarError::NotPresent) => Ok(None),
-            Err(env::VarError::NotUnicode(_)) => {
-                anyhow::bail!("環境変数 {name} をテキストとして読み取れません")
-            }
-        };
-        Ok(Self {
-            api_base: match &overrides.api_base {
-                Some(base) => base.clone(),
-                None => text(VLM_BASE_ENV)?.unwrap_or_else(|| DEFAULT_VLM_BASE.into()),
-            },
-            model: match &overrides.model {
-                Some(model) => Some(model.clone()),
-                None => text(VLM_MODEL_ENV)?,
-            },
-            api_key: overrides
-                .api_key
-                .clone()
-                .or_else(|| env::var(VLM_KEY_ENV).ok()),
+impl AnalysisSettings<'_> {
+    fn resolve(tools: &VideoTools, model: &ModelOverrides, search: &SearchSettings) -> Self {
+        Self {
+            model: model.clone(),
             video_tools: tools.clone(),
-            dictionary_cache: path("GAMEPLAY_DICTIONARIES")?.unwrap_or_else(default_cache),
-            search_online: true,
-            transcriber: path("GAMEPLAY_TRANSCRIBER")?,
+            dictionary_cache: default_cache(),
+            search: search.clone(),
             use_ocr: true,
-            ocr_command: path("GAMEPLAY_OCR_COMMAND")?,
-            inference_cache: path("GAMEPLAY_INFERENCE_CACHE")?,
-        })
+            ocr_reader: None,
+        }
     }
 }
 
@@ -118,7 +85,13 @@ fn default_cache() -> PathBuf {
     root.join("gameplay-timestamps").join("dictionaries")
 }
 
-fn generate(game: &str, video: &Path, output: &Path, settings: AnalysisSettings) -> Result<()> {
+fn generate(
+    game: &str,
+    video: &Path,
+    output: &Path,
+    settings: AnalysisSettings<'_>,
+    scan: impl FnOnce(&analyze::Analyzer<'_>, media::VideoSource<'_>) -> Result<analyze::Scan>,
+) -> Result<()> {
     ensure!(!game.trim().is_empty(), "ゲームタイトルが空です");
     let video = video.canonicalize().context("動画ファイルを開けません")?;
     ensure!(video.is_file(), "動画ファイルを指定してください");
@@ -136,47 +109,25 @@ fn generate(game: &str, video: &Path, output: &Path, settings: AnalysisSettings)
     let work = tempfile::Builder::new()
         .prefix(".gameplay-timestamps-")
         .tempdir_in(parent)?;
-    // Repeated native frames and prompts can occur in several passes of the
-    // same recording. Keep those answers for this run even without a shared cache.
-    let temporary_responses = settings
-        .inference_cache
-        .is_none()
-        .then(tempfile::tempdir)
-        .transpose()?;
-    let response_cache = settings
-        .inference_cache
-        .as_deref()
-        .or_else(|| temporary_responses.as_ref().map(|dir| dir.path()));
-    let model = model::Model::connect_configured(
-        &settings.api_base,
-        settings.model,
-        settings.api_key,
-        response_cache,
-        Duration::from_secs(600),
-    )?;
+    // Identical frames and prompts can recur within a recording. Never share
+    // responses between analyses, even for the same recording and model name.
+    let responses = tempfile::tempdir()?;
+    let model = settings
+        .model
+        .connect(Some(responses.path()), Duration::from_secs(600))?;
     // The desktop editor accepts one game title, without a separate edition field.
     let edition = "";
-    let dictionary = dictionary::load(
-        game,
-        edition,
-        &settings.dictionary_cache,
-        settings.search_online,
-    );
-    let subtitles = media::cues(video, true, settings.transcriber.as_deref());
+    let dictionary = dictionary::load(game, edition, &settings.dictionary_cache, &settings.search);
+    let subtitles = media::cues(video);
     let analyzer = analyze::Analyzer {
         game,
         edition,
         model: &model,
         dir: work.path(),
         use_ocr: settings.use_ocr,
-        ocr_command: settings.ocr_command.as_deref(),
+        ocr_reader: settings.ocr_reader,
     };
-    let mut scan = observations::read_or_scan(
-        &analyzer,
-        video,
-        SCAN_STEP,
-        settings.inference_cache.as_deref(),
-    )?;
+    let mut scan = scan(&analyzer, video)?;
     let mut drops = item::Drops::default();
     let mut visits = visit::Tracker::default();
     let mut story = story::Tracker::default();
