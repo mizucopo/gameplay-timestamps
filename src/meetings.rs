@@ -249,7 +249,7 @@ pub(crate) fn qualify(
                 .saturating_sub(1),
         );
         for (second, frame) in speech::frames::sample(video, (begin..=end).collect())? {
-            let Ok(text) = ocr::read(&frame.jpeg, a.ocr_command) else {
+            let Ok(text) = ocr::read(&frame.jpeg, a.ocr_reader) else {
                 break;
             };
             if let Some(words) = subtitle(text.lines(), name) {

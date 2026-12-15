@@ -176,8 +176,8 @@ fn read(
     let Some(mask) = paper(rgb) else {
         return Ok(None);
     };
-    let tally = gain(&ocr::read(&frame.jpeg, a.ocr_command)?);
-    let tally = if tally.is_none() && a.ocr_command.is_none() {
+    let tally = gain(&ocr::read(&frame.jpeg, a.ocr_reader)?);
+    let tally = if tally.is_none() && a.ocr_reader.is_none() {
         corner_gain(rgb)?
     } else {
         tally
@@ -187,10 +187,10 @@ fn read(
     };
     let local = super::recognize(
         &DynamicImage::ImageRgb8(DynamicImage::ImageLuma8(mask.clone()).into_rgb8()),
-        a.ocr_command,
+        a.ocr_reader,
     )?;
     let local = local.split_whitespace().collect::<String>();
-    let name = resolve_name(&local, words, a.ocr_command.is_none(), || {
+    let name = resolve_name(&local, words, a.ocr_reader.is_none(), || {
         let (w, h) = rgb.dimensions();
         let picture = img.crop_imm(
             w * 678 / 1000,
@@ -206,7 +206,7 @@ fn read(
     };
     // The small stylized digits can disagree across Tesseract reads. Only
     // their positive sign is evidence for a pickup.
-    let tally = if a.ocr_command.is_none() { "+" } else { &tally };
+    let tally = if a.ocr_reader.is_none() { "+" } else { &tally };
     let text = format!("{name}\n{tally}");
     Ok(Some((name, text)))
 }
@@ -239,10 +239,10 @@ pub(super) fn confirm(
     )
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
-    use std::{fs, os::unix::fs::PermissionsExt, process::Command};
+    use std::{fs, process::Command};
 
     #[test]
     fn disputed_crop_requires_agreement_from_the_unprompted_reread() {
@@ -294,22 +294,16 @@ mod tests {
                 .status()?
                 .success()
         );
-        let adapter = tmp.path().join("read-feed");
-        // The two mock names have different widths. The full screen supplies
-        // the gain, and the cropped name supplies its own reading.
-        fs::write(
-            &adapter,
-            r#"#!/usr/bin/env python3
-import json, subprocess, sys
-data=subprocess.check_output(["ffprobe","-v","error","-show_entries","stream=width","-of","json","pipe:0"],
-                             input=sys.stdin.buffer.read())
-width=json.loads(data)["streams"][0]["width"]
-if 90 <= width < 300:
-    sys.exit(1)
-print("+8" if width >= 300 else ("白い石" if width < 65 else "蒼い石"))
-"#,
-        )?;
-        fs::set_permissions(&adapter, fs::Permissions::from_mode(0o755))?;
+        // Distinguish the full screen from the two differently sized mock names.
+        let adapter = |jpeg: &[u8]| -> Result<String> {
+            Ok(match image::load_from_memory(jpeg)?.width() {
+                0..65 => "白い石",
+                65..90 => "蒼い石",
+                90..300 => anyhow::bail!("unreadable crop"),
+                _ => "+8",
+            }
+            .into())
+        };
         fs::create_dir(tmp.path().join("frames"))?;
         let model = crate::model::Model::connect("http://localhost", Some("unused".into()), None)?;
         let analyzer = Analyzer {
@@ -317,7 +311,7 @@ print("+8" if width >= 300 else ("白い石" if width < 65 else "蒼い石"))
             edition: "",
             dir: tmp.path(),
             use_ocr: true,
-            ocr_command: Some(&adapter),
+            ocr_reader: Some(&adapter),
             model: &model,
         };
         let mut drops = crate::item::Drops::default();

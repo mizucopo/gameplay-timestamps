@@ -1,5 +1,5 @@
 //! A load confirmation identifies the chosen save slot immediately before play returns.
-use std::{collections::BTreeMap, path::Path};
+use std::collections::BTreeMap;
 
 use anyhow::Result;
 
@@ -100,12 +100,12 @@ fn before_fade(frames: &BTreeMap<u64, Frame>, resume: u64) -> Result<Option<&Fra
 fn confirmation(
     frames: &BTreeMap<u64, Frame>,
     resume: u64,
-    command: Option<&Path>,
+    ocr_reader: crate::ocr::Reader<'_>,
 ) -> Result<Option<(u64, String, String)>> {
     let Some(last) = before_fade(frames, resume)? else {
         return Ok(None);
     };
-    let text = ocr::read(&last.jpeg, command)?;
+    let text = ocr::read(&last.jpeg, ocr_reader)?;
     let Some(number) = chapter_on_save(&text) else {
         return Ok(None);
     };
@@ -117,7 +117,7 @@ fn confirmation(
     let enhanced = image::load_from_memory_with_format(&last.jpeg, image::ImageFormat::Jpeg)?
         .grayscale()
         .adjust_contrast(90.0);
-    let text = recognize(&enhanced, command)?;
+    let text = recognize(&enhanced, ocr_reader)?;
     if load_decision(&text) == Some(true) && chapter_on_save(&text).as_ref() == Some(&number) {
         return Ok(Some((last.second, number, text)));
     }
@@ -149,7 +149,7 @@ pub(super) fn refine(
         }
         let frames = sample(video, (menu..event.start).collect())?;
         let (confirmed, number, text) =
-            match confirmation(&frames, event.start, analyzer.ocr_command) {
+            match confirmation(&frames, event.start, analyzer.ocr_reader) {
                 Ok(Some(confirmed)) => confirmed,
                 Ok(None) => continue,
                 Err(error) => {

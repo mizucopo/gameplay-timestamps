@@ -69,7 +69,7 @@
               type="text"
               autocomplete="off"
               spellcheck="false"
-              placeholder="未指定（環境変数または自動検出）"
+              placeholder="未指定（自動検出）"
               aria-describedby="analysis-model-error"
             />
             <p id="analysis-model-error" class="settings-error" role="alert" hidden></p>
@@ -119,6 +119,74 @@
           </div>
         </fieldset>
         <fieldset class="settings-section" disabled>
+          <legend>作品別辞書のオンライン検索</legend>
+          <p class="settings-hint" id="search-hint">
+            解析時にゲーム名と検索語を送ります。設定した中で上から最初の検索先だけを使います。すべて解除しても保存済みの辞書は使えます。
+          </p>
+          <div class="settings-field">
+            <label for="brave-key">Brave Search API キー</label>
+            <div class="settings-key">
+              <input
+                id="brave-key"
+                type="password"
+                autocomplete="off"
+                aria-describedby="search-hint brave-key-error"
+              />
+              <button
+                id="clear-brave-key"
+                class="settings-clear"
+                type="button"
+                aria-label="Brave Search API キーの設定を解除"
+              >
+                解除
+              </button>
+            </div>
+            <p id="brave-key-error" class="settings-error" role="alert" hidden></p>
+          </div>
+          <div class="settings-field">
+            <label for="tavily-key">Tavily API キー</label>
+            <div class="settings-key">
+              <input
+                id="tavily-key"
+                type="password"
+                autocomplete="off"
+                aria-describedby="search-hint tavily-key-error"
+              />
+              <button
+                id="clear-tavily-key"
+                class="settings-clear"
+                type="button"
+                aria-label="Tavily API キーの設定を解除"
+              >
+                解除
+              </button>
+            </div>
+            <p id="tavily-key-error" class="settings-error" role="alert" hidden></p>
+          </div>
+          <div class="settings-field">
+            <label for="search-command">独自検索コマンド</label>
+            <div class="settings-file search-command-file">
+              <input
+                id="search-command"
+                type="text"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="実行ファイルの絶対パス"
+                aria-describedby="search-hint search-command-error"
+              />
+              <button id="browse-search-command" type="button">参照…</button>
+              <button
+                id="clear-search-command"
+                type="button"
+                aria-label="独自検索コマンドの設定を解除"
+              >
+                解除
+              </button>
+            </div>
+            <p id="search-command-error" class="settings-error" role="alert" hidden></p>
+          </div>
+        </fieldset>
+        <fieldset class="settings-section" disabled>
           <legend>動画ごとの作業内容</legend>
           <p id="autosave-hint" class="settings-hint">
             マーカーと確認状況、ゲーム名、再生位置を自動保存します。<br />
@@ -136,7 +204,7 @@
         </fieldset>
       </div>
       <p class="settings-hint">
-        変更は自動保存されます。未設定の項目には環境変数や既定値が使われます。
+        変更は自動保存されます。API キーは OS の資格情報ストアに保存されます。
       </p>
       <p id="settings-status" class="settings-error" role="alert" hidden></p>
     </main>

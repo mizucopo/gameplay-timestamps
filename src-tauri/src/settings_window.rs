@@ -152,7 +152,8 @@ pub async fn choose_tool(window: WebviewWindow, field: SettingField) -> Response
         let name = match field {
             SettingField::FfmpegPath => "FFmpeg",
             SettingField::FfprobePath => "ffprobe",
-            _ => anyhow::bail!("動画ツールの項目を指定してください"),
+            SettingField::SearchCommand => "独自検索コマンド",
+            _ => anyhow::bail!("実行ファイルの項目を指定してください"),
         };
         let dialog = window
             .dialog()

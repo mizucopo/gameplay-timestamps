@@ -339,7 +339,7 @@ fn verify(
             fill_pictures(video, &mut pictures, seconds.iter().copied())?;
             for sec in seconds {
                 if let Some(frame) = pictures.get(&sec) {
-                    crate::analyze::read_screen(&mut words, &mut use_ocr, frame, a.ocr_command);
+                    crate::analyze::read_screen(&mut words, &mut use_ocr, frame, a.ocr_reader);
                 }
             }
         }
@@ -433,7 +433,7 @@ mod tests {
             model: &model,
             dir: tmp.path(),
             use_ocr: false,
-            ocr_command: None,
+            ocr_reader: None,
         };
         let cues: Vec<_> = (0..30 * 3600)
             .step_by(10)
@@ -484,7 +484,7 @@ mod tests {
             model: &model,
             dir: tmp.path(),
             use_ocr: false,
-            ocr_command: None,
+            ocr_reader: None,
         };
         let mut silent = base();
         inspect(

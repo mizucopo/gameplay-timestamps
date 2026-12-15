@@ -11,6 +11,18 @@ pub const WINDOWS_GEMINI_ACCOUNT: &str = "gemini-api-key";
 pub enum Field {
     Analysis,
     Gemini,
+    Brave,
+    Tavily,
+}
+impl Field {
+    pub(crate) fn account(self) -> &'static str {
+        match self {
+            Self::Analysis => WINDOWS_ANALYSIS_ACCOUNT,
+            Self::Gemini => WINDOWS_GEMINI_ACCOUNT,
+            Self::Brave => "brave-search-api-key",
+            Self::Tavily => "tavily-api-key",
+        }
+    }
 }
 #[derive(Clone, Copy)]
 pub enum Layout {
@@ -22,39 +34,61 @@ pub enum Layout {
 struct Credentials {
     analysis: Option<String>,
     gemini: Option<String>,
+    brave: Option<String>,
+    tavily: Option<String>,
 }
 impl Credentials {
     fn field(&self, field: Field) -> &Option<String> {
         match field {
             Field::Analysis => &self.analysis,
             Field::Gemini => &self.gemini,
+            Field::Brave => &self.brave,
+            Field::Tavily => &self.tavily,
         }
     }
     fn field_mut(&mut self, field: Field) -> &mut Option<String> {
         match field {
             Field::Analysis => &mut self.analysis,
             Field::Gemini => &mut self.gemini,
+            Field::Brave => &mut self.brave,
+            Field::Tavily => &mut self.tavily,
         }
     }
     fn is_empty(&self) -> bool {
-        self.analysis.is_none() && self.gemini.is_none()
+        self == &Self::default()
     }
 }
 
-// Length-prefixed UTF-8 avoids escaping overhead and preserves both key values.
+// Keep the deployed two-field format whenever no search keys are stored,
+// including after the user clears the last one.
 fn encode(values: &Credentials) -> String {
-    fn length(value: &Option<String>) -> String {
-        value
-            .as_ref()
-            .map_or_else(|| "-".into(), |value| value.len().to_string())
+    let (version, fields): (_, &[_]) = if values.brave.is_none() && values.tavily.is_none() {
+        ("1", &[&values.analysis, &values.gemini])
+    } else {
+        (
+            "2",
+            &[
+                &values.analysis,
+                &values.gemini,
+                &values.brave,
+                &values.tavily,
+            ],
+        )
+    };
+    let mut result = version.to_owned();
+    for field in fields {
+        result.push(':');
+        result.push_str(
+            &field
+                .as_ref()
+                .map_or_else(|| "-".into(), |value| value.len().to_string()),
+        );
     }
-    format!(
-        "1:{}:{}:{}{}",
-        length(&values.analysis),
-        length(&values.gemini),
-        values.analysis.as_deref().unwrap_or(""),
-        values.gemini.as_deref().unwrap_or("")
-    )
+    result.push(':');
+    for field in fields {
+        result.push_str(field.as_deref().unwrap_or_default());
+    }
+    result
 }
 fn decode(value: &str) -> keyring::Result<Credentials> {
     fn invalid() -> keyring::Error {
@@ -67,22 +101,35 @@ fn decode(value: &str) -> keyring::Result<Credentials> {
             value.parse().map(Some).map_err(|_| invalid())
         }
     }
-    let mut pieces = value.splitn(4, ':');
-    if pieces.next() != Some("1") {
+    let (version, mut data) = value.split_once(':').ok_or_else(invalid)?;
+    let count = match version {
+        "1" => 2,
+        "2" => 4,
+        _ => return Err(invalid()),
+    };
+    let mut lengths = [None; 4];
+    for size in &mut lengths[..count] {
+        let (prefix, remaining) = data.split_once(':').ok_or_else(invalid)?;
+        *size = length(prefix)?;
+        data = remaining;
+    }
+    let mut fields = [const { None }; 4];
+    for (field, size) in fields.iter_mut().zip(lengths) {
+        if let Some(size) = size {
+            let (value, remaining) = data.split_at_checked(size).ok_or_else(invalid)?;
+            *field = Some(value.to_owned());
+            data = remaining;
+        }
+    }
+    if !data.is_empty() {
         return Err(invalid());
     }
-    let a = length(pieces.next().ok_or_else(invalid)?)?;
-    let b = length(pieces.next().ok_or_else(invalid)?)?;
-    let data = pieces.next().ok_or_else(invalid)?;
-    let a_len = a.unwrap_or(0);
-    if a_len.checked_add(b.unwrap_or(0)) != Some(data.len()) {
-        return Err(invalid());
-    }
-    let first = data.get(..a_len).ok_or_else(invalid)?;
-    let second = data.get(a_len..).ok_or_else(invalid)?;
+    let [analysis, gemini, brave, tavily] = fields;
     Ok(Credentials {
-        analysis: a.map(|_| first.to_owned()),
-        gemini: b.map(|_| second.to_owned()),
+        analysis,
+        gemini,
+        brave,
+        tavily,
     })
 }
 
@@ -184,6 +231,10 @@ impl<B: Backend> Store<B> {
         Ok(())
     }
 
+    pub(crate) fn configured_path(&self) -> PathBuf {
+        configured_path(&self.lock_path)
+    }
+
     fn mark_configured(&self) -> keyring::Result<bool> {
         let path = configured_path(&self.lock_path);
         let failure =
@@ -215,10 +266,22 @@ impl<B: Backend> Store<B> {
         }
     }
     pub fn get(&self, field: Field) -> keyring::Result<Option<String>> {
-        let _lock = self.lock()?;
-        match self.layout {
-            Layout::Grouped => Ok(self.read_group()?.field(field).clone()),
-            Layout::Windows => self.backend.read(windows_account(field)),
+        self.reader()(field)
+    }
+    // A settings view or operation can request multiple fields. Read a grouped
+    // OS item once, and never retain the snapshot beyond that operation.
+    pub(crate) fn reader(&self) -> impl FnMut(Field) -> keyring::Result<Option<String>> {
+        let mut group = None;
+        move |field| {
+            if matches!(self.layout, Layout::Windows) {
+                let _lock = self.lock()?;
+                return self.backend.read(field.account());
+            }
+            if group.is_none() {
+                let _lock = self.lock()?;
+                group = Some(self.read_group()?);
+            }
+            Ok(group.as_ref().and_then(|keys| keys.field(field).clone()))
         }
     }
     pub fn set(&self, field: Field, value: Option<&str>) -> keyring::Result<()> {
@@ -234,8 +297,8 @@ impl<B: Backend> Store<B> {
                 } else {
                     let created = self.mark_configured()?;
                     let result = self.backend.write(ACCOUNT, &encode(&current));
-                    // An interrupted write might have succeeded. Only restore
-                    // environment fallback after confirming the item is absent.
+                    // An interrupted write might have succeeded. Clear the
+                    // marker only after confirming the item is absent.
                     if result.is_err()
                         && created
                         && was_empty
@@ -247,8 +310,8 @@ impl<B: Backend> Store<B> {
                 }
             }
             Layout::Windows => match value {
-                Some(value) => self.backend.write(windows_account(field), value),
-                None => self.delete_verified(windows_account(field)),
+                Some(value) => self.backend.write(field.account(), value),
+                None => self.delete_verified(field.account()),
             },
         }
     }
@@ -258,12 +321,6 @@ pub fn configured_path(lock: &std::path::Path) -> PathBuf {
     let mut path = lock.as_os_str().to_os_string();
     path.push(".configured");
     PathBuf::from(path)
-}
-fn windows_account(field: Field) -> &'static str {
-    match field {
-        Field::Analysis => WINDOWS_ANALYSIS_ACCOUNT,
-        Field::Gemini => WINDOWS_GEMINI_ACCOUNT,
-    }
 }
 /// Resolve independently of XDG_CONFIG_HOME and other per-process configuration.
 pub fn lock_path(service: &str) -> keyring::Result<PathBuf> {

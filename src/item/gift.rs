@@ -108,13 +108,13 @@ fn receipt(
         (w * 51 / 100).max(1),
         (h * 8 / 100).max(1),
     );
-    let text = super::recognize(&line, a.ocr_command)?
+    let text = super::recognize(&line, a.ocr_reader)?
         .split_whitespace()
         .collect::<String>();
     let Some(name) = received(&text) else {
         return Ok(None);
     };
-    if a.ocr_command.is_some() {
+    if a.ocr_reader.is_some() {
         return Ok(Some((name, text)));
     }
     // Tesseract can carry the same dakuten error across otherwise legible

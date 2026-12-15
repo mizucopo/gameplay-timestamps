@@ -50,7 +50,7 @@ impl VideoTools {
     }
 
     pub fn reference_frames(&self, path: &Path, positions: &[f64]) -> Result<Vec<ReferenceFrame>> {
-        let cues = media::cues(self.source(path), false, None);
+        let cues = media::cues(self.source(path));
         let mut frames: Vec<ReferenceFrame> = Vec::new();
         for position in positions {
             let output = self.ffmpeg()

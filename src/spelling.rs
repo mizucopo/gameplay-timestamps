@@ -6,7 +6,6 @@ mod scene;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::Path,
     sync::LazyLock,
 };
 
@@ -141,7 +140,7 @@ fn read_panel(
     image: &DynamicImage,
     rect: [u32; 4],
     zoom: u32,
-    command: Option<&Path>,
+    ocr_reader: crate::ocr::Reader<'_>,
 ) -> Result<String> {
     let (w, h) = (image.width(), image.height());
     let [left, top, right, bottom] = rect;
@@ -152,7 +151,7 @@ fn read_panel(
     let crop = crop.resize_exact(width * zoom, height * zoom, FilterType::CatmullRom);
     let mut buf = Vec::new();
     JpegEncoder::new_with_quality(&mut buf, 92).encode_image(&crop)?;
-    ocr::read(&buf, command)
+    ocr::read(&buf, ocr_reader)
 }
 
 #[derive(Default)]
@@ -189,10 +188,14 @@ fn light_panels(image: &DynamicImage) -> bool {
     })
 }
 
-fn read_card(image: &DynamicImage, command: Option<&Path>, need_date: bool) -> Result<Reading> {
+fn read_card(
+    image: &DynamicImage,
+    ocr_reader: crate::ocr::Reader<'_>,
+    need_date: bool,
+) -> Result<Reading> {
     let mut out = Reading::default();
     for (bounds, zoom) in [([100, 780, 800, 940], 2), ([220, 825, 630, 926], 1)] {
-        let text = read_panel(image, bounds, zoom, command)?;
+        let text = read_panel(image, bounds, zoom, ocr_reader)?;
         out.dates.extend(text.lines().filter_map(date));
         if !out.dates.is_empty() {
             break;
@@ -207,7 +210,7 @@ fn read_card(image: &DynamicImage, command: Option<&Path>, need_date: bool) -> R
         ([280, 74, 680, 150], 3),
         ([0, 0, 1000, 220], 1),
     ] {
-        let text = read_panel(image, bounds, zoom, command)?;
+        let text = read_panel(image, bounds, zoom, ocr_reader)?;
         out.places.extend(
             text.lines()
                 .map(str::trim)
@@ -491,9 +494,9 @@ fn verify_card(
     for (&second, frame) in &frames {
         let image = image::load_from_memory_with_format(&frame.jpeg, ImageFormat::Jpeg)?;
         let reading = if light_panels(&image) {
-            read_card(&image, a.ocr_command, !matches!(claim, Claim::Place(_)))
+            read_card(&image, a.ocr_reader, !matches!(claim, Claim::Place(_)))
         } else if second <= e.seen && matches!(claim, Claim::Sign | Claim::Place(_)) {
-            ocr::read(&frame.jpeg, a.ocr_command).map(|preceding| Reading {
+            ocr::read(&frame.jpeg, a.ocr_reader).map(|preceding| Reading {
                 preceding,
                 ..Reading::default()
             })
@@ -584,7 +587,7 @@ pub(crate) fn refine(
             dialogue::verify(event, a, video, previous, next)?;
         }
         if verified.contains(&true) {
-            repeated::consolidate(events, &verified, video, a.ocr_command)?;
+            repeated::consolidate(events, &verified, video, a.ocr_reader)?;
         } else {
             events.sort_by_key(|e| e.start);
         }
@@ -790,8 +793,8 @@ mod tests {
             dir.path().join("local.json"),
             r#"[{"game":"作品A","edition":"","entries":[{"name":"紅木公園","url":"https://example.org/park"}]}]"#,
         )?;
-        let known = crate::dictionary::load("作品A", "", dir.path(), false);
-        let other = crate::dictionary::load("作品B", "", dir.path(), false);
+        let known = crate::dictionary::load("作品A", "", dir.path(), &Default::default());
+        let other = crate::dictionary::load("作品B", "", dir.path(), &Default::default());
         let claim = Claim::Place("紅市公園");
         let mut reads = BTreeMap::from([
             (20, reading(&["紅木公園", "紅末公園"], None, "")),

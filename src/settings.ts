@@ -12,10 +12,14 @@ const ids = {
   analysisModel: "analysis-model",
   analysisKey: "analysis-key",
   geminiKey: "gemini-key",
+  braveKey: "brave-key",
+  tavilyKey: "tavily-key",
+  searchCommand: "search-command",
 } as const;
 
 type Field = keyof typeof ids;
-type Tool = "ffmpegPath" | "ffprobePath";
+type Tool = "ffmpegPath" | "ffprobePath" | "searchCommand";
+const keyFields = ["analysisKey", "geminiKey", "braveKey", "tavilyKey"] as const;
 
 interface SettingsView {
   ffmpegPath: string | null;
@@ -24,6 +28,9 @@ interface SettingsView {
   analysisModel: string | null;
   analysisKeySet: boolean;
   geminiKeySet: boolean;
+  braveKeySet: boolean;
+  tavilyKeySet: boolean;
+  searchCommand: string | null;
   errors: Partial<Record<Field, string>>;
 }
 
@@ -69,14 +76,14 @@ function showStatus(message: string): void {
   status.hidden = !message;
 }
 
-function setKeyPlaceholder(field: "analysisKey" | "geminiKey", configured: boolean): void {
+function setKeyPlaceholder(field: Field, configured: boolean): void {
   input(field).placeholder = configured ? "••••••••" : "未設定";
 }
 
 const saves = new SettingsSaves<Field>(async (field, value) => {
   try {
     await invoke("update_setting", { field, value });
-    if (field === "analysisKey" || field === "geminiKey") {
+    if (keyFields.some((key) => key === field)) {
       setKeyPlaceholder(field, Boolean(value.trim()));
     }
   } catch (error) {
@@ -201,8 +208,10 @@ async function initialize(): Promise<void> {
   input("ffprobePath").value = settings.ffprobePath ?? "";
   input("analysisBase").value = settings.analysisBase ?? "";
   input("analysisModel").value = settings.analysisModel ?? "";
-  setKeyPlaceholder("analysisKey", settings.analysisKeySet);
-  setKeyPlaceholder("geminiKey", settings.geminiKeySet);
+  input("searchCommand").value = settings.searchCommand ?? "";
+  for (const field of keyFields) {
+    setKeyPlaceholder(field, settings[`${field}Set`]);
+  }
   for (const [field, message] of Object.entries(settings.errors)) {
     fieldError(field as Field, message);
   }
@@ -229,11 +238,12 @@ element("browse-ffprobe", HTMLButtonElement).addEventListener(
   "click",
   () => void browse("ffprobePath"),
 );
-for (const [id, field] of [
-  ["clear-analysis-key", "analysisKey"],
-  ["clear-gemini-key", "geminiKey"],
-] as const) {
-  element(id, HTMLButtonElement).addEventListener("click", () => {
+element("browse-search-command", HTMLButtonElement).addEventListener(
+  "click",
+  () => void browse("searchCommand"),
+);
+for (const field of [...keyFields, "searchCommand"] as const) {
+  element(`clear-${ids[field]}`, HTMLButtonElement).addEventListener("click", () => {
     input(field).value = "";
     edit(field);
   });

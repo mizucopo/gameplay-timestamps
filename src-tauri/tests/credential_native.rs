@@ -10,12 +10,15 @@ use uuid::Uuid;
 const CHILD_ID: &str = "GAMEPLAY_CREDENTIAL_TEST_ID";
 const STEP: &str = "GAMEPLAY_CREDENTIAL_TEST_STEP";
 const LEGACY: &str = "fixture-old";
+type Keys<'a> = [Option<&'a str>; 4];
 
 struct Fixtures {
     id: Uuid,
     grouped: Entry,
     analysis: Entry,
     gemini: Entry,
+    brave: Entry,
+    tavily: Entry,
 }
 
 fn service(id: Uuid) -> String {
@@ -30,14 +33,26 @@ impl Fixtures {
     fn new() -> Self {
         let id = Uuid::new_v4();
         // Keep the deployed IDs independent of the implementation under test.
-        let [grouped, analysis, gemini] = ["api-credentials", "analysis-api-key", "gemini-api-key"]
-            .map(|account| Entry::new(&service(id), account).unwrap());
-        assert!(absent(&grouped) && absent(&analysis) && absent(&gemini));
+        let [grouped, analysis, gemini, brave, tavily] = [
+            "api-credentials",
+            "analysis-api-key",
+            "gemini-api-key",
+            "brave-search-api-key",
+            "tavily-api-key",
+        ]
+        .map(|account| Entry::new(&service(id), account).unwrap());
+        assert!(
+            [&grouped, &analysis, &gemini, &brave, &tavily]
+                .into_iter()
+                .all(absent)
+        );
         let fixtures = Self {
             id,
             grouped,
             analysis,
             gemini,
+            brave,
+            tavily,
         };
         if !cfg!(windows) {
             fixtures.analysis.set_password(LEGACY).unwrap();
@@ -46,10 +61,13 @@ impl Fixtures {
         fixtures
     }
 
-    fn check_entries(&self, analysis: Option<&str>, gemini: Option<&str>) {
+    fn check_entries(&self, keys: Keys<'_>) {
         if cfg!(windows) {
             assert!(absent(&self.grouped));
-            for (entry, expected) in [(&self.analysis, analysis), (&self.gemini, gemini)] {
+            for (entry, expected) in [&self.analysis, &self.gemini, &self.brave, &self.tavily]
+                .into_iter()
+                .zip(keys)
+            {
                 match expected {
                     Some(value) => assert!(entry.get_password().unwrap() == value),
                     None => assert!(absent(entry)),
@@ -58,7 +76,7 @@ impl Fixtures {
         } else {
             // A Keychain generic password is unique per service/account. Secret
             // Service also rejects ambiguous reads, and we count its items below.
-            let present = analysis.is_some() || gemini.is_some();
+            let present = keys.iter().any(Option::is_some);
             if present {
                 assert!(!self.grouped.get_secret().unwrap().is_empty());
             } else {
@@ -66,6 +84,7 @@ impl Fixtures {
             }
             assert!(self.analysis.get_password().unwrap() == LEGACY);
             assert!(self.gemini.get_password().unwrap() == LEGACY);
+            assert!(absent(&self.brave) && absent(&self.tavily));
             #[cfg(target_os = "linux")]
             {
                 use secret_service::{EncryptionType, blocking::SecretService};
@@ -85,7 +104,13 @@ impl Fixtures {
 
 impl Drop for Fixtures {
     fn drop(&mut self) {
-        for entry in [&self.grouped, &self.analysis, &self.gemini] {
+        for entry in [
+            &self.grouped,
+            &self.analysis,
+            &self.gemini,
+            &self.brave,
+            &self.tavily,
+        ] {
             let _ = entry.delete_credential();
         }
         if let Ok(path) = lock_path(&service(self.id)) {
@@ -101,12 +126,19 @@ fn restart() -> Command {
     cmd
 }
 
-fn check_settings(settings: &Settings, analysis: Option<&str>, gemini: Option<&str>) {
+fn check_settings(settings: &Settings, [analysis, gemini, brave, tavily]: Keys<'_>) {
     let view = serde_json::to_value(settings.read().unwrap()).unwrap();
     assert_eq!(view["errors"], serde_json::json!({}));
     assert_eq!(view["analysisKeySet"], analysis.is_some());
     assert_eq!(view["geminiKeySet"], gemini.is_some());
-    assert!(settings.analysis().unwrap().1.api_key.as_deref() == analysis);
+    assert_eq!(view["braveKeySet"], brave.is_some());
+    assert_eq!(view["tavilyKeySet"], tavily.is_some());
+    assert!(settings.lookup().unwrap().api_key.as_deref() == analysis);
+    let (_, model, search) = settings.analysis().unwrap();
+    assert!(model.api_key.as_deref() == analysis);
+    assert!(search.brave_key.as_deref() == brave);
+    assert!(search.tavily_key.as_deref() == if brave.is_none() { tavily } else { None });
+    assert!(search.command.is_none());
     assert!(settings.thumbnail().unwrap().1.as_deref() == gemini);
 }
 
@@ -168,7 +200,7 @@ fn check_windows_limit(
         store.set(Field::Analysis, Some(&"x".repeat(1281))),
         Err(Error::TooLong(_, 2560))
     ));
-    fixtures.check_entries(Some(&limit), gemini);
+    fixtures.check_entries([Some(&limit), gemini, None, None]);
     settings
         .set(SettingField::AnalysisKey, Some(analysis.to_owned()))
         .unwrap();
@@ -197,14 +229,20 @@ fn native_credential_round_trip() {
     // The maximum valid keys together exceed a single Windows credential blob.
     let a = "a".repeat(1024);
     let b = "b".repeat(512);
+    let c = "c".repeat(1024);
+    let d = "d".repeat(1024);
+    let [analysis, gemini, brave, tavily] = [&a, &b, &c, &d].map(|key| Some(key.as_str()));
     let states = [
-        (None, None),
-        (Some(a.as_str()), None),
-        (Some(a.as_str()), Some(b.as_str())),
-        (Some("updated-a"), Some(b.as_str())),
-        (Some("updated-a"), Some("updated-b")),
-        (None, Some("updated-b")),
-        (None, None),
+        [None; 4],
+        [analysis, None, None, None],
+        [analysis, gemini, None, None],
+        [analysis, gemini, brave, None],
+        [analysis, gemini, brave, tavily],
+        [Some("updated-a"), gemini, Some("updated-c"), tavily],
+        [Some("updated-a"), Some("updated-b"), None, tavily],
+        [None, Some("updated-b"), None, Some("updated-d")],
+        [None, None, None, Some("updated-d")],
+        [None; 4],
     ];
     if let Ok(child) = env::var(CHILD_ID) {
         let id = Uuid::parse_str(&child).unwrap();
@@ -231,8 +269,7 @@ fn native_credential_round_trip() {
             );
             return;
         }
-        let (analysis, gemini) = states[step.parse::<usize>().unwrap()];
-        check_settings(&settings, analysis, gemini);
+        check_settings(&settings, states[step.parse::<usize>().unwrap()]);
         assert_eq!(
             settings.video_tools().unwrap().ffprobe,
             Some(env::current_exe().unwrap())
@@ -251,38 +288,46 @@ fn native_credential_round_trip() {
         .unwrap();
     let file = dir.path().join("settings.json");
     let original = fs::read(&file).unwrap();
-    let mut previous = (None, None);
-    for (index, (analysis, gemini)) in states.into_iter().enumerate() {
-        if analysis != previous.0 {
-            settings
-                .set(SettingField::AnalysisKey, analysis.map(str::to_owned))
-                .unwrap();
+    let mut previous = [None; 4];
+    for (index, keys) in states.into_iter().enumerate() {
+        for (field, (key, old)) in [
+            SettingField::AnalysisKey,
+            SettingField::GeminiKey,
+            SettingField::BraveKey,
+            SettingField::TavilyKey,
+        ]
+        .into_iter()
+        .zip(keys.into_iter().zip(previous))
+        {
+            if key != old {
+                settings.set(field, key.map(str::to_owned)).unwrap();
+            }
         }
-        if gemini != previous.1 {
-            settings
-                .set(SettingField::GeminiKey, gemini.map(str::to_owned))
-                .unwrap();
-        }
-        previous = (analysis, gemini);
-        fixtures.check_entries(analysis, gemini);
+        previous = keys;
+        fixtures.check_entries(keys);
         #[cfg(target_os = "linux")]
         // After the first save only the shared marker protects the other field.
         if index == 1 || index == 2 || index == states.len() - 1 {
-            check_missing_service(fixtures.id, dir.path(), analysis.is_some());
+            check_missing_service(fixtures.id, dir.path(), keys.iter().any(Option::is_some));
         }
         #[cfg(windows)]
         if index == 2 {
-            check_windows_limit(&fixtures, &settings, &a, gemini);
+            check_windows_limit(&fixtures, &settings, &a, keys[1]);
         }
-        // Give the new process only the test ID, phase and configuration directory.
+        // Previous environment-only settings must not reappear after a key is cleared.
         let status = restart()
             .env(CHILD_ID, fixtures.id.to_string())
             .env(STEP, index.to_string())
+            .env("GAMEPLAY_VLM_API_KEY", "obsolete")
+            .env("GEMINI_API_KEY", "obsolete")
+            .env("BRAVE_SEARCH_API_KEY", "obsolete")
+            .env("TAVILY_API_KEY", "obsolete")
+            .env("GAMEPLAY_SEARCH_COMMAND", "obsolete")
             .current_dir(dir.path())
             .status()
             .unwrap();
         assert!(status.success());
-        fixtures.check_entries(analysis, gemini);
+        fixtures.check_entries(keys);
         assert!(fs::read(&file).unwrap() == original);
     }
     assert!(!configured_path(&lock_path(&service(fixtures.id)).unwrap()).exists());

@@ -40,10 +40,9 @@ fn distinguishes_the_card_from_choices_tallies_and_a_name_in_other_evidence() {
     assert!(confirmed_label(&row).is_none());
 }
 
-#[cfg(unix)]
 #[test]
 fn missing_phases_get_their_own_source_images_and_later_showings() -> Result<()> {
-    use std::{fs, os::unix::fs::PermissionsExt, process::Command};
+    use std::{fs, process::Command};
 
     let dir = tempfile::tempdir()?;
     let video = dir.path().join("cards.mp4");
@@ -71,19 +70,23 @@ fn missing_phases_get_their_own_source_images_and_later_showings() -> Result<()>
             .status()?
             .success()
     );
-    let adapter = dir.path().join("screen-text");
-    fs::write(
-        &adapter,
-        r#"#!/usr/bin/env python3
-import subprocess, sys
-pixels = subprocess.check_output(["ffmpeg", "-v", "error", "-i", "pipe:0", "-vf", "scale=30:16", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"], input=sys.stdin.buffer.read())
-colors = {(r > 128, g > 128, b > 128) for r, g, b in zip(pixels[::3], pixels[1::3], pixels[2::3])}
-for color, text in [((1, 0, 0), "探索フェーズ\n開始"), ((0, 1, 0), "投票結果\n発表"), ((0, 1, 1), "投票フェーズ\n開始"), ((1, 1, 0), "▶ はい　いいえ"), ((0, 0, 1), "投票結果\n確定")]:
-    if color in colors:
-        print(text)
-"#,
-    )?;
-    fs::set_permissions(&adapter, fs::Permissions::from_mode(0o755))?;
+    let adapter = |jpeg: &[u8]| -> Result<String> {
+        let pixels = image::load_from_memory(jpeg)?
+            .resize_exact(30, 16, image::imageops::FilterType::Triangle)
+            .into_rgb8();
+        let colors: BTreeSet<_> = pixels.pixels().map(|p| p.0.map(|c| c > 128)).collect();
+        Ok([
+            ([true, false, false], "探索フェーズ\n開始"),
+            ([false, true, false], "投票結果\n発表"),
+            ([false, true, true], "投票フェーズ\n開始"),
+            ([true, true, false], "▶ はい　いいえ"),
+            ([false, false, true], "投票結果\n確定"),
+        ]
+        .into_iter()
+        .filter_map(|(color, text)| colors.contains(&color).then_some(text))
+        .collect::<Vec<_>>()
+        .join("\n"))
+    };
     fs::create_dir(dir.path().join("frames"))?;
     let model = crate::model::Model::connect("http://localhost", Some("unused".into()), None)?;
     let analyzer = Analyzer {
@@ -92,7 +95,7 @@ for color, text in [((1, 0, 0), "探索フェーズ\n開始"), ((0, 1, 0), "投�
         model: &model,
         dir: dir.path(),
         use_ocr: true,
-        ocr_command: Some(&adapter),
+        ocr_reader: Some(&adapter),
     };
     let mut candidates = Candidates::default();
     let step = 4;
@@ -146,14 +149,14 @@ for color, text in [((1, 0, 0), "探索フェーズ\n開始"), ((0, 1, 0), "投�
         );
     }
     let failed_ocr = Analyzer {
-        ocr_command: Some(Path::new("false")),
+        ocr_reader: Some(&|_| anyhow::bail!("OCR failure")),
         ..analyzer
     };
     // A failed contact sheet or a failed individual reread leaves the
     // recorded evidence available but cannot establish recording-wide coverage.
     let mut unreadable = Candidates::default();
-    unreadable.observe(0, &DynamicImage::new_rgb8(96, 54), failed_ocr.ocr_command);
-    unreadable.flush(failed_ocr.ocr_command);
+    unreadable.observe(0, &DynamicImage::new_rgb8(96, 54), failed_ocr.ocr_reader);
+    unreadable.flush(failed_ocr.ocr_reader);
     assert!(!supplement(
         &mut vec![],
         &failed_ocr,
