@@ -64,12 +64,23 @@ pub fn analyze_with_search(
     model: &game::ModelOverrides,
     search: &SearchSettings,
 ) -> Result<Vec<Detection>> {
-    analyze_with_settings(
-        game,
-        video,
-        output,
-        AnalysisSettings::resolve(tools, model, search),
-    )
+    Ok(analyze_with_frame_assist(game, video, output, tools, model, search, false)?.0)
+}
+
+/// Allow measured hardware decoding for the two sequential analysis passes.
+/// The returned message describes the route actually used for this recording.
+pub fn analyze_with_frame_assist(
+    game: &str,
+    video: &Path,
+    output: &Path,
+    tools: &video::VideoTools,
+    model: &game::ModelOverrides,
+    search: &SearchSettings,
+    gpu_assist: bool,
+) -> Result<(Vec<Detection>, String)> {
+    let mut settings = AnalysisSettings::resolve(tools, model, search);
+    settings.gpu_assist = gpu_assist;
+    analyze_with_settings(game, video, output, settings)
 }
 
 fn analyze_with_settings(
@@ -77,14 +88,15 @@ fn analyze_with_settings(
     video: &Path,
     output: &Path,
     settings: AnalysisSettings,
-) -> Result<Vec<Detection>> {
-    generate(game, video, output, settings, |analyzer, video| {
+) -> Result<(Vec<Detection>, String)> {
+    let extraction = generate(game, video, output, settings, |analyzer, video| {
         analyzer.run(video, crate::SCAN_STEP)
     })?;
-    BufReader::new(File::open(output.join("evidence.jsonl"))?)
+    let markers = BufReader::new(File::open(output.join("evidence.jsonl"))?)
         .lines()
         .map(|line| Ok(serde_json::from_str(&line?)?))
-        .collect()
+        .collect::<Result<_>>()?;
+    Ok((markers, extraction))
 }
 
 pub(crate) fn validate_row(row: &ReviewRow) -> Result<()> {

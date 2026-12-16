@@ -1,4 +1,5 @@
 use anyhow::{Result, ensure};
+use gameplay_timestamps::review::video::GpuStatus;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_dialog::DialogExt;
 
@@ -128,6 +129,16 @@ pub async fn read_settings(window: WebviewWindow) -> Response<SettingsView> {
     background(window, move |window| {
         from_settings(&window)?;
         window.state::<Settings>().read()
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn check_gpu_assist(window: WebviewWindow) -> Response<GpuStatus> {
+    background(window, move |window| {
+        from_settings(&window)?;
+        let tools = window.state::<Settings>().video_tools()?;
+        window.state::<Editor>().check_gpu_assist(&tools)
     })
     .await
 }

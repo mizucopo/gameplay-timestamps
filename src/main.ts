@@ -25,6 +25,7 @@ interface OpenedVideo extends VideoInfo {
 interface Analysis {
   markers: Pick<Marker, "start" | "seen" | "heading">[];
   output: string;
+  extraction: string;
 }
 
 type GameLookup =
@@ -469,8 +470,8 @@ async function analyzeVideo(): Promise<void> {
       })),
     );
     unreviewed.checked = false;
-    notice(`解析完了 · ${result.markers.length} 件`);
-    status.title = result.output;
+    notice(`解析完了 · ${result.markers.length} 件 · ${result.extraction}`);
+    status.title = `${result.extraction}\n${result.output}`;
     renderMarkers();
     scheduleAutosave();
   } catch (error) {

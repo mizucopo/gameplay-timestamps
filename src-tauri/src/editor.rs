@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use anyhow::{Context, Result, ensure};
 use gameplay_timestamps::review::{
     self, Detection, ReviewRow,
-    video::{self, VideoTools},
+    video::{self, GpuStatus, VideoTools},
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
@@ -91,9 +91,15 @@ pub struct AutosaveDeletionPlan {
 pub struct Analysis {
     markers: Vec<Detection>,
     output: PathBuf,
+    extraction: String,
 }
 
 impl Editor {
+    pub fn check_gpu_assist(&self, tools: &VideoTools) -> Result<GpuStatus> {
+        let recording = self.selected()?.recording.clone();
+        Ok(tools.check_gpu_assist(recording.as_ref().map(|r| r.path.as_path())))
+    }
+
     fn selected(&self) -> Result<MutexGuard<'_, Selection>> {
         self.0
             .lock()
@@ -387,23 +393,28 @@ pub async fn lookup_game(app: AppHandle, query: String) -> Response<review::game
 pub async fn analyze_video(app: AppHandle, game: String) -> Response<Analysis> {
     background(app, move |app| {
         let recording = app.state::<Editor>().get()?;
-        let (tools, model, search) = app.state::<Settings>().analysis()?;
+        let (tools, model, search, gpu_assist) = app.state::<Settings>().analysis_with_gpu()?;
         let directory = app.path().app_local_data_dir()?.join("analysis");
         fs::create_dir_all(&directory)?;
         let batch = tempfile::Builder::new()
             .prefix("recording-")
             .tempdir_in(directory)?;
         let output = batch.path().join("timestamps");
-        let markers = review::analyze_with_search(
+        let (markers, extraction) = review::analyze_with_frame_assist(
             game.trim(),
             &recording.path,
             &output,
             &tools,
             &model,
             &search,
+            gpu_assist != Some(false),
         )?;
         let _ = batch.keep();
-        Ok(Analysis { markers, output })
+        Ok(Analysis {
+            markers,
+            output,
+            extraction,
+        })
     })
     .await
 }

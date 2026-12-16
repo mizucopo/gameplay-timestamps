@@ -113,6 +113,7 @@ pub fn run() {
             settings_window::open_settings,
             settings_window::close_settings,
             settings_window::read_settings,
+            settings_window::check_gpu_assist,
             settings_window::update_setting,
             settings_window::choose_tool,
             settings_window::plan_autosave_deletion,
