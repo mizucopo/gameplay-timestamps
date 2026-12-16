@@ -842,6 +842,43 @@ dialog p {
   grid-template-columns: minmax(0, 1fr) auto auto;
 }
 
+.gpu-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+#gpu-assist {
+  appearance: none;
+  width: 40px;
+  height: 22px;
+  padding: 3px;
+  border-radius: 12px;
+  background: var(--control-line);
+  cursor: pointer;
+}
+
+#gpu-assist::before {
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--control);
+  content: "";
+}
+
+#gpu-assist:checked {
+  background: var(--blue);
+}
+
+#gpu-assist:checked::before {
+  transform: translateX(18px);
+}
+
+#gpu-assist-status.available {
+  color: var(--blue);
+}
+
 .settings-hint,
 .settings-error {
   margin: 0;

@@ -15,6 +15,7 @@ vi.mock("@tauri-apps/api/window", () => ({
 
 beforeEach(() => {
   vi.resetModules();
+  vi.resetAllMocks();
   vi.useFakeTimers();
   document.body.innerHTML = new DOMParser().parseFromString(
     readFileSync("settings.html", "utf-8"),
@@ -39,6 +40,7 @@ it("restores search settings without exposing keys and saves edits and removals 
   vi.mocked(getVersion).mockRejectedValueOnce(new Error("Version unavailable"));
   const ipc = vi.mocked(invoke);
   ipc.mockResolvedValueOnce({
+    gpuAssist: false,
     braveKeySet: true,
     tavilyKeySet: false,
     searchCommand: "/old/search",
@@ -83,4 +85,98 @@ it("restores search settings without exposing keys and saves edits and removals 
   }
   expect(brave.placeholder).toBe("未設定");
   expect(tavily.placeholder).toBe("未設定");
+});
+
+async function openGpuSettings(gpuAssist: boolean | null): Promise<HTMLInputElement> {
+  vi.mocked(getVersion).mockResolvedValue("3.12.4");
+  vi.mocked(invoke).mockResolvedValueOnce({ gpuAssist, errors: {} });
+  await import("../src/settings.js");
+  await vi.advanceTimersByTimeAsync(0);
+  return element("gpu-assist", HTMLInputElement);
+}
+
+function holdGpuCheck() {
+  let finish!: (value: unknown) => void;
+  const check = new Promise((resolve) => {
+    finish = resolve;
+  });
+  vi.mocked(invoke).mockReturnValue(check);
+  return finish;
+}
+
+it("uses a completed GPU check as the initial value without saving it", async () => {
+  const finish = holdGpuCheck();
+  const gpu = await openGpuSettings(null);
+  const status = element("gpu-assist-status", HTMLElement);
+  expect(gpu.checked).toBe(false);
+  expect(status.textContent).toContain("確認中");
+  finish({ available: true, reason: "VideoToolbox" });
+  await vi.advanceTimersByTimeAsync(500);
+  expect(gpu.checked).toBe(true);
+  expect(status.textContent).toBe("利用可能 · 初期オン · VideoToolbox");
+  expect(vi.mocked(invoke).mock.calls).toEqual([["read_settings"], ["check_gpu_assist"]]);
+});
+
+it("skips probing when off and keeps a manual on selection if GPU extraction is unavailable", async () => {
+  const ipc = vi.mocked(invoke);
+  const gpu = await openGpuSettings(false);
+  const status = element("gpu-assist-status", HTMLElement);
+  expect(gpu.checked).toBe(false);
+  expect(ipc.mock.calls).toEqual([["read_settings"]]);
+  ipc
+    .mockResolvedValueOnce(undefined)
+    .mockResolvedValueOnce({ available: false, reason: "非対応" });
+  gpu.click();
+  await vi.advanceTimersByTimeAsync(500);
+  expect(ipc).toHaveBeenCalledWith("update_setting", { field: "gpuAssist", value: "true" });
+  expect(gpu.checked).toBe(true);
+  expect(status.textContent).toBe("利用不可 · 手動オン · 非対応");
+
+  ipc.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("確認に失敗"));
+  element("reset-gpu-assist", HTMLButtonElement).click();
+  await vi.advanceTimersByTimeAsync(500);
+  expect(ipc).toHaveBeenCalledWith("update_setting", { field: "gpuAssist", value: "" });
+  expect(gpu.checked).toBe(false);
+  expect(status.textContent).toBe("利用不可 · 初期オフ · 確認に失敗");
+});
+
+it("ignores stale probes after a tool edit and checks the saved pair of paths together", async () => {
+  const finish = holdGpuCheck();
+  const ipc = vi.mocked(invoke);
+  const gpu = await openGpuSettings(null);
+  ipc.mockResolvedValueOnce(undefined).mockResolvedValueOnce(undefined).mockResolvedValueOnce({
+    available: false,
+    reason: "非対応",
+  });
+  for (const id of ["ffmpeg-path", "ffprobe-path"]) {
+    const path = element(id, HTMLInputElement);
+    path.value = `/new/${id}`;
+    path.dispatchEvent(new Event("input"));
+  }
+  await vi.advanceTimersByTimeAsync(500);
+  finish({ available: true, reason: "VideoToolbox" });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(gpu.checked).toBe(false);
+  expect(element("gpu-assist-status", HTMLElement).textContent).toBe(
+    "利用不可 · 初期オフ · 非対応",
+  );
+  expect(ipc.mock.calls.map(([command]) => command)).toEqual([
+    "read_settings",
+    "check_gpu_assist",
+    "update_setting",
+    "update_setting",
+    "check_gpu_assist",
+  ]);
+});
+
+it("restores the saved selection when a manual edit cannot be written", async () => {
+  const ipc = vi.mocked(invoke).mockResolvedValue({ available: false, reason: "非対応" });
+  const gpu = await openGpuSettings(true);
+  expect(gpu.checked).toBe(true);
+  ipc.mockRejectedValueOnce(new Error("保存失敗"));
+  gpu.click();
+  await vi.advanceTimersByTimeAsync(500);
+  expect(ipc).toHaveBeenCalledWith("update_setting", { field: "gpuAssist", value: "false" });
+  expect(gpu.checked).toBe(true);
+  expect(element("gpu-assist-error", HTMLElement).textContent).toBe("保存失敗");
 });

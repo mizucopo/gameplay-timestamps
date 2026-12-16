@@ -20,6 +20,7 @@ fn settings(api_base: &str, model: &str, directory: &Path) -> AnalysisSettings<'
             api_key: None,
         },
         video_tools: Default::default(),
+        gpu_assist: false,
         dictionary_cache: directory.join("dictionaries"),
         search: Default::default(),
         use_ocr: false,
@@ -59,6 +60,7 @@ fn observed(
             })
         },
     )
+    .map(|_| ())
 }
 
 fn model() -> Result<(String, thread::JoinHandle<Result<usize>>)> {
@@ -322,7 +324,7 @@ fn scene_changes_preserve_the_opening_nearby_quests_and_later_evidence() -> Resu
             video_tools: video_tools.clone(),
             ..settings(&base, "fixture", tmp.path())
         };
-        let detections = analyze_with_settings(game, &video, &out, settings)?;
+        let (detections, _) = analyze_with_settings(game, &video, &out, settings)?;
         let displayed: Vec<_> = detections
             .iter()
             .map(|detection| format!("{} {}\n", crate::clock(detection.start), detection.heading))
@@ -695,5 +697,67 @@ fn native_enemy_name_must_be_attached_to_a_stable_meter_even_with_a_wrong_model_
         std::net::TcpStream::connect(base.trim_start_matches("http://").trim_end_matches("/v1"))?;
     stop.write_all(b"GET /stop HTTP/1.1\r\n\r\n")?;
     server.join().unwrap()?;
+    Ok(())
+}
+
+// Opt-in comparison on a host with a working hardware decoder. Use a synthetic
+// 60-second recording (see docs/background-features.md), never a live model.
+#[test]
+#[ignore = "requires a local 4K GPU test recording and hardware acceleration"]
+fn gpu_recording_matches_every_cpu_frame_and_analysis_result() -> Result<()> {
+    use crate::media::{VideoSource, gpu, scan};
+    use std::time::Instant;
+
+    let path = std::path::PathBuf::from(std::env::var("GAMEPLAY_GPU_TEST_VIDEO")?);
+    let video = VideoSource::from_path(&path);
+    let collect = |source| {
+        let mut frames = Vec::new();
+        scan(source, crate::SCAN_STEP, |frame| {
+            frames.push((frame.second, frame.jpeg));
+            Ok(())
+        })?;
+        Ok::<_, anyhow::Error>(frames)
+    };
+    let start = Instant::now();
+    let cpu = collect(video)?;
+    let cpu_elapsed = start.elapsed();
+    eprintln!("CPU: {cpu_elapsed:?}, {} frames", cpu.len());
+    let start = Instant::now();
+    let (frames, detail) = gpu::prepare(video, true)?;
+    ensure!(frames.is_some(), "{detail}");
+    let actual = collect(VideoSource {
+        staged: frames.as_ref(),
+        ..video
+    })?;
+    let gpu_elapsed = start.elapsed();
+    eprintln!("{detail} including trials and staging: {gpu_elapsed:?}");
+    ensure!(actual == cpu, "frame times or JPEGs differ");
+
+    let (base, server) = model()?;
+    let dir = tempfile::tempdir()?;
+    for enabled in [false, true] {
+        let mut config = settings(&base, "fixture", dir.path());
+        config.gpu_assist = enabled;
+        let out = dir.path().join(if enabled { "gpu" } else { "cpu" });
+        let (_, mode) = analyze_with_settings("先頭の検証", &path, &out, config)?;
+        ensure!(
+            mode.starts_with(if enabled { "GPU" } else { "CPU" }),
+            "{mode}"
+        );
+    }
+    let mut stop =
+        std::net::TcpStream::connect(base.trim_start_matches("http://").trim_end_matches("/v1"))?;
+    stop.write_all(b"GET /stop HTTP/1.1\r\n\r\n")?;
+    server.join().unwrap()?;
+    for file in ["timestamps.txt", "evidence.jsonl"] {
+        assert_eq!(
+            fs::read(dir.path().join("cpu").join(file))?,
+            fs::read(dir.path().join("gpu").join(file))?
+        );
+    }
+    ensure!(
+        gpu_elapsed < cpu_elapsed,
+        "試行込みでは CPU の方が高速でした"
+    );
     Ok(())
 }

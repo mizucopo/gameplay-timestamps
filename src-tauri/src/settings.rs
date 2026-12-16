@@ -19,6 +19,7 @@ use tempfile::NamedTempFile;
 pub enum SettingField {
     FfmpegPath,
     FfprobePath,
+    GpuAssist,
     AnalysisBase,
     AnalysisModel,
     AnalysisKey,
@@ -33,6 +34,8 @@ pub enum SettingField {
 struct FileSettings {
     ffmpeg_path: Option<PathBuf>,
     ffprobe_path: Option<PathBuf>,
+    // Only user choices belong here. A missing value requests a fresh check.
+    gpu_assist: Option<bool>,
     analysis_base: Option<String>,
     analysis_model: Option<String>,
     search_command: Option<PathBuf>,
@@ -223,6 +226,12 @@ impl Settings {
                     .map(|path| tool_path(path, "ffprobe", "ffmpeg"))
                     .transpose()?;
             }
+            SettingField::GpuAssist => {
+                settings.gpu_assist = value
+                    .map(str::parse)
+                    .transpose()
+                    .context("GPU支援の設定が無効です")?;
+            }
             SettingField::AnalysisBase => {
                 settings.analysis_base = value
                     .map(str::trim)
@@ -295,6 +304,13 @@ impl Settings {
     }
 
     pub fn analysis(&self) -> Result<(VideoTools, ModelOverrides, SearchSettings)> {
+        let (tools, model, search, _) = self.analysis_with_gpu()?;
+        Ok((tools, model, search))
+    }
+
+    pub(crate) fn analysis_with_gpu(
+        &self,
+    ) -> Result<(VideoTools, ModelOverrides, SearchSettings, Option<bool>)> {
         let store = self.store()?;
         let mut known = self.lock()?;
         let settings = self.file()?;
@@ -305,7 +321,7 @@ impl Settings {
             eprintln!("検索設定を読み取れないため、保存済みの辞書を使います: {error}");
             SearchSettings::default()
         });
-        Ok((settings.video_tools(), model, search))
+        Ok((settings.video_tools(), model, search, settings.gpu_assist))
     }
 
     pub fn thumbnail(&self) -> Result<(VideoTools, Option<String>)> {
@@ -549,6 +565,33 @@ mod tests {
 
     fn test_settings(dir: &Path) -> Settings {
         Settings::new(dir.into(), "dev.mizu.gameplay-timestamps.test".into())
+    }
+
+    #[test]
+    fn gpu_preference_survives_restart_and_unrelated_edits_until_reset() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let settings = test_settings(dir.path());
+        assert_eq!(settings.file()?.gpu_assist, None);
+        fs::write(
+            &settings.path,
+            r#"{"gpuAssist":false,"analysisModel":"test"}"#,
+        )?;
+        settings.set(SettingField::FfmpegPath, None)?;
+        assert_eq!(test_settings(dir.path()).file()?.gpu_assist, Some(false));
+        for enabled in [true, false] {
+            settings.set(SettingField::GpuAssist, Some(enabled.to_string()))?;
+            assert!(
+                settings
+                    .set(SettingField::GpuAssist, Some("invalid".into()))
+                    .is_err()
+            );
+            let saved = test_settings(dir.path()).file()?;
+            assert_eq!(saved.gpu_assist, Some(enabled));
+            assert_eq!(saved.analysis_model.as_deref(), Some("test"));
+        }
+        settings.set(SettingField::GpuAssist, Some(String::new()))?;
+        assert_eq!(test_settings(dir.path()).file()?.gpu_assist, None);
+        Ok(())
     }
 
     #[test]
