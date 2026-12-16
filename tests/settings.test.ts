@@ -1,24 +1,42 @@
 // @vitest-environment jsdom
 
 import { readFileSync } from "node:fs";
+import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { element } from "../src/lib/dom.js";
 
+vi.mock("@tauri-apps/api/app", () => ({ getVersion: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/window", () => ({
   getCurrentWindow: () => ({ onCloseRequested: vi.fn() }),
 }));
 
-afterEach(() => vi.useRealTimers());
-
-it("restores search settings without exposing keys and saves edits and removals independently", async () => {
+beforeEach(() => {
+  vi.resetModules();
   vi.useFakeTimers();
   document.body.innerHTML = new DOMParser().parseFromString(
     readFileSync("settings.html", "utf-8"),
     "text/html",
   ).body.innerHTML;
+});
+
+afterEach(() => vi.useRealTimers());
+
+it("shows the running version even if settings cannot be read", async () => {
+  vi.mocked(getVersion).mockResolvedValueOnce("3.12.4");
+  vi.mocked(invoke).mockRejectedValueOnce(new Error("Settings unavailable"));
+  await import("../src/settings.js");
+  await vi.advanceTimersByTimeAsync(0);
+  const version = element("settings-version", HTMLElement);
+  expect(version.hidden).toBe(false);
+  expect(version.textContent).toBe("バージョン 3.12.4");
+  expect(element("settings-status", HTMLElement).textContent).toBe("Settings unavailable");
+});
+
+it("restores search settings without exposing keys and saves edits and removals independently", async () => {
+  vi.mocked(getVersion).mockRejectedValueOnce(new Error("Version unavailable"));
   const ipc = vi.mocked(invoke);
   ipc.mockResolvedValueOnce({
     braveKeySet: true,
@@ -28,6 +46,7 @@ it("restores search settings without exposing keys and saves edits and removals 
   });
   await import("../src/settings.js");
   await vi.advanceTimersByTimeAsync(0);
+  expect(element("settings-version", HTMLElement).hidden).toBe(true);
   const brave = element("brave-key", HTMLInputElement);
   const tavily = element("tavily-key", HTMLInputElement);
   const command = element("search-command", HTMLInputElement);

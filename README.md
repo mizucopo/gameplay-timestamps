@@ -2,34 +2,49 @@
 
 ゲーム録画から YouTube の日本語タイムスタンプとサムネイルを作る Tauri デスクトップアプリです。MP4 の映像を先頭から最後まで走査し、出来事の開始位置と判定の根拠を示す時刻・画像を保存します。
 
+![Gameplay Timestamps のメイン画面。左に動画プレビュー、右にマーカー一覧、下に映像と音声波形のタイムライン](docs/images/main-window.png)
+
 ## インストール
+
+| 用途                         | [`ffmpeg` / `ffprobe`](#ffmpeg-の準備) | [画像入力対応のローカル AI サーバー](#解析環境の設定) | [Gemini API キー](#youtube-サムネイルを作成する) |
+| ---------------------------- | -------------------------------------- | ----------------------------------------------------- | ------------------------------------------------ |
+| 動画を開く                   | `ffprobe` が必要                       | 不要                                                  | 不要                                             |
+| タイムスタンプを自動解析する | 両方必要                               | 必要                                                  | 不要                                             |
+| YouTube サムネイルを作成する | 両方必要                               | 不要                                                  | 必要（課金設定済み）                             |
+
+**サムネイルはタイムスタンプを自動解析せずに作成できます。** Gemini API キーを設定して動画を開いたら、「サムネイル」で「おすすめから作成」または「現在位置から作成」を選べます。
+
+### OS 別の配布ファイル
 
 [GitHub Releases](https://github.com/mizucopo/gameplay-timestamps/releases) から、お使いの PC に合う配布ファイルをダウンロードします。ZIP は展開してから開いてください。
 
-| OS                     | 配布ファイルの末尾      | 起動するファイル          |
-| ---------------------- | ----------------------- | ------------------------- |
-| Windows x64            | `windows-x64.zip`       | `gameplay-timestamps.exe` |
-| Windows ARM64          | `windows-arm64.zip`     | `gameplay-timestamps.exe` |
-| macOS（Apple Silicon） | `macos-arm64.zip`       | `Gameplay Timestamps.app` |
-| Linux x86_64           | `linux-x86_64.AppImage` | ダウンロードした AppImage |
+| OS                     | 配布ファイルの末尾      | 起動するファイル                                                                                                      |
+| ---------------------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| Windows x64            | `windows-x64.zip`       | `gameplay-timestamps.exe`                                                                                             |
+| Windows ARM64          | `windows-arm64.zip`     | `gameplay-timestamps.exe`                                                                                             |
+| macOS（Apple Silicon） | `macos-arm64.zip`       | `Gameplay Timestamps.app`                                                                                             |
+| Linux x86_64           | `linux-x86_64.AppImage` | [AppImage](#linux-x86_64-で起動する)                                                                                  |
+| Linux x86_64（ZIP 版） | `linux-x86_64.zip`      | [`gameplay-timestamps`](https://github.com/mizucopo/gameplay-timestamps/blob/3.0.6/README.md#linux-x86_64-で起動する) |
 
-公開済みの ZIP で実行ファイル名が異なる場合は、表と起動例の名前を展開したファイル名に読み替えてください。
+Linux 版はリリースによって配布形式が異なります。公開済みの ZIP で実行ファイル名が異なる場合は、展開したファイル名に読み替えてください。
 
 Linux と macOS の対応版では、起動時に安定版の更新が見つかると通知します。更新は「更新して再起動」を選択したときにだけ適用されます。Windows 版は新しい ZIP を手動で入れ替えてください。
 
-録画を開くには、FFmpeg の `ffmpeg` と `ffprobe` をインストールしてください。右上の歯車から実行ファイルを個別に指定できます。空欄の項目はまずアプリの `PATH` から探します。macOS では、そこに見つからない場合に Homebrew の標準ディレクトリ（Apple Silicon は `/opt/homebrew/bin`、Intel Mac は `/usr/local/bin`）も探します。標準の場所に Homebrew でインストールした場合、Finder から起動しても自動検出できます。
+### FFmpeg の準備
 
-タイムスタンプの自動解析には、同じ PC で動く画像入力対応の OpenAI 互換サーバーも必要です。[ローカルモデルと OCR の設定](#解析環境の設定)
+[FFmpeg](https://ffmpeg.org/download.html) はアプリとは別にインストールしてください。動画を開くときは、`ffprobe` で動画の長さと開始時刻を調べます。タイムラインのコマ画像と音声波形を表示するには `ffmpeg` も必要です。
+
+実行ファイルのパスは、必要に応じて右上の歯車から個別に指定できます。空欄の項目はまずアプリの `PATH` から探します。macOS では、そこに見つからない場合に Homebrew の標準ディレクトリ（Apple Silicon は `/opt/homebrew/bin`、Intel Mac は `/usr/local/bin`）も探します。標準の場所に Homebrew でインストールした場合、Finder から起動しても自動検出できます。
 
 ### Linux x86_64 で起動する
 
-Linux 版は Ubuntu 22.04 x86_64 を基準にビルドしています。WebKitGTK 4.1 と GTK 3 が必要です。AppImage には H.264／AAC の MP4 プレビュー用の GStreamer プラグインを同梱します。Ubuntu 22.04 のパッケージ名は次のとおりです。
+以下は AppImage 版の手順です。Linux 版は Ubuntu 22.04 x86_64 を基準にビルドしています。WebKitGTK 4.1 と GTK 3 が必要です。AppImage には H.264／AAC の MP4 プレビュー用の GStreamer プラグインを同梱します。Ubuntu 22.04 のパッケージ名は次のとおりです。
 
 ```sh
 sudo apt install libfuse2 libwebkit2gtk-4.1-0 libgtk-3-0
 ```
 
-解析には FFmpeg 6.1 以降の `ffmpeg` と `ffprobe` を用意してください。Ubuntu 22.04 標準の FFmpeg 4.4 には解析が使う `-fps_mode` がありません。[FFmpeg の配布元](https://ffmpeg.org/download.html)
+自動解析やサムネイル作成には FFmpeg 6.1 以降の `ffmpeg` と `ffprobe` を用意してください。Ubuntu 22.04 標準の FFmpeg 4.4 には、画像の抽出に使う `-fps_mode` がありません。
 
 ダウンロードした AppImage は自分が書き込める場所に置き、ファイル名を `gameplay-timestamps.AppImage` に変更して次を実行します。
 
@@ -78,7 +93,7 @@ chmod +x gameplay-timestamps.AppImage
 
 ## 解析環境の設定
 
-タイムスタンプの解析は既定で `http://127.0.0.1:8000/v1` のローカルモデルに接続します。日本語と英語の言語データを入れた Tesseract があると、画面に表示された名前の照合にも使います。[作品別辞書と OCR](docs/dictionary.md)
+タイムスタンプの自動解析には、同じ PC で動く画像入力対応の OpenAI 互換サーバーが必要です。既定の接続先は `http://127.0.0.1:8000/v1` です。解析用 API キーはサーバーで認証が必要な場合だけ設定します。画面の文字を照合する Tesseract（日本語・英語）と作品別辞書のオンライン検索は任意です。[作品別辞書と OCR](docs/dictionary.md)
 
 右上の歯車から接続先 URL、モデル名、解析用 API キーを設定できます。ゲーム名の候補検索と動画解析は同じ設定を使います。接続先は同じ PC の HTTP ループバックに限ります。モデル名を空にする場合、サーバーが返すモデルを1つに絞ってください。変更は自動保存されます。API キーは macOS のキーチェーン、Windows の資格情報マネージャー、Linux の Secret Service に保存されます。Linux でキーを保存するには、デスクトップセッションで Secret Service が利用できる必要があります。
 
@@ -168,7 +183,7 @@ macOS・Linux では、検索キーを保存すると同じ OS 資格情報項�
 
 ## ソースから開発する
 
-Node.js 24 と OS ごとの [Tauri 開発環境](https://v2.tauri.app/start/prerequisites/) を用意し、リポジトリのルートで実行します。
+[`.node-version`](.node-version) で指定した Node.js 26 LTS の最新パッチ版と、OS ごとの [Tauri 開発環境](https://v2.tauri.app/start/prerequisites/) を用意し、リポジトリのルートで実行します。
 
 ```sh
 npm ci
