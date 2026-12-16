@@ -8,11 +8,17 @@ fn reject_different_images_small_gains_and_losses_including_the_trial_cost() {
         elapsed: Duration::from_millis(ms),
     };
     let cpu = sample(1, 100);
-    assert!(compare(&cpu, &sample(2, 50), 600).is_err());
-    assert!(compare(&cpu, &sample(1, 110), 600).is_err());
-    assert!(compare(&cpu, &sample(1, 95), 600).is_err());
-    assert!(compare(&cpu, &sample(1, 89), 60).is_err());
-    assert!(compare(&cpu, &sample(1, 89), 600).is_ok());
+    let check = |gpu: Trial, count, previous| {
+        compare(&cpu, &gpu, count, previous + cpu.elapsed + gpu.elapsed)
+    };
+    assert!(check(sample(2, 50), 600, Duration::ZERO).is_err());
+    assert!(check(sample(1, 110), 600, Duration::ZERO).is_err());
+    assert!(check(sample(1, 95), 600, Duration::ZERO).is_err());
+    assert!(check(sample(1, 89), 60, Duration::ZERO).is_err());
+    assert!(check(sample(1, 89), 600, Duration::ZERO).is_ok());
+    // A faster second decoder cannot make back an earlier driver timeout.
+    assert!(check(sample(1, 80), 60, Duration::ZERO).is_ok());
+    assert!(check(sample(1, 80), 60, Duration::from_secs(8)).is_err());
 }
 
 fn recording(path: &Path) -> Result<()> {

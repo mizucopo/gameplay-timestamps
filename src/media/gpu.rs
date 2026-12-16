@@ -2,7 +2,7 @@
 //! Never expose a partial scan to OCR, inference or the evidence writer.
 
 use std::fs::File;
-use std::io::{BufReader, Read, Seek, Write};
+use std::io::{Read, Seek, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -93,22 +93,33 @@ fn command(video: VideoSource<'_>, route: Option<Route>, trial: bool) -> Command
     jpeg_output(cmd, &filter)
 }
 
-// Back the short-lived process with a file so waiting for the driver cannot
-// block on a full pipe. Time includes startup, transfer, scale and JPEG output.
-fn short_run(cmd: &mut Command) -> Result<File> {
-    let mut output = tempfile::tempfile()?;
-    let mut child = cmd
-        .stdout(output.try_clone()?)
-        .stderr(Stdio::null())
-        .spawn()?;
+// Drain the pipe while waiting for the driver. Trials never need a writable
+// staging area and include the same pipe transfer as a full recording.
+fn short_run(cmd: &mut Command) -> Result<Vec<u8>> {
+    const TIMEOUT: Duration = Duration::from_secs(8);
+    const LIMIT: u64 = 64 * 1024 * 1024;
+    let mut child = cmd.stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
     let start = Instant::now();
+    let stdout = child.stdout.take().expect("piped trial output");
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let result = stdout.take(LIMIT).read_to_end(&mut bytes).map(|_| bytes);
+        let _ = sender.send(result);
+    });
     loop {
         if let Some(status) = child.try_wait()? {
             ensure!(status.success(), "FFmpeg の試行に失敗しました");
-            output.rewind()?;
-            return Ok(output);
+            let bytes = receiver
+                .recv_timeout(TIMEOUT.saturating_sub(start.elapsed()))
+                .context("試行結果を取得できません")??;
+            ensure!(
+                bytes.len() < LIMIT as usize,
+                "試行結果のサイズが大きすぎます"
+            );
+            return Ok(bytes);
         }
-        if start.elapsed() >= Duration::from_secs(8) {
+        if start.elapsed() >= TIMEOUT {
             let _ = child.kill();
             child.wait()?;
             bail!("FFmpeg の確認がタイムアウトしました");
@@ -124,8 +135,8 @@ struct Trial {
 
 fn trial(video: VideoSource<'_>, route: Option<Route>) -> Result<Trial> {
     let start = Instant::now();
-    let file = short_run(&mut command(video, route, true))?;
-    let mut reader = BufReader::new(file);
+    let bytes = short_run(&mut command(video, route, true))?;
+    let mut reader = bytes.as_slice();
     let mut images = Vec::with_capacity(TRIAL_FRAMES);
     while let Some(jpeg) = next_jpeg(&mut reader)? {
         images.push(jpeg);
@@ -147,20 +158,21 @@ struct Plan {
     detail: String,
 }
 
-fn compare(cpu: &Trial, gpu: &Trial, count: usize) -> Result<()> {
+fn compare(cpu: &Trial, gpu: &Trial, count: usize, total_trial_time: Duration) -> Result<()> {
     ensure!(cpu.images == gpu.images, "CPU と抽出画像が一致しません");
-    // Require a margin for timing noise and recover the cost of both trials.
+    // Include all prior attempts, even when a driver timed out.
     let saved = cpu.elapsed.saturating_sub(gpu.elapsed);
     ensure!(
         saved > cpu.elapsed / 10
             && saved.as_secs_f64() * count as f64
-                > (cpu.elapsed + gpu.elapsed).as_secs_f64() * TRIAL_FRAMES as f64,
+                > total_trial_time.as_secs_f64() * TRIAL_FRAMES as f64,
         "画像取得の短縮を確認できません"
     );
     Ok(())
 }
 
 fn measure(video: VideoSource<'_>, count: usize, transfer: &'static str) -> Result<Plan> {
+    let start = Instant::now();
     let mut last_error = anyhow::anyhow!("GPU デコードを利用できません");
     let mut cpu = None;
     for &decoder in decoders() {
@@ -178,7 +190,7 @@ fn measure(video: VideoSource<'_>, count: usize, transfer: &'static str) -> Resu
             gpu.elapsed.as_millis(),
             reference.elapsed.as_millis()
         );
-        match compare(reference, &gpu, count) {
+        match compare(reference, &gpu, count, start.elapsed()) {
             Ok(()) => {
                 return Ok(Plan {
                     route,
@@ -199,9 +211,8 @@ fn plan(video: VideoSource<'_>) -> Result<Plan> {
         true,
         "stream=index,codec_type,start_time,pix_fmt,duration:stream_side_data=side_data_type:format=start_time,duration",
     );
-    let file = short_run(&mut cmd).context("映像情報を取得できません")?;
-    let info: Probe =
-        serde_json::from_reader(BufReader::new(file)).context("映像情報を読み取れません")?;
+    let bytes = short_run(&mut cmd).context("映像情報を取得できません")?;
+    let info: Probe = serde_json::from_slice(&bytes).context("映像情報を読み取れません")?;
     let stream = info.streams.first().context("映像トラックがありません")?;
     ensure!(
         info.starts_at_origin(stream),

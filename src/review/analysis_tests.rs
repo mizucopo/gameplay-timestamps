@@ -720,7 +720,8 @@ fn gpu_recording_matches_every_cpu_frame_and_analysis_result() -> Result<()> {
     };
     let start = Instant::now();
     let cpu = collect(video)?;
-    eprintln!("CPU: {:?}, {} frames", start.elapsed(), cpu.len());
+    let cpu_elapsed = start.elapsed();
+    eprintln!("CPU: {cpu_elapsed:?}, {} frames", cpu.len());
     let start = Instant::now();
     let (frames, detail) = gpu::prepare(video, true)?;
     ensure!(frames.is_some(), "{detail}");
@@ -728,10 +729,8 @@ fn gpu_recording_matches_every_cpu_frame_and_analysis_result() -> Result<()> {
         staged: frames.as_ref(),
         ..video
     })?;
-    eprintln!(
-        "{detail} including trials and staging: {:?}",
-        start.elapsed()
-    );
+    let gpu_elapsed = start.elapsed();
+    eprintln!("{detail} including trials and staging: {gpu_elapsed:?}");
     ensure!(actual == cpu, "frame times or JPEGs differ");
 
     let (base, server) = model()?;
@@ -756,5 +755,9 @@ fn gpu_recording_matches_every_cpu_frame_and_analysis_result() -> Result<()> {
             fs::read(dir.path().join("gpu").join(file))?
         );
     }
+    ensure!(
+        gpu_elapsed < cpu_elapsed,
+        "試行込みでは CPU の方が高速でした"
+    );
     Ok(())
 }
