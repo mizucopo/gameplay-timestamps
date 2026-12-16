@@ -168,6 +168,8 @@ def enter_path(path):
 
 def verify_settings(execute, request, base_url, search_command):
     main = request("GET", "/window")
+    config = Path(__file__).resolve().parents[1] / "src-tauri" / "tauri.conf.json"
+    version = json.loads(config.read_text(encoding="utf-8"))["version"]
 
     def open_settings():
         def gear_ready():
@@ -192,6 +194,13 @@ def verify_settings(execute, request, base_url, search_command):
         wait_for(
             "the loaded settings form",
             lambda: execute("return document.querySelector('#analysis-model:enabled') !== null;"),
+        )
+        wait_for(
+            f"the running app version {version}",
+            lambda: execute("""
+                const label = document.getElementById('settings-version');
+                return label?.offsetHeight > 0 && label.innerText === arguments[0];
+            """, f"バージョン {version}"),
         )
         return settings
 

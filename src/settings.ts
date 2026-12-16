@@ -1,3 +1,4 @@
+import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
@@ -191,6 +192,15 @@ async function deleteSavedWork(): Promise<void> {
   }
 }
 
+async function showVersion(): Promise<void> {
+  const version = await getVersion().catch(() => null);
+  if (version) {
+    const label = element("settings-version", HTMLElement);
+    label.textContent = `バージョン ${version}`;
+    label.hidden = false;
+  }
+}
+
 async function initialize(): Promise<void> {
   const window = getCurrentWindow();
   await window.onCloseRequested((event) => {
@@ -249,4 +259,5 @@ for (const field of [...keyFields, "searchCommand"] as const) {
   });
 }
 deleteAutosaves.addEventListener("click", () => void deleteSavedWork());
+void showVersion();
 void initialize().catch((error: unknown) => showStatus(errorMessage(error)));

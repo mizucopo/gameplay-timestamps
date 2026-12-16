@@ -1,9 +1,9 @@
-_commit: d459915
+_commit: 1ee2084
 _src_path: git@github.com:mizucopo/repo-template.git
 author_email: mizu.copo@gmail.com
 author_name: みず
 homebrew_tap_repository: mizucopo/homebrew-tap
-node_version: '24'
+node_version: '26'
 project_description: ゲームタイトルとプレイ動画から、YouTube の概要欄に貼れる日本語タイムスタンプを生成するプロジェクト。
 project_name: gameplay-timestamps
 project_version: 0.1.0
