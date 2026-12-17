@@ -2168,40 +2168,6 @@ DEALINGS IN THE SOFTWARE.
 ========================================================================
 MIT
 
-sha1 0.10.7: https://crates.io/api/v1/crates/sha1/0.10.7/download
-sha2 0.10.9: https://crates.io/api/v1/crates/sha2/0.10.9/download
-
-Copyright (c) 2006-2009 Graydon Hoare
-Copyright (c) 2009-2013 Mozilla Foundation
-Copyright (c) 2016 Artyom Pavlov
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
-========================================================================
-MIT
-
 brotli 9.1.3: https://crates.io/api/v1/crates/brotli/9.1.3/download
 
 Copyright (c) 2009, 2010, 2013-2016 by the Brotli Authors.
@@ -3025,7 +2991,7 @@ SOFTWARE.
 ========================================================================
 MIT
 
-hkdf 0.12.4: https://crates.io/api/v1/crates/hkdf/0.12.4/download
+hkdf 0.13.0: https://crates.io/api/v1/crates/hkdf/0.13.0/download
 
 Copyright (c) 2015-2018 Vlad Filippov
 Copyright (c) 2018-2021 RustCrypto Developers
@@ -3295,39 +3261,10 @@ DEALINGS IN THE SOFTWARE.
 MIT
 
 keyring 3.6.3: https://crates.io/api/v1/crates/keyring/3.6.3/download
+keyring-core 1.1.0: https://crates.io/api/v1/crates/keyring-core/1.1.0/download
+zbus-secret-service-keyring-store 1.0.1: https://crates.io/api/v1/crates/zbus-secret-service-keyring-store/1.0.1/download
 
 Copyright (c) 2016 keyring Developers
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
-========================================================================
-MIT
-
-secret-service 4.0.0: https://crates.io/api/v1/crates/secret-service/4.0.0/download
-
-Copyright (c) 2016 secret-service Developers
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -3449,9 +3386,9 @@ DEALINGS IN THE SOFTWARE.
 ========================================================================
 MIT
 
-cipher 0.4.4: https://crates.io/api/v1/crates/cipher/0.4.4/download
+cipher 0.5.2: https://crates.io/api/v1/crates/cipher/0.5.2/download
 
-Copyright (c) 2016-2020 RustCrypto Developers
+Copyright (c) 2016-2025 RustCrypto Developers
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -3539,8 +3476,7 @@ DEALINGS IN THE SOFTWARE.
 ========================================================================
 MIT
 
-digest 0.10.7: https://crates.io/api/v1/crates/digest/0.10.7/download
-hmac 0.12.1: https://crates.io/api/v1/crates/hmac/0.12.1/download
+hmac 0.13.0: https://crates.io/api/v1/crates/hmac/0.13.0/download
 
 Copyright (c) 2017 Artyom Pavlov
 
@@ -3929,37 +3865,6 @@ DEALINGS IN THE SOFTWARE.
 ========================================================================
 MIT
 
-aes 0.8.4: https://crates.io/api/v1/crates/aes/0.8.4/download
-
-Copyright (c) 2018 Artyom Pavlov
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
-========================================================================
-MIT
-
 bytes 1.12.2: https://crates.io/api/v1/crates/bytes/1.12.2/download
 
 Copyright (c) 2018 Carl Lerche
@@ -4047,38 +3952,6 @@ THE SOFTWARE.
 ========================================================================
 MIT
 
-block-buffer 0.10.4: https://crates.io/api/v1/crates/block-buffer/0.10.4/download
-block-padding 0.3.3: https://crates.io/api/v1/crates/block-padding/0.3.3/download
-
-Copyright (c) 2018-2019 The RustCrypto Project Developers
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
-========================================================================
-MIT
-
 dirs 7.0.0: https://crates.io/api/v1/crates/dirs/7.0.0/download
 dirs-sys 0.5.0: https://crates.io/api/v1/crates/dirs-sys/0.5.0/download
 
@@ -4105,7 +3978,7 @@ SOFTWARE.
 ========================================================================
 MIT
 
-cbc 0.1.2: https://crates.io/api/v1/crates/cbc/0.1.2/download
+cbc 0.2.1: https://crates.io/api/v1/crates/cbc/0.2.1/download
 
 Copyright (c) 2018-2022 RustCrypto Developers
 Copyright (c) 2018 Artyom Pavlov
@@ -4163,6 +4036,38 @@ THE SOFTWARE.
 ========================================================================
 MIT
 
+aes 0.9.4: https://crates.io/api/v1/crates/aes/0.9.4/download
+
+Copyright (c) 2018-2024 The RustCrypto Project Developers
+Copyright (c) 2018 Artyom Pavlov
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+========================================================================
+MIT
+
 getrandom 0.2.17: https://crates.io/api/v1/crates/getrandom/0.2.17/download
 
 Copyright (c) 2018-2024 The rust-random Project Developers
@@ -4196,6 +4101,7 @@ DEALINGS IN THE SOFTWARE.
 MIT
 
 block-buffer 0.12.1: https://crates.io/api/v1/crates/block-buffer/0.12.1/download
+block-padding 0.4.2: https://crates.io/api/v1/crates/block-padding/0.4.2/download
 
 Copyright (c) 2018-2025 The RustCrypto Project Developers
 
@@ -4355,37 +4261,6 @@ MIT
 wl-clipboard-rs 0.9.5: https://crates.io/api/v1/crates/wl-clipboard-rs/0.9.5/download
 
 Copyright (c) 2019 Ivan Molodetskikh
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
-========================================================================
-MIT
-
-ppv-lite86 0.2.21: https://crates.io/api/v1/crates/ppv-lite86/0.2.21/download
-
-Copyright (c) 2019 The CryptoCorrosion Contributors
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -4705,72 +4580,10 @@ DEALINGS IN THE SOFTWARE.
 ========================================================================
 MIT
 
-cpufeatures 0.2.17: https://crates.io/api/v1/crates/cpufeatures/0.2.17/download
-
-Copyright (c) 2020-2025 The RustCrypto Project Developers
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
-========================================================================
-MIT
-
 const-oid 0.10.3: https://crates.io/api/v1/crates/const-oid/0.10.3/download
 cpufeatures 0.3.1: https://crates.io/api/v1/crates/cpufeatures/0.3.1/download
 
 Copyright (c) 2020-2026 The RustCrypto Project Developers
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
-========================================================================
-MIT
-
-crypto-common 0.1.7: https://crates.io/api/v1/crates/crypto-common/0.1.7/download
-
-Copyright (c) 2021 RustCrypto Developers
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -4830,9 +4643,9 @@ DEALINGS IN THE SOFTWARE.
 ========================================================================
 MIT
 
-inout 0.1.4: https://crates.io/api/v1/crates/inout/0.1.4/download
+inout 0.2.6: https://crates.io/api/v1/crates/inout/0.2.6/download
 
-Copyright (c) 2022 The RustCrypto Project Developers
+Copyright (c) 2022-2025 The RustCrypto Project Developers
 Copyright (c) 2022 Artyom Pavlov
 
 Permission is hereby granted, free of charge, to any
@@ -4862,6 +4675,7 @@ DEALINGS IN THE SOFTWARE.
 ========================================================================
 MIT
 
+cmov 0.5.4: https://crates.io/api/v1/crates/cmov/0.5.4/download
 hybrid-array 0.4.15: https://crates.io/api/v1/crates/hybrid-array/0.4.15/download
 
 Copyright (c) 2022-2026 The RustCrypto Project Developers
@@ -5031,6 +4845,37 @@ THE SOFTWARE.
 ========================================================================
 MIT
 
+cpubits 0.1.1: https://crates.io/api/v1/crates/cpubits/0.1.1/download
+
+Copyright (c) 2023-2026 The RustCrypto Project Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+========================================================================
+MIT
+
 deranged 0.5.9: https://crates.io/api/v1/crates/deranged/0.5.9/download
 
 Copyright (c) 2024 Jacob Pratt et al.
@@ -5119,12 +4964,106 @@ DEALINGS IN THE SOFTWARE.
 ========================================================================
 MIT
 
-zbus 4.4.0: https://crates.io/api/v1/crates/zbus/4.4.0/download
-zbus_macros 4.4.0: https://crates.io/api/v1/crates/zbus_macros/4.4.0/download
-zvariant 4.2.0: https://crates.io/api/v1/crates/zvariant/4.2.0/download
-zvariant_derive 4.2.0: https://crates.io/api/v1/crates/zvariant_derive/4.2.0/download
+zbus 5.19.0: https://crates.io/api/v1/crates/zbus/5.19.0/download
+zbus_macros 5.19.0: https://crates.io/api/v1/crates/zbus_macros/5.19.0/download
+zbus_names 4.3.5: https://crates.io/api/v1/crates/zbus_names/4.3.5/download
+zvariant 5.15.1: https://crates.io/api/v1/crates/zvariant/5.15.1/download
+zvariant_derive 5.15.1: https://crates.io/api/v1/crates/zvariant_derive/5.15.1/download
 
 Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+========================================================================
+MIT
+
+secret-service 5.2.0: https://crates.io/api/v1/crates/secret-service/5.2.0/download
+
+Copyright (c) 2025 secret-service Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+========================================================================
+MIT
+
+ctutils 0.4.9: https://crates.io/api/v1/crates/ctutils/0.4.9/download
+
+Copyright (c) 2025-2026 The RustCrypto Project Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+========================================================================
+MIT
+
+zcheapstr 1.4.0: https://crates.io/api/v1/crates/zcheapstr/1.4.0/download
+
+Copyright (c) 2026 Zeeshan Ali Khan & zcheapstr contributors
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -5354,40 +5293,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 ========================================================================
 MIT
 
-rand 0.8.8: https://crates.io/api/v1/crates/rand/0.8.8/download
-rand_chacha 0.3.1: https://crates.io/api/v1/crates/rand_chacha/0.3.1/download
-rand_core 0.6.4: https://crates.io/api/v1/crates/rand_core/0.6.4/download
-
-Copyright 2018 Developers of the Rand project
-Copyright (c) 2014 The Rust Project Developers
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
-========================================================================
-MIT
-
 x11rb 0.13.2: https://crates.io/api/v1/crates/x11rb/0.13.2/download
 x11rb-protocol 0.13.2: https://crates.io/api/v1/crates/x11rb-protocol/0.13.2/download
 
@@ -5575,7 +5480,6 @@ windows-result 0.4.1: https://crates.io/api/v1/crates/windows-result/0.4.1/downl
 windows-strings 0.5.1: https://crates.io/api/v1/crates/windows-strings/0.5.1/download
 windows-sys 0.101.0: https://crates.io/api/v1/crates/windows-sys/0.101.0/download
 windows-sys 0.52.0: https://crates.io/api/v1/crates/windows-sys/0.52.0/download
-windows-sys 0.59.0: https://crates.io/api/v1/crates/windows-sys/0.59.0/download
 windows-sys 0.60.2: https://crates.io/api/v1/crates/windows-sys/0.60.2/download
 windows-sys 0.61.2: https://crates.io/api/v1/crates/windows-sys/0.61.2/download
 windows-targets 0.52.6: https://crates.io/api/v1/crates/windows-targets/0.52.6/download
@@ -5790,33 +5694,6 @@ cfb 0.14.0: https://crates.io/api/v1/crates/cfb/0.14.0/download
 MIT License
 
 Copyright (c) 2017 Matthew D. Steele
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-========================================================================
-MIT
-
-static_assertions 1.1.0: https://crates.io/api/v1/crates/static_assertions/1.1.0/download
-
-MIT License
-
-Copyright (c) 2017 Nikolai Vazquez
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -6867,7 +6744,6 @@ adler2 2.0.1: https://crates.io/api/v1/crates/adler2/2.0.1/download
 anyhow 1.0.105: https://crates.io/api/v1/crates/anyhow/1.0.105/download
 async-channel 2.5.0: https://crates.io/api/v1/crates/async-channel/2.5.0/download
 async-executor 1.14.1: https://crates.io/api/v1/crates/async-executor/1.14.1/download
-async-fs 2.2.0: https://crates.io/api/v1/crates/async-fs/2.2.0/download
 async-io 2.6.0: https://crates.io/api/v1/crates/async-io/2.6.0/download
 async-lock 3.4.2: https://crates.io/api/v1/crates/async-lock/3.4.2/download
 async-process 2.5.0: https://crates.io/api/v1/crates/async-process/2.5.0/download
@@ -6924,10 +6800,8 @@ typeid 1.0.3: https://crates.io/api/v1/crates/typeid/1.0.3/download
 unicode-ident 1.0.27: https://crates.io/api/v1/crates/unicode-ident/1.0.27/download
 x11 2.21.0: https://crates.io/api/v1/crates/x11/2.21.0/download
 x11-dl 2.21.0: https://crates.io/api/v1/crates/x11-dl/2.21.0/download
-xdg-home 1.3.0: https://crates.io/api/v1/crates/xdg-home/1.3.0/download
-zbus_names 3.0.0: https://crates.io/api/v1/crates/zbus_names/3.0.0/download
 zmij 1.0.23: https://crates.io/api/v1/crates/zmij/1.0.23/download
-zvariant_utils 2.1.0: https://crates.io/api/v1/crates/zvariant_utils/2.1.0/download
+zvariant_utils 4.2.0: https://crates.io/api/v1/crates/zvariant_utils/4.2.0/download
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -7235,7 +7109,6 @@ THE SOFTWARE.
 ========================================================================
 MIT
 
-nix 0.29.0: https://crates.io/api/v1/crates/nix/0.29.0/download
 nix 0.32.0: https://crates.io/api/v1/crates/nix/0.32.0/download
 
 The MIT License (MIT)
@@ -7577,33 +7450,6 @@ mime_guess 2.0.5: https://crates.io/api/v1/crates/mime_guess/2.0.5/download
 The MIT License (MIT)
 
 Copyright (c) 2015 Austin Bonander
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-========================================================================
-MIT
-
-generic-array 0.14.7: https://crates.io/api/v1/crates/generic-array/0.14.7/download
-
-The MIT License (MIT)
-
-Copyright (c) 2015 Bartłomiej Kamiński
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

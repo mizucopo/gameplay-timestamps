@@ -32,6 +32,8 @@ fn absent(entry: &Entry) -> bool {
 impl Fixtures {
     fn new() -> Self {
         let id = Uuid::new_v4();
+        #[cfg(target_os = "linux")]
+        let store = zbus_secret_service_keyring_store::Store::new().unwrap();
         // Keep the deployed IDs independent of the implementation under test.
         let [grouped, analysis, gemini, brave, tavily] = [
             "api-credentials",
@@ -40,7 +42,18 @@ impl Fixtures {
             "brave-search-api-key",
             "tavily-api-key",
         ]
-        .map(|account| Entry::new(&service(id), account).unwrap());
+        .map(|account| {
+            #[cfg(target_os = "linux")]
+            {
+                use keyring::api::CredentialStoreApi;
+                let modifiers = [("target", "default")].into();
+                store
+                    .build(&service(id), account, Some(&modifiers))
+                    .unwrap()
+            }
+            #[cfg(not(target_os = "linux"))]
+            Entry::new(&service(id), account).unwrap()
+        });
         assert!(
             [&grouped, &analysis, &gemini, &brave, &tavily]
                 .into_iter()
@@ -140,6 +153,44 @@ fn check_settings(settings: &Settings, [analysis, gemini, brave, tavily]: Keys<'
     assert!(search.tavily_key.as_deref() == if brave.is_none() { tavily } else { None });
     assert!(search.command.is_none());
     assert!(settings.thumbnail().unwrap().1.as_deref() == gemini);
+}
+
+#[cfg(target_os = "linux")]
+fn check_existing_linux_item(id: Uuid, settings: &Settings) {
+    use secret_service::{EncryptionType, blocking::SecretService};
+
+    // Seed the deployed keyring 3 item independently of the new store.
+    let ss = SecretService::connect(EncryptionType::Dh).unwrap();
+    let collection = ss.get_default_collection().unwrap();
+    let name = service(id);
+    let seed = |target| {
+        let attributes = [
+            ("service", name.as_str()),
+            ("username", "api-credentials"),
+            ("target", target),
+            ("application", "rust-keyring"),
+        ];
+        collection
+            .create_item(
+                "fixture",
+                attributes.into(),
+                b"1:3:-:old",
+                false,
+                "text/plain",
+            )
+            .unwrap()
+    };
+    let current = seed("default");
+    let other = seed("other");
+    check_settings(settings, [Some("old"), None, None, None]);
+    settings
+        .set(SettingField::AnalysisKey, Some("new".into()))
+        .unwrap();
+    assert!(current.get_secret().unwrap() == b"1:3:-:new");
+    settings.set(SettingField::AnalysisKey, None).unwrap();
+    check_settings(settings, [None; 4]);
+    assert!(other.get_secret().unwrap() == b"1:3:-:old");
+    other.delete().unwrap();
 }
 
 #[cfg(target_os = "linux")]
@@ -288,6 +339,8 @@ fn native_credential_round_trip() {
         .unwrap();
     let file = dir.path().join("settings.json");
     let original = fs::read(&file).unwrap();
+    #[cfg(target_os = "linux")]
+    check_existing_linux_item(fixtures.id, &settings);
     let mut previous = [None; 4];
     for (index, keys) in states.into_iter().enumerate() {
         for (field, (key, old)) in [

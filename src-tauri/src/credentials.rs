@@ -143,7 +143,19 @@ pub struct OsBackend<'a> {
     pub service: &'a str,
 }
 impl OsBackend<'_> {
-    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    #[cfg(target_os = "linux")]
+    fn entry(&self, account: &str) -> keyring::Result<keyring::Entry> {
+        use keyring::api::CredentialStoreApi;
+
+        // keyring 3 supplied this attribute. Omitting it would match other targets.
+        let modifiers = [("target", "default")].into();
+        zbus_secret_service_keyring_store::Store::new()?.build(
+            self.service,
+            account,
+            Some(&modifiers),
+        )
+    }
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     fn entry(&self, account: &str) -> keyring::Result<keyring::Entry> {
         keyring::Entry::new(self.service, account)
     }
