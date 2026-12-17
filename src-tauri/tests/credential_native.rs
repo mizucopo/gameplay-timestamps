@@ -1,6 +1,6 @@
 //! Product-only checks against native stores. The shared contract stays in memory.
 use gameplay_timestamps_lib::{
-    credentials::{configured_path, lock_path},
+    credentials::{Field, Layout, OsBackend, Store, configured_path, lock_path},
     settings::{SettingField, Settings},
 };
 use keyring::{Entry, Error};
@@ -139,19 +139,17 @@ fn restart() -> Command {
     cmd
 }
 
-fn check_settings(settings: &Settings, [analysis, gemini, brave, tavily]: Keys<'_>) {
+fn check_settings(settings: &Settings, [analysis, gemini, brave, _]: Keys<'_>) {
     let view = serde_json::to_value(settings.read().unwrap()).unwrap();
     assert_eq!(view["errors"], serde_json::json!({}));
     assert_eq!(view["analysisKeySet"], analysis.is_some());
     assert_eq!(view["geminiKeySet"], gemini.is_some());
     assert_eq!(view["braveKeySet"], brave.is_some());
-    assert_eq!(view["tavilyKeySet"], tavily.is_some());
+    assert!(view.get("tavilyKeySet").is_none());
     assert!(settings.lookup().unwrap().api_key.as_deref() == analysis);
     let (_, model, search) = settings.analysis().unwrap();
     assert!(model.api_key.as_deref() == analysis);
     assert!(search.brave_key.as_deref() == brave);
-    assert!(search.tavily_key.as_deref() == if brave.is_none() { tavily } else { None });
-    assert!(search.command.is_none());
     assert!(settings.thumbnail().unwrap().1.as_deref() == gemini);
 }
 
@@ -245,7 +243,6 @@ fn check_windows_limit(
     gemini: Option<&str>,
 ) {
     // Settings caps input below the OS limit. Exercise the Windows backend directly here.
-    use gameplay_timestamps_lib::credentials::{Field, Layout, OsBackend, Store};
     let name = service(fixtures.id);
     let store = Store::new(
         OsBackend { service: &name },
@@ -315,7 +312,7 @@ fn native_credential_round_trip() {
         }
         #[cfg(target_os = "linux")]
         if step == "no-collection" {
-            use gameplay_timestamps_lib::credentials::{Backend, OsBackend};
+            use gameplay_timestamps_lib::credentials::Backend;
             let name = service(id);
             let backend = OsBackend { service: &name };
             assert!(matches!(
@@ -364,13 +361,24 @@ fn native_credential_round_trip() {
     let original = fs::read(&file).unwrap();
     #[cfg(target_os = "linux")]
     check_existing_linux_item(fixtures.id, &settings);
+    // Only the legacy store fixture writes the retired key. Updating active keys
+    // should neither expose nor remove it, including after a restart.
+    let name = service(fixtures.id);
+    let store = Store::new(
+        OsBackend { service: &name },
+        lock_path(&name).unwrap(),
+        if cfg!(windows) {
+            Layout::Windows
+        } else {
+            Layout::Grouped
+        },
+    );
     let mut previous = [None; 4];
     for (index, keys) in states.into_iter().enumerate() {
         for (field, (key, old)) in [
             SettingField::AnalysisKey,
             SettingField::GeminiKey,
             SettingField::BraveKey,
-            SettingField::TavilyKey,
         ]
         .into_iter()
         .zip(keys.into_iter().zip(previous))
@@ -379,6 +387,10 @@ fn native_credential_round_trip() {
                 settings.set(field, key.map(str::to_owned)).unwrap();
             }
         }
+        if keys[3] != previous[3] {
+            store.set(Field::Tavily, keys[3]).unwrap();
+        }
+        assert!(store.get(Field::Tavily).unwrap().as_deref() == keys[3]);
         previous = keys;
         fixtures.check_entries(keys);
         #[cfg(target_os = "linux")]
