@@ -76,6 +76,7 @@ it("leaves untouched masks alone and deletes only an explicitly cleared key", as
   expect(brave.value).toBe("");
   expect(brave.placeholder).toBe("••••••••");
   brave.focus();
+  brave.dispatchEvent(new CompositionEvent("compositionend", { data: "" }));
   brave.blur();
   change("analysis-model", "test");
   await vi.advanceTimersByTimeAsync(500);
@@ -166,8 +167,9 @@ it("cancels the deletion confirmation before closing settings and shows save fai
   await vi.advanceTimersByTimeAsync(0);
   const nested = element("confirm-delete-autosaves", HTMLDialogElement);
   expect(nested.open).toBe(true);
-  nested.close();
-  await vi.advanceTimersByTimeAsync(0);
+  const { dismissSettings } = await import("../src/settings.js");
+  void dismissSettings();
+  expect(nested.open).toBe(false);
   expect(dialog.open).toBe(true);
   expect(ipc.mock.calls.map(([name]) => name)).toEqual(["read_settings", "plan_autosave_deletion"]);
   ipc.mockRejectedValueOnce(new Error("保存失敗"));

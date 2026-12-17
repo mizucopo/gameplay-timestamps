@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 
 import { confirmDialog } from "./lib/confirm.js";
 import { element, errorMessage } from "./lib/dom.js";
+import { composing } from "./lib/review.js";
 import { SettingsSaves } from "./lib/settings-saves.js";
 
 const ids = {
@@ -66,6 +67,7 @@ const saveErrors = new Set<Field>();
 let failureCount = 0;
 let session = 0;
 const checks = new Map<Field, symbol>();
+const maskedKeys = new Set<Field>();
 
 function input(field: Field): HTMLInputElement {
   return element(ids[field], HTMLInputElement);
@@ -88,7 +90,13 @@ function showStatus(message: string): void {
 }
 
 function setKeyPlaceholder(field: Field, configured: boolean): void {
-  input(field).placeholder = configured ? "••••••••" : "未設定";
+  const key = input(field);
+  key.placeholder = configured ? "••••••••" : "未設定";
+  if (configured && !key.value) {
+    maskedKeys.add(field);
+  } else {
+    maskedKeys.delete(field);
+  }
 }
 
 async function checkGpu(): Promise<void> {
@@ -394,10 +402,10 @@ for (const field of keyFields) {
   // A placeholder has no characters for the browser to delete, so no input event fires.
   key.addEventListener("keydown", (event) => {
     if (
-      !event.isComposing &&
+      !composing(event) &&
       !event.repeat &&
+      maskedKeys.has(field) &&
       !key.value &&
-      key.placeholder === "••••••••" &&
       (event.key === "Backspace" || event.key === "Delete")
     ) {
       event.preventDefault();
@@ -410,12 +418,21 @@ for (const field of fields) {
   if (field === "gpuAssist") {
     continue;
   }
-  input(field).addEventListener("input", (event) => {
+  const control = input(field);
+  const changed = () => {
+    // Cancelling IME composition can leave a masked field empty without a deletion.
+    if (maskedKeys.has(field) && !control.value) {
+      return;
+    }
+    maskedKeys.delete(field);
+    edit(field);
+  };
+  control.addEventListener("input", (event) => {
     if (!(event instanceof InputEvent && event.isComposing)) {
-      edit(field);
+      changed();
     }
   });
-  input(field).addEventListener("compositionend", () => edit(field));
+  control.addEventListener("compositionend", changed);
 }
 gpu.addEventListener("change", () => edit("gpuAssist", String(gpu.checked)));
 element("reset-gpu-assist", HTMLButtonElement).addEventListener("click", () => {

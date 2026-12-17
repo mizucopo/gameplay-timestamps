@@ -1,7 +1,7 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
-import { settingsDialog, showSettings, dismissSettings } from "./settings.js";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
+import { settingsDialog, showSettings, dismissSettings } from "./settings.js";
 import { startUpdater } from "./lib/updater.js";
 import { VideoAutosave } from "./lib/autosave.js";
 import { confirmDialog } from "./lib/confirm.js";
@@ -823,6 +823,7 @@ function populateTimeline(version: number): void {
 function editField(event: KeyboardEvent, field: HTMLInputElement): void {
   if (
     (event.key !== "Enter" && event.key !== "Escape") ||
+    (event.key === "Escape" && event.repeat) ||
     composing(event) ||
     composingInputs.has(field)
   ) {
@@ -860,8 +861,17 @@ function editField(event: KeyboardEvent, field: HTMLInputElement): void {
 }
 
 function handleShortcut(event: KeyboardEvent): void {
+  if (settingsDialog.open) {
+    // Repeated native close requests can bypass the cancel event's preventDefault.
+    if (event.key === "Escape" && !event.defaultPrevented && !composing(event)) {
+      event.preventDefault();
+      if (!event.repeat) {
+        void dismissSettings();
+      }
+    }
+    return;
+  }
   if (
-    settingsDialog.open ||
     suspending ||
     discard.open ||
     replaceMarkers.open ||

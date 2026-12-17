@@ -196,7 +196,7 @@ def verify_settings(execute, request, base_url):
         )
 
     def edit_and_close(value):
-        # Native Escape dispatches cancel. Trigger it before the autosave debounce.
+        # Trigger Escape before the autosave debounce.
         execute(
             """
             const [value, base] = arguments;
@@ -205,9 +205,7 @@ def verify_settings(execute, request, base_url):
                 field.value = text;
                 field.dispatchEvent(new Event('input', { bubbles: true }));
             }
-            document.querySelector('#settings-dialog').dispatchEvent(
-                new Event('cancel', {cancelable:true})
-            );
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
             """,
             value,
             base_url,
@@ -461,6 +459,23 @@ def verify(executable, work, fixture):
             raise RuntimeError("Clearing the model setting did not enable model discovery")
         if search_command.with_suffix(".request").exists():
             raise RuntimeError("A legacy dictionary search command was executed")
+        execute("""
+            document.querySelector('#markers .marker-row').click();
+            const heading = document.querySelector('#heading');
+            heading.focus();
+            heading.value = '入力途中';
+            document.querySelector('#open-settings').click();
+            document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', cancelable: true}));
+        """)
+        wait_for("return to the editor", lambda: execute("return !document.querySelector('#settings-dialog').open;"))
+        if not execute("""
+            const heading = document.querySelector('#heading');
+            heading.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', repeat: true}));
+            const preserved = heading.value === '入力途中';
+            heading.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape'}));
+            return preserved && heading.value === '動画開始';
+        """):
+            raise RuntimeError("Escape did not preserve the draft until explicitly cancelled")
         execute("document.querySelector('#save-text').click();")
         enter_path(output)
         wait_for("the exported timestamp file", output.is_file)
