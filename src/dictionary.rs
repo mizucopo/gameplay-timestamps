@@ -3,7 +3,7 @@ use crate::review::SearchSettings;
 use anyhow::{Context, Result, bail, ensure};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{ErrorKind, Read, Seek, Write};
@@ -80,7 +80,8 @@ const TOPICS: [(&str, &str); 2] = [
     ("official", "公式サイト 登場人物 ワールド 地名 施設"),
     ("guide", "攻略 クエスト 依頼 ボス 形態 名前 章名"),
 ];
-const PROVIDERS: [&str; 3] = ["brave", "tavily", "command"];
+// Legacy dictionaries contain the same Glossary records and remain usable offline.
+const CACHE_SOURCES: [&str; 3] = ["brave", "tavily", "command"];
 const VIDEO_HOSTS: [&str; 7] = [
     "youtube.com",
     "youtu.be",
@@ -145,43 +146,22 @@ fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Option<T>> {
     Ok(Some(serde_json::from_reader(file)?))
 }
 
-#[derive(Clone, Copy)]
-enum Provider<'a> {
-    Brave(&'a str),
-    Tavily(&'a str),
-    Command(&'a Path),
+pub fn load(game: &str, edition: &str, cache: &Path, settings: &SearchSettings) -> Dictionary {
+    load_with_search(game, edition, cache, settings, brave_search)
 }
 
-impl Provider<'_> {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Brave(_) => "brave",
-            Self::Tavily(_) => "tavily",
-            Self::Command(_) => "command",
-        }
-    }
-}
-
-fn selected(settings: &SearchSettings) -> Option<Provider<'_>> {
-    let present = |s: &&str| !s.trim().is_empty();
-    settings
+fn load_with_search(
+    game: &str,
+    edition: &str,
+    cache: &Path,
+    settings: &SearchSettings,
+    mut search: impl FnMut(&str, &str) -> Result<Value>,
+) -> Dictionary {
+    let mut dictionary = Dictionary::default();
+    let brave_key = settings
         .brave_key
         .as_deref()
-        .filter(present)
-        .map(Provider::Brave)
-        .or_else(|| {
-            settings
-                .tavily_key
-                .as_deref()
-                .filter(present)
-                .map(Provider::Tavily)
-        })
-        .or_else(|| settings.command.as_deref().map(Provider::Command))
-}
-
-pub fn load(game: &str, edition: &str, cache: &Path, settings: &SearchSettings) -> Dictionary {
-    let mut dictionary = Dictionary::default();
-    let provider = selected(settings);
+        .filter(|key| !key.trim().is_empty());
     // Hand-verified aliases and edition-specific context can coexist with fetched entries.
     match read_json::<Vec<Glossary>>(&cache.join("local.json")) {
         Ok(Some(glossaries)) => {
@@ -195,7 +175,7 @@ pub fn load(game: &str, edition: &str, cache: &Path, settings: &SearchSettings) 
         Err(error) => eprintln!("辞書 local.json を読み込めません: {error}"),
     }
     let id = cache_id(game, edition);
-    for source in PROVIDERS {
+    for source in CACHE_SOURCES {
         for (topic, words) in TOPICS {
             let path = cache.join(format!("{id}-{source}-{topic}.json"));
             match read_json::<Glossary>(&path) {
@@ -211,14 +191,14 @@ pub fn load(game: &str, edition: &str, cache: &Path, settings: &SearchSettings) 
                     continue;
                 }
             }
-            let Some(provider) = provider.filter(|p| p.name() == source) else {
+            let ("brave", Some(key)) = (source, brave_key) else {
                 continue;
             };
             let query = format!(
                 "{game} {edition} {words} -実況 -タイムスタンプ -site:youtube.com -site:youtu.be"
             );
-            let entries = match search(provider, &query) {
-                Ok(response) => extract(&response, source, game, edition),
+            let entries = match search(key, &query) {
+                Ok(response) => extract(&response, game, edition),
                 Err(error) => {
                     eprintln!(
                         "{source} の検索を利用できません。取得済みの辞書で続行します: {error}"
@@ -254,58 +234,30 @@ fn save(cache: &Path, path: &Path, glossary: &Glossary) -> Result<()> {
     }
 }
 
-fn search(provider: Provider<'_>, query: &str) -> Result<Value> {
-    let mut command;
-    let input;
-    match provider {
-        Provider::Command(path) => {
-            ensure!(path.is_absolute(), "検索コマンドの絶対パスが必要です");
-            command = Command::new(path);
-            input = json!({"query": query}).to_string();
-        }
-        Provider::Brave(key) | Provider::Tavily(key) => {
-            ensure!(!key.chars().any(char::is_control), "検索設定の値が不正です");
-            command = Command::new("curl");
-            command.args([
-                "--disable",
-                "--fail",
-                "--silent",
-                "--show-error",
-                "--max-time",
-                "20",
-                "--header",
-                "@-",
-            ]);
-            if matches!(provider, Provider::Brave(_)) {
-                command.args([
-                    "--get",
-                    "--data-urlencode",
-                    &format!("q={query}"),
-                    "--data",
-                    "country=JP",
-                    "--data",
-                    "count=10",
-                    "--data",
-                    "text_decorations=false",
-                    "https://api.search.brave.com/res/v1/web/search",
-                ]);
-                input = format!("X-Subscription-Token: {key}\n");
-            } else {
-                let request = json!({"query":query, "search_depth":"basic", "max_results":10,
-                "exclude_domains":VIDEO_HOSTS, "include_answer":false});
-                command.args([
-                    "--header",
-                    "Content-Type: application/json",
-                    "--data-binary",
-                    &request.to_string(),
-                    "https://api.tavily.com/search",
-                ]);
-                input = format!("Authorization: Bearer {key}\n");
-            }
-        }
-    }
-    // File-backed output also lets us time out an unresponsive local adapter without
-    // waiting for an inherited stdout pipe to be closed by one of its descendants.
+fn brave_search(key: &str, query: &str) -> Result<Value> {
+    ensure!(!key.chars().any(char::is_control), "検索設定の値が不正です");
+    let mut command = Command::new("curl");
+    command.args([
+        "--disable",
+        "--fail",
+        "--silent",
+        "--show-error",
+        "--max-time",
+        "20",
+        "--header",
+        "@-",
+        "--get",
+        "--data-urlencode",
+        &format!("q={query}"),
+        "--data",
+        "country=JP",
+        "--data",
+        "count=10",
+        "--data",
+        "text_decorations=false",
+        "https://api.search.brave.com/res/v1/web/search",
+    ]);
+    let input = format!("X-Subscription-Token: {key}\n");
     let mut response = tempfile::tempfile()?;
     let mut child = command
         .stdin(Stdio::piped())
@@ -410,12 +362,8 @@ fn chapter_attribution(before: &str, after: &str, game: &str, edition: &str) -> 
     subject == edition || subject.strip_suffix('版') == Some(edition)
 }
 
-fn extract(response: &Value, source: &str, game: &str, edition: &str) -> BTreeSet<Term> {
-    let rows = if source == "brave" {
-        &response["web"]["results"]
-    } else {
-        &response["results"]
-    };
+fn extract(response: &Value, game: &str, edition: &str) -> BTreeSet<Term> {
+    let rows = &response["web"]["results"];
     let mut terms = BTreeSet::new();
     let game_key = compact(game);
     let edition_key = compact(edition);
@@ -424,13 +372,7 @@ fn extract(response: &Value, source: &str, game: &str, edition: &str) -> BTreeSe
             continue;
         };
         let title = row["title"].as_str().unwrap_or_default();
-        let snippet = row[if source == "brave" {
-            "description"
-        } else {
-            "content"
-        }]
-        .as_str()
-        .unwrap_or_default();
+        let snippet = row["description"].as_str().unwrap_or_default();
         let text = format!("{title}\n{snippet}");
         let text = MARKUP.replace_all(&text, "");
         let scope = compact(&text);
@@ -751,66 +693,62 @@ fn confused_prefix(text: &str, name: &str) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn frame(text: &str) -> Evidence {
         Evidence::new(0, text, "")
     }
 
     #[test]
-    fn clearing_search_settings_selects_the_next_provider_or_goes_offline() {
-        let mut settings = SearchSettings {
-            brave_key: Some("first".into()),
-            tavily_key: Some("second".into()),
-            command: Some("custom".into()),
-        };
-        assert!(matches!(
-            selected(&settings),
-            Some(Provider::Brave("first"))
-        ));
-        settings.brave_key = None;
-        assert!(matches!(
-            selected(&settings),
-            Some(Provider::Tavily("second"))
-        ));
-        settings.tavily_key = None;
-        assert!(matches!(selected(&settings), Some(Provider::Command(_))));
-        settings.command = None;
-        assert!(selected(&settings).is_none());
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn custom_search_fetches_missing_topics_once_and_keeps_terms_after_clear() -> Result<()> {
-        use std::os::unix::fs::PermissionsExt;
+    fn only_brave_fetches_missing_topics_once_and_cached_terms_survive_key_removal() -> Result<()> {
         let dir = tempfile::tempdir()?;
-        let path = dir.path().join("query tool");
-        fs::write(
-            &path,
-            r#"#!/bin/sh
-printf '%s\n' "$(cat)" >> "$0.calls"
-echo '{"results":[{"title":"星の旅 公式","url":"https://game.example.jp/world","content":"「赤の植物園」（別名「紅苑」）"}]}'
-"#,
-        )?;
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o700))?;
         let settings = SearchSettings {
-            command: Some(path),
-            ..Default::default()
+            brave_key: Some("key".into()),
         };
+        let mut queries = Vec::new();
         for search in [&settings, &settings, &SearchSettings::default()] {
-            let dict = load("星の旅", "", dir.path(), search);
+            let dict = load_with_search("星の旅", "", dir.path(), search, |key, query| {
+                assert_eq!(key, "key");
+                queries.push(query.to_owned());
+                Ok(json!({"web":{"results":[{
+                    "title":"星の旅 公式","url":"https://game.example.jp/world",
+                    "description":"「赤の植物園」（別名「紅苑」）"
+                }]}}))
+            });
             assert_eq!(
                 dict.resolve("紅苑に到着", &frame("場所：紅苑")),
                 "赤の植物園に到着"
             );
         }
-        let calls = fs::read_to_string(dir.path().join("query tool.calls"))?;
-        assert_eq!(calls.lines().count(), TOPICS.len());
-        for (line, (_, words)) in calls.lines().zip(TOPICS) {
-            let request: Value = serde_json::from_str(line)?;
-            assert_eq!(request.as_object().unwrap().len(), 1);
-            let query = request["query"].as_str().unwrap();
+        assert_eq!(queries.len(), TOPICS.len());
+        for (query, (_, words)) in queries.iter().zip(TOPICS) {
             assert!(query.starts_with("星の旅 ") && query.contains(words));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn retired_search_sources_still_contribute_saved_spellings_offline() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let game = "星の旅";
+        let id = cache_id(game, "");
+        for (source, name, alias) in [
+            ("tavily", "赤の植物園", "紅苑"),
+            ("command", "青い海岸", "蒼浜"),
+        ] {
+            fs::write(
+                dir.path().join(format!("{id}-{source}-official.json")),
+                json!({"game":game,"edition":"","entries":[{
+                    "name":name, "aliases":[alias], "url":"https://game.example.jp/world"
+                }]})
+                .to_string(),
+            )?;
+        }
+        let dict = load_with_search(game, "", dir.path(), &SearchSettings::default(), |_, _| {
+            panic!("no key configured")
+        });
+        assert_eq!(dict.resolve("紅苑", &frame("場所：紅苑")), "赤の植物園");
+        assert_eq!(dict.resolve("蒼浜", &frame("場所：蒼浜")), "青い海岸");
         Ok(())
     }
 
@@ -823,7 +761,7 @@ echo '{"results":[{"title":"星の旅 公式","url":"https://game.example.jp/wor
             {"title":"星の旅 HD版", "url":"https://www.youtube.com/watch?v=test", "description":"「動画の掲示板」"},
             {"title":"星の旅 HD版", "url":"https://blog.example.jp/tips", "description":"0:00 「動画の目次」"}
         ]}});
-        let entries = extract(&response, "brave", "星の旅", "HD版");
+        let entries = extract(&response, "星の旅", "HD版");
         assert!(
             entries
                 .iter()
@@ -846,12 +784,12 @@ echo '{"results":[{"title":"星の旅 公式","url":"https://game.example.jp/wor
     #[test]
     fn disambiguates_boss_forms_from_the_same_scene_without_inventing_an_epithet() {
         let game = "冒険家エリオットの千年物語";
-        let response = json!({"results":[{
+        let response = json!({"web":{"results":[{
             "title":format!("{game} ボス攻略"),"url":"https://appmedia.jp/el1000/80024932",
-            "content":"反逆者カイフリードの攻略。開闢の憎悪カイフリードの攻略。"
-        }]});
+            "description":"反逆者カイフリードの攻略。開闢の憎悪カイフリードの攻略。"
+        }]}});
         let dictionary = Dictionary {
-            entries: extract(&response, "tavily", game, ""),
+            entries: extract(&response, game, ""),
         };
         assert_eq!(
             dictionary.resolve("カイフリード戦", &frame("ボス：カイフリード")),
@@ -888,12 +826,12 @@ echo '{"results":[{"title":"星の旅 公式","url":"https://game.example.jp/wor
     #[test]
     fn corrects_a_glyph_only_with_a_confirming_spelling_and_preserves_numbers() {
         let game = "ユミアのアトリエ";
-        let response = json!({"results":[{
+        let response = json!({"web":{"results":[{
             "title":format!("{game} ワールド"),"url":"https://atelier.games/yumia/jp/world/",
-            "content":"リグナス地方の施設「アルボール植物園」"
-        }]});
+            "description":"リグナス地方の施設「アルボール植物園」"
+        }]}});
         let dictionary = Dictionary {
-            entries: extract(&response, "command", game, ""),
+            entries: extract(&response, game, ""),
         };
         let heading = "目標2 アルホール植物園の探索";
         assert_eq!(
@@ -1041,10 +979,10 @@ echo '{"results":[{"title":"星の旅 公式","url":"https://game.example.jp/wor
     #[test]
     fn search_keeps_chapter_names_paired_with_their_printed_number() {
         let url = "https://game.example.jp/guide";
-        let response = json!({"results":[{"url":url,"title":"物語 原作・章の紹介",
-            "content":"原作の章名は「CHAPTER ０２　海の朝」。選択肢「CHAPTER 3 北の港」や第三章の地名「北の港」もある。"}]});
+        let response = json!({"web":{"results":[{"url":url,"title":"物語 原作・章の紹介",
+            "description":"原作の章名は「CHAPTER ０２　海の朝」。選択肢「CHAPTER 3 北の港」や第三章の地名「北の港」もある。"}]}});
         let dictionary = Dictionary {
-            entries: extract(&response, "command", "物語", "原作"),
+            entries: extract(&response, "物語", "原作"),
         };
         assert_eq!(dictionary.chapter_title("2"), Some(("海の朝", url)));
         assert_eq!(dictionary.chapter_title("3"), None);
@@ -1053,7 +991,7 @@ echo '{"results":[{"title":"星の旅 公式","url":"https://game.example.jp/wor
     #[test]
     fn a_chapter_title_specific_to_another_edition_cannot_name_the_loaded_save() {
         let url = "https://game.example.jp/guide";
-        let row = |content| json!({"results":[{"url":url,"title":"海の町 Steam版とSwitch版の違い","content":content}]});
+        let row = |content| json!({"web":{"results":[{"url":url,"title":"海の町 Steam版とSwitch版の違い","description":content}]}});
         for source in [
             "Switch版限定の章名は「CHAPTER 3 北の港」。Steam版にはこの章名はありません。",
             "Steam版の章名は「CHAPTER 3 北の港」ではありません。",
@@ -1063,18 +1001,18 @@ echo '{"results":[{"title":"星の旅 公式","url":"https://game.example.jp/wor
             "章名は「CHAPTER 3 北の港」。",
         ] {
             let d = Dictionary {
-                entries: extract(&row(source), "command", "海の町", "Steam版"),
+                entries: extract(&row(source), "海の町", "Steam版"),
             };
             assert_eq!(d.chapter_title("3"), None, "{source}");
         }
         let editions =
             row("Switch版の章名は「CHAPTER 3 北の港」。Steam版の章名は「CHAPTER 3 南の海」です。");
         let steam = Dictionary {
-            entries: extract(&editions, "command", "海の町", "Steam版"),
+            entries: extract(&editions, "海の町", "Steam版"),
         };
         assert_eq!(steam.chapter_title("3"), Some(("南の海", url)));
         let unspecified = Dictionary {
-            entries: extract(&editions, "command", "海の町", ""),
+            entries: extract(&editions, "海の町", ""),
         };
         assert_eq!(unspecified.chapter_title("3"), None);
     }

@@ -1,7 +1,7 @@
 //! Shared entry points for the desktop review editor.
 use std::fs::File;
 use std::io::{BufRead, BufReader};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -48,12 +48,10 @@ pub fn analyze_with_overrides(
     )
 }
 
-/// Optional providers in order of preference. Never serialize the keys.
+/// Optional online dictionary search. Never serialize the key.
 #[derive(Clone, Default)]
 pub struct SearchSettings {
     pub brave_key: Option<String>,
-    pub tavily_key: Option<String>,
-    pub command: Option<PathBuf>,
 }
 
 pub fn analyze_with_search(

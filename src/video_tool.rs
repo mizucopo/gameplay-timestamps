@@ -1,6 +1,13 @@
 #[cfg(any(target_os = "macos", all(test, unix)))]
 use std::path::PathBuf;
-use std::{path::Path, process::Command};
+use std::{
+    io::{Read, Seek},
+    path::Path,
+    process::{Command, Stdio},
+    time::{Duration, Instant},
+};
+
+use anyhow::{Context, Result, bail, ensure};
 
 pub(crate) fn command(configured: Option<&Path>, name: &str) -> Command {
     if let Some(path) = configured {
@@ -27,6 +34,43 @@ pub(crate) fn command(configured: Option<&Path>, name: &str) -> Command {
     Command::new(name)
 }
 
+pub(crate) fn version(configured: Option<&Path>, name: &str) -> Result<String> {
+    // A wrapper can inherit stdout in a subprocess. Avoid waiting for pipe EOF.
+    let mut output = tempfile::tempfile()?;
+    let mut child = command(configured, name)
+        .arg("-version")
+        .stdin(Stdio::null())
+        .stdout(output.try_clone()?)
+        .stderr(Stdio::null())
+        .spawn()
+        .with_context(|| format!("{name} を起動できません"))?;
+    let start = Instant::now();
+    loop {
+        if let Some(status) = child.try_wait()? {
+            ensure!(status.success(), "{name} の実行に失敗しました（{status}）");
+            break;
+        }
+        if start.elapsed() >= Duration::from_secs(5) {
+            let _ = child.kill();
+            child.wait()?;
+            bail!("{name} の実行確認がタイムアウトしました");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    output.rewind()?;
+    let mut bytes = Vec::new();
+    output.take(512).read_to_end(&mut bytes)?;
+    let banner = String::from_utf8_lossy(&bytes);
+    let version = banner
+        .strip_prefix(&format!("{name} version "))
+        .and_then(|line| line.split_ascii_whitespace().next())
+        .filter(|version| version.len() <= 128 && version.bytes().all(|b| b.is_ascii_graphic()))
+        .with_context(|| {
+            format!("{name} のバージョン情報を確認できません。実行ファイルを確認してください")
+        })?;
+    Ok(version.to_owned())
+}
+
 #[cfg(any(target_os = "macos", all(test, unix)))]
 fn homebrew_fallback(name: &str, search: &std::ffi::OsStr, bin: &Path) -> Option<PathBuf> {
     use std::{io::ErrorKind, os::unix::fs::PermissionsExt};
@@ -51,9 +95,16 @@ fn homebrew_fallback(name: &str, search: &std::ffi::OsStr, bin: &Path) -> Option
 mod tests {
     use super::*;
     use crate::media::VideoTools;
-    use anyhow::Result;
     #[cfg(unix)]
     use std::fs;
+
+    #[test]
+    fn automatic_version_checks_identify_both_installed_tools() -> Result<()> {
+        let tools = VideoTools::default();
+        assert!(!tools.ffmpeg_version()?.is_empty());
+        assert!(!tools.ffprobe_version()?.is_empty());
+        Ok(())
+    }
 
     #[test]
     fn configured_tools_keep_their_paths_and_report_missing_executables() -> Result<()> {

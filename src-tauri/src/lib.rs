@@ -10,13 +10,13 @@ mod editor;
 #[cfg(target_os = "linux")]
 mod preview;
 pub mod settings;
-mod settings_window;
+mod settings_commands;
 mod text_import;
 mod thumbnail;
 
 use editor::Editor;
 use tauri::{
-    AppHandle, Manager, WindowEvent, Wry,
+    AppHandle, Manager, Wry,
     menu::{Menu, MenuItem, MenuItemKind, PredefinedMenuItem},
 };
 
@@ -50,26 +50,10 @@ pub fn run() {
         .menu(editor_menu)
         .on_menu_event(|app, event| {
             if event.id() == QUIT_EDITOR
-                && let Some(window) = app
-                    .get_webview_window(settings_window::LABEL)
-                    .or_else(|| app.get_webview_window("main"))
+                && let Some(window) = app.get_webview_window("main")
                 && let Err(error) = window.close()
             {
                 eprintln!("could not request main window close: {error}");
-            }
-        })
-        .on_window_event(|window, event| {
-            if window.label() == settings_window::LABEL && matches!(event, WindowEvent::Destroyed) {
-                settings_window::restore_main(window.app_handle());
-            }
-            if window.label() == "main"
-                && let WindowEvent::CloseRequested { api, .. } = event
-                && let Some(settings) = window
-                    .app_handle()
-                    .get_webview_window(settings_window::LABEL)
-            {
-                api.prevent_close();
-                let _ = settings.set_focus();
             }
         })
         .plugin(tauri_plugin_dialog::init())
@@ -110,14 +94,13 @@ pub fn run() {
             text_import::choose_description,
             editor::generate_thumbnail,
             editor::save_thumbnail,
-            settings_window::open_settings,
-            settings_window::close_settings,
-            settings_window::read_settings,
-            settings_window::check_gpu_assist,
-            settings_window::update_setting,
-            settings_window::choose_tool,
-            settings_window::plan_autosave_deletion,
-            settings_window::delete_autosaves,
+            settings_commands::read_settings,
+            settings_commands::check_setting,
+            settings_commands::check_gpu_assist,
+            settings_commands::update_setting,
+            settings_commands::choose_tool,
+            settings_commands::plan_autosave_deletion,
+            settings_commands::delete_autosaves,
         ])
         .run(tauri::generate_context!())
         .expect("failed to run Gameplay Timestamps");

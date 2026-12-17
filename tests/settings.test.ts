@@ -9,16 +9,41 @@ import { element } from "../src/lib/dom.js";
 
 vi.mock("@tauri-apps/api/app", () => ({ getVersion: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
-vi.mock("@tauri-apps/api/window", () => ({
-  getCurrentWindow: () => ({ onCloseRequested: vi.fn() }),
-}));
+
+Object.defineProperties(HTMLDialogElement.prototype, {
+  showModal: {
+    value(this: HTMLDialogElement) {
+      this.open = true;
+    },
+  },
+  close: {
+    value(this: HTMLDialogElement) {
+      this.open = false;
+      this.dispatchEvent(new Event("close"));
+    },
+  },
+});
+
+async function openDialog() {
+  const { showSettings, settingsDialog } = await import("../src/settings.js");
+  showSettings();
+  await vi.advanceTimersByTimeAsync(0);
+  return settingsDialog;
+}
+
+function change(id: string, value: string) {
+  const field = element(id, HTMLInputElement);
+  field.value = value;
+  field.dispatchEvent(new Event("input"));
+}
 
 beforeEach(() => {
   vi.resetModules();
   vi.resetAllMocks();
+  vi.mocked(getVersion).mockResolvedValue("3.12.4");
   vi.useFakeTimers();
   document.body.innerHTML = new DOMParser().parseFromString(
-    readFileSync("settings.html", "utf-8"),
+    readFileSync("index.html", "utf-8"),
     "text/html",
   ).body.innerHTML;
 });
@@ -28,70 +53,137 @@ afterEach(() => vi.useRealTimers());
 it("shows the running version even if settings cannot be read", async () => {
   vi.mocked(getVersion).mockResolvedValueOnce("3.12.4");
   vi.mocked(invoke).mockRejectedValueOnce(new Error("Settings unavailable"));
-  await import("../src/settings.js");
-  await vi.advanceTimersByTimeAsync(0);
+  await openDialog();
   const version = element("settings-version", HTMLElement);
   expect(version.hidden).toBe(false);
   expect(version.textContent).toBe("バージョン 3.12.4");
   expect(element("settings-status", HTMLElement).textContent).toBe("Settings unavailable");
 });
 
-it("restores search settings without exposing keys and saves edits and removals independently", async () => {
+it("leaves untouched masks alone and deletes only an explicitly cleared key", async () => {
   vi.mocked(getVersion).mockRejectedValueOnce(new Error("Version unavailable"));
-  const ipc = vi.mocked(invoke);
-  ipc.mockResolvedValueOnce({
+  const ipc = vi.mocked(invoke).mockResolvedValueOnce({
     gpuAssist: false,
     braveKeySet: true,
-    tavilyKeySet: false,
-    searchCommand: "/old/search",
+    geminiKeySet: true,
+    analysisKeySet: true,
     errors: {},
   });
-  await import("../src/settings.js");
-  await vi.advanceTimersByTimeAsync(0);
+  const dialog = await openDialog();
   expect(element("settings-version", HTMLElement).hidden).toBe(true);
   const brave = element("brave-key", HTMLInputElement);
-  const tavily = element("tavily-key", HTMLInputElement);
-  const command = element("search-command", HTMLInputElement);
   expect(brave.type).toBe("password");
-  expect(tavily.type).toBe("password");
   expect(brave.value).toBe("");
   expect(brave.placeholder).toBe("••••••••");
-  expect(tavily.placeholder).toBe("未設定");
-  expect(command.value).toBe("/old/search");
-
-  brave.value = "new-brave";
-  brave.dispatchEvent(new Event("input"));
-  tavily.value = "new-tavily";
-  tavily.dispatchEvent(new Event("input"));
-  ipc.mockResolvedValueOnce("/new/search");
-  element("browse-search-command", HTMLButtonElement).click();
+  brave.focus();
+  brave.blur();
+  change("analysis-model", "test");
   await vi.advanceTimersByTimeAsync(500);
-  expect(ipc).toHaveBeenCalledWith("choose_tool", { field: "searchCommand" });
-  expect(ipc).toHaveBeenCalledWith("update_setting", { field: "braveKey", value: "new-brave" });
-  expect(ipc).toHaveBeenCalledWith("update_setting", { field: "tavilyKey", value: "new-tavily" });
-  expect(ipc).toHaveBeenCalledWith("update_setting", {
-    field: "searchCommand",
-    value: "/new/search",
-  });
-  expect(tavily.placeholder).toBe("••••••••");
-
-  for (const input of [brave, tavily, command]) {
-    element(`clear-${input.id}`, HTMLButtonElement).click();
-    expect(input.value).toBe("");
-  }
+  expect(ipc.mock.calls.slice(1)).toEqual([
+    ["update_setting", { field: "analysisModel", value: "test" }],
+  ]);
+  brave.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace" }));
+  change("gemini-key", "replacement");
   await vi.advanceTimersByTimeAsync(500);
-  for (const field of ["braveKey", "tavilyKey", "searchCommand"]) {
-    expect(ipc).toHaveBeenCalledWith("update_setting", { field, value: "" });
-  }
   expect(brave.placeholder).toBe("未設定");
-  expect(tavily.placeholder).toBe("未設定");
+  change("gemini-key", "");
+  dialog.dispatchEvent(new Event("cancel", { cancelable: true }));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(ipc.mock.calls.slice(2)).toEqual([
+    ["update_setting", { field: "braveKey", value: "" }],
+    ["update_setting", { field: "geminiKey", value: "replacement" }],
+    ["update_setting", { field: "geminiKey", value: "" }],
+  ]);
+  expect(dialog.open).toBe(false);
+});
+
+it("flushes edits before testing credentials and ignores stale results after editing the URL", async () => {
+  const ipc = vi.mocked(invoke);
+  await openGpuSettings(false);
+  let finish!: (value: string) => void;
+  ipc
+    .mockResolvedValueOnce(undefined)
+    .mockResolvedValueOnce(undefined)
+    .mockReturnValueOnce(
+      new Promise<string>((resolve) => {
+        finish = resolve;
+      }),
+    );
+  change("analysis-base", "http://localhost:8100/v1");
+  change("analysis-key", "secret");
+  element("check-analysis-key", HTMLButtonElement).click();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(ipc.mock.calls.slice(1)).toEqual([
+    ["update_setting", { field: "analysisBase", value: "http://localhost:8100/v1" }],
+    ["update_setting", { field: "analysisKey", value: "secret" }],
+    ["check_setting", { field: "analysisKey", value: null }],
+  ]);
+  change("analysis-base", "http://localhost:8200/v1");
+  finish("古い結果");
+  await vi.advanceTimersByTimeAsync(0);
+  expect(element("analysis-key-result", HTMLElement).hidden).toBe(true);
+  element("close-settings", HTMLButtonElement).click();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(element("analysis-key", HTMLInputElement).value).toBe("");
+});
+
+it("does not check the previous credential after a failed save", async () => {
+  const ipc = vi.mocked(invoke);
+  await openGpuSettings(false);
+  ipc.mockRejectedValueOnce(new Error("保存失敗"));
+  change("brave-key", "replacement");
+  element("check-brave-key", HTMLButtonElement).click();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(ipc.mock.calls.map(([name]) => name)).toEqual(["read_settings", "update_setting"]);
+  expect(element("brave-key-error", HTMLElement).textContent).toBe("保存失敗");
+});
+
+it("checks each current tool path without saving or replacing it", async () => {
+  const ipc = vi
+    .mocked(invoke)
+    .mockResolvedValueOnce({ gpuAssist: false, ffmpegPath: "/tools/ffmpeg", errors: {} });
+  await openDialog();
+  ipc.mockResolvedValueOnce("指定パスで実行できました").mockRejectedValueOnce("自動検出に失敗");
+  element("check-ffmpeg-path", HTMLButtonElement).click();
+  element("check-ffprobe-path", HTMLButtonElement).click();
+  await vi.advanceTimersByTimeAsync(500);
+  expect(ipc.mock.calls.slice(1)).toEqual([
+    ["check_setting", { field: "ffmpegPath", value: "/tools/ffmpeg" }],
+    ["check_setting", { field: "ffprobePath", value: "" }],
+  ]);
+  expect(element("ffmpeg-path-result", HTMLElement).textContent).toBe("指定パスで実行できました");
+  expect(element("ffprobe-path-result", HTMLElement).textContent).toBe("自動検出に失敗");
+  expect(element("ffmpeg-path", HTMLInputElement).value).toBe("/tools/ffmpeg");
+  expect(element("ffprobe-path", HTMLInputElement).value).toBe("");
+});
+
+it("cancels the deletion confirmation before closing settings and shows save failures", async () => {
+  const ipc = vi.mocked(invoke);
+  await openGpuSettings(false);
+  const dialog = element("settings-dialog", HTMLDialogElement);
+  ipc.mockResolvedValueOnce({ videoId: 1, videoName: "test.mp4" });
+  element("delete-autosaves", HTMLButtonElement).click();
+  await vi.advanceTimersByTimeAsync(0);
+  const nested = element("confirm-delete-autosaves", HTMLDialogElement);
+  expect(nested.open).toBe(true);
+  nested.close();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(dialog.open).toBe(true);
+  expect(ipc.mock.calls.map(([name]) => name)).toEqual(["read_settings", "plan_autosave_deletion"]);
+  ipc.mockRejectedValueOnce(new Error("保存失敗"));
+  change("analysis-model", "test");
+  dialog.dispatchEvent(new Event("cancel", { cancelable: true }));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(dialog.open).toBe(true);
+  expect(element("analysis-model-error", HTMLElement).textContent).toBe("保存失敗");
+  element("close-settings", HTMLButtonElement).click();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(dialog.open).toBe(false);
 });
 
 async function openGpuSettings(gpuAssist: boolean | null): Promise<HTMLInputElement> {
-  vi.mocked(getVersion).mockResolvedValue("3.12.4");
   vi.mocked(invoke).mockResolvedValueOnce({ gpuAssist, errors: {} });
-  await import("../src/settings.js");
-  await vi.advanceTimersByTimeAsync(0);
+  await openDialog();
   return element("gpu-assist", HTMLInputElement);
 }
 

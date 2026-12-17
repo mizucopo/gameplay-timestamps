@@ -80,7 +80,7 @@ fn grouped_settings_read_attempts_access_only_once_even_when_locked() {
         let view = serde_json::to_value(view).unwrap();
         assert_eq!(
             view["errors"].as_object().unwrap().len(),
-            if unavailable { 4 } else { 0 }
+            if unavailable { 3 } else { 0 }
         );
         assert_eq!(backend.0.lock().unwrap().reads, 1);
     }
@@ -117,7 +117,7 @@ fn search_keys_survive_restart_without_disclosing_secrets_or_changing_other_keys
             .unwrap();
         let view = serde_json::to_value(view).unwrap();
         assert_eq!(view["braveKeySet"], true);
-        assert_eq!(view["tavilyKeySet"], true);
+        assert!(view.get("tavilyKeySet").is_none());
         assert!(!view.to_string().contains("secret"));
         assert!(!dir.path().join("settings.json").exists());
 

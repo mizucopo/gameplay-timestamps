@@ -166,35 +166,27 @@ def enter_path(path):
     subprocess.run(["xdotool", "key", "--clearmodifiers", "Return"], check=True, timeout=5)
 
 
-def verify_settings(execute, request, base_url, search_command):
+def verify_settings(execute, request, base_url):
     main = request("GET", "/window")
     config = Path(__file__).resolve().parents[1] / "src-tauri" / "tauri.conf.json"
     version = json.loads(config.read_text(encoding="utf-8"))["version"]
 
     def open_settings():
-        def gear_ready():
-            return execute("""
-                if (!document.body.inert) {
-                    document.querySelector('#open-settings').click();
+        execute("document.querySelector('#open-settings').click();")
+        wait_for(
+            "the modal settings form",
+            lambda: execute("""
+                const dialog = document.querySelector('#settings-dialog');
+                if (!dialog.open || document.querySelector('#analysis-model').matches(':disabled')) {
                     return false;
                 }
                 const game = document.querySelector('#game');
                 game.focus();
                 return document.activeElement !== game;
-            """)
-
-        wait_for("the inert main window", gear_ready)
-        settings = wait_for(
-            "the settings WebView",
-            lambda: next(
-                (handle for handle in request("GET", "/window/handles") if handle != main), None
-            ),
+            """),
         )
-        request("POST", "/window", {"handle": settings})
-        wait_for(
-            "the loaded settings form",
-            lambda: execute("return document.querySelector('#analysis-model:enabled') !== null;"),
-        )
+        if request("GET", "/window/handles") != [main]:
+            raise RuntimeError("Settings opened another WebView")
         wait_for(
             f"the running app version {version}",
             lambda: execute("""
@@ -202,48 +194,48 @@ def verify_settings(execute, request, base_url, search_command):
                 return label?.offsetHeight > 0 && label.innerText === arguments[0];
             """, f"バージョン {version}"),
         )
-        return settings
 
-    def edit_and_close(settings, value):
-        # Dispatch Escape in the same task as the input change, before the autosave debounce.
+    def edit_and_close(value):
+        # Native Escape dispatches cancel. Trigger it before the autosave debounce.
         execute(
             """
-            const [value, base, command] = arguments;
-            setTimeout(() => {
-                for (const [id, text] of [
-                    ['analysis-model', value], ['analysis-base', base], ['search-command', command]
-                ]) {
-                    const field = document.getElementById(id);
-                    field.value = text;
-                    field.dispatchEvent(new Event('input', { bubbles: true }));
-                }
-                document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-            }, 0);
+            const [value, base] = arguments;
+            for (const [id, text] of [['analysis-model', value], ['analysis-base', base]]) {
+                const field = document.getElementById(id);
+                field.value = text;
+                field.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+            document.querySelector('#settings-dialog').dispatchEvent(
+                new Event('cancel', {cancelable:true})
+            );
             """,
             value,
             base_url,
-            str(search_command),
         )
-        wait_for(
-            "the settings window to close",
-            lambda: settings not in request("GET", "/window/handles"),
-        )
-        request("POST", "/window", {"handle": main})
         wait_for(
             "focus restored to the settings button",
-            lambda: execute(
-                "return !document.body.inert && document.activeElement.id === 'open-settings';"
-            ),
+            lambda: execute("""
+                return !document.querySelector('#settings-dialog').open &&
+                    document.activeElement.id === 'open-settings';
+            """),
         )
 
     saved_model = "linux-settings-smoke"
-    edit_and_close(open_settings(), saved_model)
-    settings = open_settings()
+    open_settings()
+    edit_and_close(saved_model)
+    open_settings()
     if execute("return document.querySelector('#analysis-model').value;") != saved_model:
-        raise RuntimeError("The settings window did not restore the model saved on Escape")
-    if execute("return document.querySelector('#search-command').value;") != str(search_command):
-        raise RuntimeError("The settings window did not restore the custom dictionary search")
-    edit_and_close(settings, "")
+        raise RuntimeError("Settings did not restore the model saved on Escape")
+    for field in ["ffmpeg-path", "ffprobe-path", "analysis-key"]:
+        execute("document.getElementById('check-' + arguments[0]).click();", field)
+        wait_for(
+            f"a successful settings check for {field}",
+            lambda: execute("""
+                const result = document.getElementById(arguments[0] + '-result');
+                return !result.hidden && result.textContent.includes('できました');
+            """, field),
+        )
+    edit_and_close("")
 
 
 def import_ready(execute):
@@ -410,7 +402,12 @@ def verify(executable, work, fixture):
     }
     with webview(executable, work, env) as (execute, request):
         wait_for("the application controls", lambda: execute("return !!document.querySelector('#open-video');"))
-        verify_settings(execute, request, f"http://127.0.0.1:{fixture.server_port}/v1", search_command)
+        verify_settings(execute, request, f"http://127.0.0.1:{fixture.server_port}/v1")
+        # Emulate an old installation without offering the legacy field in the UI.
+        settings = next((work / "config").rglob("settings.json"))
+        values = json.loads(settings.read_text(encoding="utf-8"))
+        values["searchCommand"] = str(search_command)
+        settings.write_text(json.dumps(values), encoding="utf-8")
         execute("document.querySelector('#open-video').click();")
         enter_path(video)
 
@@ -434,7 +431,15 @@ def verify(executable, work, fixture):
             document.querySelector('#play').click();
         """)
         wait_for("video playback", lambda: execute("return document.querySelector('#video').currentTime > 0;"))
-        execute("document.querySelector('#video').pause();")
+        position = execute("""
+            document.querySelector('#open-settings').click();
+            const video = document.querySelector('#video');
+            return video.paused && video.currentTime;
+        """)
+        execute("document.querySelector('#close-settings').click();")
+        wait_for("settings to close", lambda: execute("return !document.querySelector('#settings-dialog').open;"))
+        if not position or execute("return document.querySelector('#video').currentTime;") != position:
+            raise RuntimeError("Opening settings did not preserve the video position")
         execute("""
             const title = document.querySelector('#game');
             title.value = 'Linux CI';
@@ -454,9 +459,8 @@ def verify(executable, work, fixture):
             raise RuntimeError(f"Missing decoded evidence frame or opening timestamp: {markers!r}")
         if fixture.received_model != "linux-discovered":
             raise RuntimeError("Clearing the model setting did not enable model discovery")
-        query = json.loads(search_command.with_suffix(".request").read_text(encoding="utf-8"))
-        if not query["query"].startswith("Linux CI "):
-            raise RuntimeError("The selected search command did not receive the game title")
+        if search_command.with_suffix(".request").exists():
+            raise RuntimeError("A legacy dictionary search command was executed")
         execute("document.querySelector('#save-text').click();")
         enter_path(output)
         wait_for("the exported timestamp file", output.is_file)

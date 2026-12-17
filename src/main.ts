@@ -1,5 +1,5 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { settingsDialog, showSettings, dismissSettings } from "./settings.js";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
 import { startUpdater } from "./lib/updater.js";
@@ -95,7 +95,7 @@ const refreshUpdater = startUpdater(
     game.value !== "" ||
     busy ||
     suspending ||
-    document.body.inert ||
+    settingsDialog.open ||
     gameChoice.open,
 );
 gameChoice.addEventListener("close", refreshUpdater);
@@ -141,29 +141,6 @@ function notice(message: string, error = false): void {
   status.textContent = message;
   status.classList.toggle("error", error);
   status.title = message;
-}
-
-function restoreEditor(): void {
-  document.body.inert = false;
-  refreshUpdater();
-  delete document.body.dataset.settingsOpen;
-  openSettings.focus();
-}
-
-async function showSettings(): Promise<void> {
-  if (document.body.inert || openSettings.disabled || suspending) {
-    return;
-  }
-  closeMenu();
-  document.body.inert = true;
-  refreshUpdater();
-  document.body.dataset.settingsOpen = "";
-  try {
-    await invoke("open_settings");
-  } catch (error) {
-    restoreEditor();
-    notice(errorMessage(error), true);
-  }
 }
 
 function duration(): number {
@@ -884,7 +861,7 @@ function editField(event: KeyboardEvent, field: HTMLInputElement): void {
 
 function handleShortcut(event: KeyboardEvent): void {
   if (
-    document.body.inert ||
+    settingsDialog.open ||
     suspending ||
     discard.open ||
     replaceMarkers.open ||
@@ -966,9 +943,28 @@ function handleShortcut(event: KeyboardEvent): void {
 }
 
 openVideo.addEventListener("click", () => void chooseVideo());
-void listen("settings-closed", restoreEditor)
-  .then(() => openSettings.addEventListener("click", () => void showSettings()))
-  .catch((error: unknown) => notice(errorMessage(error), true));
+// Moving focus to the gear must not cancel a pending marker edit.
+openSettings.addEventListener("mousedown", (event) => {
+  if (document.activeElement === start || document.activeElement === heading) {
+    event.preventDefault();
+  }
+});
+openSettings.addEventListener("click", () => {
+  if (settingsDialog.open || openSettings.disabled || suspending) {
+    return;
+  }
+  closeMenu();
+  video.pause();
+  playbackRevision++;
+  showSettings();
+  refreshUpdater();
+});
+settingsDialog.addEventListener("close", () => {
+  if (document.activeElement !== start && document.activeElement !== heading) {
+    openSettings.focus();
+  }
+  refreshUpdater();
+});
 element("analyze-form", HTMLFormElement).addEventListener("submit", (event) => {
   event.preventDefault();
   void analyzeVideo();
@@ -1061,7 +1057,10 @@ undo.addEventListener("click", () => changeHistory("undo"));
 redo.addEventListener("click", () => changeHistory("redo"));
 for (const input of [start, heading]) {
   input.addEventListener("keydown", (event) => editField(event, input));
-  input.addEventListener("blur", () => {
+  input.addEventListener("blur", (event) => {
+    if (settingsDialog.open || event.relatedTarget === openSettings) {
+      return;
+    }
     const marker = review.selected;
     input.value = marker ? (input === start ? formatTime(marker.start) : marker.heading) : "";
   });
@@ -1086,7 +1085,12 @@ document.addEventListener("pointerdown", (event) => {
 document.addEventListener("keydown", handleShortcut);
 void getCurrentWindow()
   .onCloseRequested(async (event) => {
-    if (busy || document.body.inert || suspending || gameChoice.open) {
+    if (settingsDialog.open) {
+      event.preventDefault();
+      await dismissSettings();
+      return;
+    }
+    if (busy || suspending || gameChoice.open) {
       event.preventDefault();
       return;
     }

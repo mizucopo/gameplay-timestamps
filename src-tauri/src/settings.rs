@@ -1,3 +1,5 @@
+mod check;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::ErrorKind;
@@ -25,8 +27,6 @@ pub enum SettingField {
     AnalysisKey,
     GeminiKey,
     BraveKey,
-    TavilyKey,
-    SearchCommand,
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -38,7 +38,6 @@ struct FileSettings {
     gpu_assist: Option<bool>,
     analysis_base: Option<String>,
     analysis_model: Option<String>,
-    search_command: Option<PathBuf>,
 }
 
 impl FileSettings {
@@ -56,22 +55,6 @@ impl FileSettings {
             ffprobe: self.ffprobe_path.clone(),
         }
     }
-
-    fn search(
-        &self,
-        known: &mut KnownKeys,
-        mut read: impl FnMut(Field, &mut bool) -> Result<Option<String>>,
-    ) -> Result<SearchSettings> {
-        let mut search = SearchSettings::default();
-        if let Some(key) = read(Field::Brave, &mut known.brave)? {
-            search.brave_key = Some(key);
-        } else if let Some(key) = read(Field::Tavily, &mut known.tavily)? {
-            search.tavily_key = Some(key);
-        } else if let Some(path) = &self.search_command {
-            search.command = Some(executable_path(path)?);
-        }
-        Ok(search)
-    }
 }
 
 #[derive(Serialize)]
@@ -82,7 +65,6 @@ pub struct SettingsView {
     analysis_key_set: bool,
     gemini_key_set: bool,
     brave_key_set: bool,
-    tavily_key_set: bool,
     errors: BTreeMap<SettingField, String>,
 }
 
@@ -91,7 +73,6 @@ struct KnownKeys {
     analysis: bool,
     gemini: bool,
     brave: bool,
-    tavily: bool,
 }
 
 pub struct Settings {
@@ -185,7 +166,6 @@ impl Settings {
             ),
             (Field::Gemini, SettingField::GeminiKey, &mut known.gemini),
             (Field::Brave, SettingField::BraveKey, &mut known.brave),
-            (Field::Tavily, SettingField::TavilyKey, &mut known.tavily),
         ] {
             if let Err(error) = record_key_read(read(key), &key.guard_path(&self.path), present) {
                 errors.insert(field, error);
@@ -196,7 +176,6 @@ impl Settings {
             analysis_key_set: known.analysis,
             gemini_key_set: known.gemini,
             brave_key_set: known.brave,
-            tavily_key_set: known.tavily,
             errors,
         })
     }
@@ -208,7 +187,6 @@ impl Settings {
             SettingField::AnalysisKey => Some((Field::Analysis, &mut known.analysis)),
             SettingField::GeminiKey => Some((Field::Gemini, &mut known.gemini)),
             SettingField::BraveKey => Some((Field::Brave, &mut known.brave)),
-            SettingField::TavilyKey => Some((Field::Tavily, &mut known.tavily)),
             _ => None,
         };
         if let Some((key, present)) = key {
@@ -249,13 +227,9 @@ impl Settings {
                 );
                 settings.analysis_model = value.map(str::to_owned);
             }
-            SettingField::SearchCommand => {
-                settings.search_command = value.map(Path::new).map(executable_path).transpose()?;
+            SettingField::AnalysisKey | SettingField::GeminiKey | SettingField::BraveKey => {
+                unreachable!()
             }
-            SettingField::AnalysisKey
-            | SettingField::GeminiKey
-            | SettingField::BraveKey
-            | SettingField::TavilyKey => unreachable!(),
         }
         let config_dir = self.path.parent().context("設定フォルダを取得できません")?;
         fs::create_dir_all(config_dir).context("設定フォルダを作成できません")?;
@@ -316,11 +290,11 @@ impl Settings {
         let settings = self.file()?;
         let mut read = self.operation_keys(&store);
         let model = settings.model(read(Field::Analysis, &mut known.analysis)?);
-        let search = settings.search(&mut known, read).unwrap_or_else(|error| {
-            // Never send a query to a different provider when the selected key cannot be read.
+        let brave_key = read(Field::Brave, &mut known.brave).unwrap_or_else(|error| {
             eprintln!("検索設定を読み取れないため、保存済みの辞書を使います: {error}");
-            SearchSettings::default()
+            None
         });
+        let search = SearchSettings { brave_key };
         Ok((settings.video_tools(), model, search, settings.gpu_assist))
     }
 
@@ -639,48 +613,34 @@ mod tests {
     }
 
     #[test]
-    fn search_uses_the_first_available_key_then_the_saved_command() {
-        let dir = tempfile::tempdir().unwrap();
+    fn retired_search_settings_are_ignored_even_when_present_on_disk() -> Result<()> {
+        let dir = tempfile::tempdir()?;
         let settings = test_settings(dir.path());
-        let exe = std::env::current_exe().unwrap();
-        settings
-            .set(
-                SettingField::SearchCommand,
-                Some(exe.to_str().unwrap().into()),
-            )
-            .unwrap();
-        let mut known = KnownKeys::default();
-        let saved = test_settings(dir.path()).file().unwrap();
-        let brave = saved
-            .search(&mut known, |field, _| match field {
-                Field::Brave => Ok(Some("brave".into())),
-                _ => panic!("should not read another key"),
-            })
-            .unwrap();
-        assert_eq!(brave.brave_key.as_deref(), Some("brave"));
-        assert!(brave.command.is_none());
-        let tavily = saved
-            .search(&mut known, |field, _| match field {
-                Field::Brave => Ok(None),
-                Field::Tavily => Ok(Some("tavily".into())),
-                _ => panic!("unexpected key"),
-            })
-            .unwrap();
-        assert_eq!(tavily.tavily_key.as_deref(), Some("tavily"));
-        assert!(
-            saved
-                .search(&mut known, |_, _| Err(keyring_error(locked_keyring())))
-                .is_err()
-        );
-        let command = saved.search(&mut known, |_, _| Ok(None)).unwrap();
-        assert_eq!(command.command.as_ref(), Some(&exe));
-        settings.set(SettingField::SearchCommand, None).unwrap();
-        let disabled = settings
-            .file()
-            .unwrap()
-            .search(&mut known, |_, _| Ok(None))
-            .unwrap();
-        assert!(disabled.command.is_none());
+        fs::write(
+            &settings.path,
+            serde_json::to_vec(&serde_json::json!({
+                "analysisModel": "test",
+                "searchCommand": std::env::current_exe()?
+            }))?,
+        )?;
+        let view = settings.read_fields(|field| match field {
+            Field::Brave => Ok(Some("saved".into())),
+            Field::Analysis | Field::Gemini => Ok(None),
+            Field::Tavily => panic!("should not request a retired key"),
+        })?;
+        let view = serde_json::to_value(view)?;
+        assert_eq!(view["braveKeySet"], true);
+        assert_eq!(view["analysisModel"], "test");
+        assert!(view.get("searchCommand").is_none());
+        assert!(view.get("tavilyKeySet").is_none());
+        for field in ["searchCommand", "tavilyKey"] {
+            assert!(serde_json::from_value::<SettingField>(field.into()).is_err());
+        }
+        settings.set(SettingField::GpuAssist, Some("false".into()))?;
+        let saved: serde_json::Value = serde_json::from_slice(&fs::read(&settings.path)?)?;
+        assert!(saved.get("searchCommand").is_none());
+        assert_eq!(saved["analysisModel"], "test");
+        Ok(())
     }
 
     #[test]
@@ -702,9 +662,6 @@ mod tests {
             (SettingField::AnalysisKey, "invalid\nkey"),
             (SettingField::GeminiKey, "invalid key"),
             (SettingField::BraveKey, "invalid\r\nkey"),
-            (SettingField::TavilyKey, "invalid key"),
-            (SettingField::SearchCommand, "relative/search"),
-            (SettingField::SearchCommand, dir.path().to_str().unwrap()),
         ] {
             assert!(settings.set(field, Some(invalid.into())).is_err());
             assert_eq!(saved, fs::read(&settings.path).unwrap());

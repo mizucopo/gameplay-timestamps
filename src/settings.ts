@@ -1,6 +1,5 @@
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 
 import { confirmDialog } from "./lib/confirm.js";
 import { element, errorMessage } from "./lib/dom.js";
@@ -15,13 +14,15 @@ const ids = {
   analysisKey: "analysis-key",
   geminiKey: "gemini-key",
   braveKey: "brave-key",
-  tavilyKey: "tavily-key",
-  searchCommand: "search-command",
 } as const;
 
 type Field = keyof typeof ids;
-type Tool = "ffmpegPath" | "ffprobePath" | "searchCommand";
-const keyFields = ["analysisKey", "geminiKey", "braveKey", "tavilyKey"] as const;
+const toolFields = ["ffmpegPath", "ffprobePath"] as const;
+type Tool = (typeof toolFields)[number];
+const keyFields = ["analysisKey", "geminiKey", "braveKey"] as const;
+
+const checkFields = [...toolFields, ...keyFields];
+type CheckField = (typeof checkFields)[number];
 
 interface SettingsView {
   ffmpegPath: string | null;
@@ -32,8 +33,6 @@ interface SettingsView {
   analysisKeySet: boolean;
   geminiKeySet: boolean;
   braveKeySet: boolean;
-  tavilyKeySet: boolean;
-  searchCommand: string | null;
   errors: Partial<Record<Field, string>>;
 }
 
@@ -47,6 +46,7 @@ interface AutosaveDeletion {
   failed: number;
 }
 
+export const settingsDialog = element("settings-dialog", HTMLDialogElement);
 const sections = document.querySelectorAll<HTMLFieldSetElement>(".settings-section");
 const status = element("settings-status", HTMLElement);
 const deleteAutosaves = element("delete-autosaves", HTMLButtonElement);
@@ -61,8 +61,11 @@ const fields = Object.keys(ids) as Field[];
 let loaded = false;
 let choosingPath = false;
 let closing = false;
-let deleting = false;
+let deletion: Promise<void> | undefined;
+const saveErrors = new Set<Field>();
 let failureCount = 0;
+let session = 0;
+const checks = new Map<Field, symbol>();
 
 function input(field: Field): HTMLInputElement {
   return element(ids[field], HTMLInputElement);
@@ -121,6 +124,7 @@ const saves = new SettingsSaves<Field>(async (field, value) => {
   } catch (error) {
     if (!saves.isPending(field)) {
       failureCount += 1;
+      saveErrors.add(field);
       fieldError(field, errorMessage(error));
     }
   } finally {
@@ -131,7 +135,60 @@ const saves = new SettingsSaves<Field>(async (field, value) => {
   }
 });
 
+function resetCheck(field: CheckField): void {
+  checks.delete(field);
+  element(`check-${ids[field]}`, HTMLButtonElement).disabled = false;
+  element(`${ids[field]}-result`, HTMLElement).hidden = true;
+}
+
+async function check(field: CheckField): Promise<void> {
+  const button = element(`check-${ids[field]}`, HTMLButtonElement);
+  const result = element(`${ids[field]}-result`, HTMLElement);
+  const token = Symbol();
+  checks.set(field, token);
+  button.disabled = true;
+  result.classList.remove("settings-error");
+  result.textContent = "確認中…";
+  result.hidden = false;
+  try {
+    const tool = field === "ffmpegPath" || field === "ffprobePath";
+    if (!tool) {
+      // Read the saved credential in Rust. Never test an old key or URL after a failed edit.
+      await saves.flush();
+      if (checks.get(field) !== token) {
+        return;
+      }
+      if (saveErrors.has(field) || (field === "analysisKey" && saveErrors.has("analysisBase"))) {
+        throw new Error("設定のエラーを解消してから再度お試しください。");
+      }
+    }
+    const message = await invoke<string>("check_setting", {
+      field,
+      value: tool ? input(field).value : null,
+    });
+    if (checks.get(field) === token) {
+      result.textContent = message;
+    }
+  } catch (error) {
+    if (checks.get(field) === token) {
+      result.classList.add("settings-error");
+      result.textContent = errorMessage(error);
+    }
+  } finally {
+    if (checks.get(field) === token) {
+      checks.delete(field);
+      button.disabled = false;
+    }
+  }
+}
+
 function edit(field: Field, value = input(field).value): void {
+  if (field === "analysisBase") {
+    resetCheck("analysisKey");
+  } else if (field !== "analysisModel" && field !== "gpuAssist") {
+    resetCheck(field);
+  }
+  saveErrors.delete(field);
   fieldError(field, "");
   if (field === "gpuAssist" || field === "ffmpegPath" || field === "ffprobePath") {
     gpuRevision += 1;
@@ -169,8 +226,12 @@ function enableFields(enabled: boolean): void {
   }
 }
 
-async function dismiss(): Promise<void> {
-  if (closing || choosingPath || deleting) {
+export async function dismissSettings(): Promise<void> {
+  if (deleteDialog.open) {
+    deleteDialog.close();
+    return;
+  }
+  if (!settingsDialog.open || closing || choosingPath) {
     return;
   }
   closing = true;
@@ -178,9 +239,17 @@ async function dismiss(): Promise<void> {
   const oldFailures = failureCount;
   enableFields(false);
   try {
+    // The nested dialog may already be closed while its close event is still queued.
+    await deletion;
     await saves.flush();
     if (oldFailures === failureCount) {
-      await invoke("close_settings");
+      session++;
+      gpuRevision++;
+      checks.clear();
+      for (const field of keyFields) {
+        input(field).value = "";
+      }
+      settingsDialog.close();
       return;
     }
   } catch (error) {
@@ -203,13 +272,15 @@ function reportDeletion(message: string, failed = false): void {
 }
 
 async function deleteSavedWork(): Promise<void> {
-  if (closing || deleting || choosingPath) {
+  if (closing || choosingPath) {
     return;
   }
-  deleting = true;
   deleteAutosaves.disabled = true;
   try {
     const { videoId, videoName } = await invoke<AutosaveDeletionPlan>("plan_autosave_deletion");
+    if (closing) {
+      return;
+    }
     element("delete-autosaves-heading", HTMLElement).textContent = videoName
       ? "他の動画の作業内容をすべて削除しますか？"
       : "すべての動画の作業内容を削除しますか？";
@@ -234,9 +305,10 @@ async function deleteSavedWork(): Promise<void> {
   } catch (error) {
     reportDeletion(`作業内容を削除できませんでした · ${errorMessage(error)}`, true);
   } finally {
-    deleting = false;
     deleteAutosaves.disabled = false;
-    deleteAutosaves.focus();
+    if (document.activeElement === document.body) {
+      deleteAutosaves.focus();
+    }
   }
 }
 
@@ -249,37 +321,89 @@ async function showVersion(): Promise<void> {
   }
 }
 
-async function initialize(): Promise<void> {
-  const window = getCurrentWindow();
-  await window.onCloseRequested((event) => {
-    event.preventDefault();
-    void dismiss();
-  });
-  document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !event.isComposing && !deleteDialog.open) {
-      event.preventDefault();
-      void dismiss();
-    }
-  });
+async function loadSettings(current: number): Promise<void> {
   const settings = await invoke<SettingsView>("read_settings");
+  if (current !== session || closing) {
+    return;
+  }
   input("ffmpegPath").value = settings.ffmpegPath ?? "";
   input("ffprobePath").value = settings.ffprobePath ?? "";
   input("analysisBase").value = settings.analysisBase ?? "";
   input("analysisModel").value = settings.analysisModel ?? "";
-  input("searchCommand").value = settings.searchCommand ?? "";
   for (const field of keyFields) {
     setKeyPlaceholder(field, settings[`${field}Set`]);
   }
-  for (const [field, message] of Object.entries(settings.errors)) {
-    fieldError(field as Field, message);
+  for (const field of fields) {
+    fieldError(field, settings.errors[field] ?? "");
   }
-  if (!closing) {
-    loaded = true;
-    enableFields(true);
-    input("ffmpegPath").focus();
-    savedGpu = settings.gpuAssist;
-    void checkGpu();
+  loaded = true;
+  enableFields(true);
+  savedGpu = settings.gpuAssist;
+  void checkGpu();
+}
+
+export function showSettings(): void {
+  const current = ++session;
+  closing = false;
+  loaded = false;
+  enableFields(false);
+  showStatus("");
+  reportDeletion("");
+  saveErrors.clear();
+  for (const field of fields) {
+    fieldError(field, "");
+    if (field !== "gpuAssist") {
+      input(field).value = "";
+    }
   }
+  for (const field of keyFields) {
+    setKeyPlaceholder(field, false);
+  }
+  for (const field of checkFields) {
+    resetCheck(field);
+  }
+  gpu.checked = false;
+  gpuStatus.textContent = "";
+  settingsDialog.showModal();
+  settingsDialog.scrollTop = 0;
+  void showVersion();
+  void loadSettings(current).catch((error: unknown) => {
+    if (current === session) {
+      showStatus(errorMessage(error));
+    }
+  });
+}
+
+settingsDialog.addEventListener("cancel", (event) => {
+  event.preventDefault();
+  void dismissSettings();
+});
+element("close-settings", HTMLButtonElement).addEventListener(
+  "click",
+  () => void dismissSettings(),
+);
+for (const field of checkFields) {
+  element(`check-${ids[field]}`, HTMLButtonElement).addEventListener(
+    "click",
+    () => void check(field),
+  );
+}
+
+for (const field of keyFields) {
+  const key = input(field);
+  // A placeholder has no characters for the browser to delete, so no input event fires.
+  key.addEventListener("keydown", (event) => {
+    if (
+      !event.isComposing &&
+      !event.repeat &&
+      !key.value &&
+      key.placeholder === "••••••••" &&
+      (event.key === "Backspace" || event.key === "Delete")
+    ) {
+      event.preventDefault();
+      edit(field, "");
+    }
+  });
 }
 
 for (const field of fields) {
@@ -306,16 +430,6 @@ element("browse-ffprobe", HTMLButtonElement).addEventListener(
   "click",
   () => void browse("ffprobePath"),
 );
-element("browse-search-command", HTMLButtonElement).addEventListener(
-  "click",
-  () => void browse("searchCommand"),
-);
-for (const field of [...keyFields, "searchCommand"] as const) {
-  element(`clear-${ids[field]}`, HTMLButtonElement).addEventListener("click", () => {
-    input(field).value = "";
-    edit(field);
-  });
-}
-deleteAutosaves.addEventListener("click", () => void deleteSavedWork());
-void showVersion();
-void initialize().catch((error: unknown) => showStatus(errorMessage(error)));
+deleteAutosaves.addEventListener("click", () => {
+  deletion = deleteSavedWork();
+});
