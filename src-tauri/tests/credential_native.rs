@@ -32,6 +32,8 @@ fn absent(entry: &Entry) -> bool {
 impl Fixtures {
     fn new() -> Self {
         let id = Uuid::new_v4();
+        #[cfg(target_os = "linux")]
+        let store = zbus_secret_service_keyring_store::Store::new().unwrap();
         // Keep the deployed IDs independent of the implementation under test.
         let [grouped, analysis, gemini, brave, tavily] = [
             "api-credentials",
@@ -40,7 +42,18 @@ impl Fixtures {
             "brave-search-api-key",
             "tavily-api-key",
         ]
-        .map(|account| Entry::new(&service(id), account).unwrap());
+        .map(|account| {
+            #[cfg(target_os = "linux")]
+            {
+                use keyring::api::CredentialStoreApi;
+                let modifiers = [("target", "default")].into();
+                store
+                    .build(&service(id), account, Some(&modifiers))
+                    .unwrap()
+            }
+            #[cfg(not(target_os = "linux"))]
+            Entry::new(&service(id), account).unwrap()
+        });
         assert!(
             [&grouped, &analysis, &gemini, &brave, &tavily]
                 .into_iter()
@@ -143,35 +156,81 @@ fn check_settings(settings: &Settings, [analysis, gemini, brave, tavily]: Keys<'
 }
 
 #[cfg(target_os = "linux")]
-fn check_missing_service(id: Uuid, directory: &std::path::Path, configured: bool) {
-    // No activation directory: the bus is reachable but org.freedesktop.secrets
-    // has no owner and cannot be started on demand.
-    let config = directory.join("empty-bus.conf");
-    fs::write(
-        &config,
-        r#"<busconfig>
+fn check_existing_linux_item(id: Uuid, settings: &Settings) {
+    use secret_service::{EncryptionType, blocking::SecretService};
+
+    // Seed the deployed keyring 3 item independently of the new store.
+    let ss = SecretService::connect(EncryptionType::Dh).unwrap();
+    let collection = ss.get_default_collection().unwrap();
+    let name = service(id);
+    let seed = |target| {
+        let attributes = [
+            ("service", name.as_str()),
+            ("username", "api-credentials"),
+            ("target", target),
+            ("application", "rust-keyring"),
+        ];
+        collection
+            .create_item(
+                "fixture",
+                attributes.into(),
+                b"1:3:-:old",
+                false,
+                "text/plain",
+            )
+            .unwrap()
+    };
+    let current = seed("default");
+    let other = seed("other");
+    check_settings(settings, [Some("old"), None, None, None]);
+    settings
+        .set(SettingField::AnalysisKey, Some("new".into()))
+        .unwrap();
+    assert!(current.get_secret().unwrap() == b"1:3:-:new");
+    settings.set(SettingField::AnalysisKey, None).unwrap();
+    check_settings(settings, [None; 4]);
+    assert!(other.get_secret().unwrap() == b"1:3:-:old");
+    other.delete().unwrap();
+}
+
+#[cfg(target_os = "linux")]
+fn check_unavailable_store(id: Uuid, directory: &std::path::Path, step: &str) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let mut session = Command::new("dbus-run-session");
+    let home = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .unwrap();
+    if step == "no-collection" {
+        // Let D-Bus activate Secret Service with a fresh, uninitialized keyring.
+        session
+            .env_remove("GNOME_KEYRING_CONTROL")
+            .env("HOME", home.path())
+            .env("XDG_RUNTIME_DIR", home.path())
+            .env("XDG_DATA_HOME", home.path().join("data"));
+    } else {
+        // A reachable bus without service activation.
+        let config = directory.join("empty-bus.conf");
+        fs::write(
+            &config,
+            r#"<busconfig>
         <type>session</type><listen>unix:tmpdir=/tmp</listen>
         <policy context="default">
             <allow user="*"/><allow send_destination="*"/><allow receive_sender="*"/>
         </policy>
     </busconfig>"#,
-    )
-    .unwrap();
+        )
+        .unwrap();
+        session.arg(format!("--config-file={}", config.display()));
+    }
     let cmd = restart();
-    let status = Command::new("dbus-run-session")
-        .arg(format!("--config-file={}", config.display()))
+    let status = session
         .arg("--")
         .arg(cmd.get_program())
         .args(cmd.get_args())
         .env(CHILD_ID, id.to_string())
-        .env(
-            STEP,
-            if configured {
-                "offline"
-            } else {
-                "unconfigured"
-            },
-        )
+        .env(STEP, step)
         .current_dir(directory)
         .status()
         .unwrap();
@@ -255,9 +314,24 @@ fn native_credential_round_trip() {
             return;
         }
         #[cfg(target_os = "linux")]
-        if step == "offline" {
+        if step == "no-collection" {
+            use gameplay_timestamps_lib::credentials::{Backend, OsBackend};
+            let name = service(id);
+            let backend = OsBackend { service: &name };
+            assert!(matches!(
+                backend.read("api-credentials"),
+                Err(Error::NoStorageAccess(_))
+            ));
+            assert!(matches!(
+                backend.delete("api-credentials"),
+                Err(Error::NoStorageAccess(_))
+            ));
+        }
+        #[cfg(target_os = "linux")]
+        if step == "offline" || step == "no-collection" {
             assert!(settings.analysis().is_err() && settings.thumbnail().is_err());
             assert!(settings.set(SettingField::AnalysisKey, None).is_err());
+            assert!(configured_path(&lock_path(&service(id)).unwrap()).exists());
             assert!(
                 settings
                     .set(SettingField::GeminiKey, Some("unavailable".into()))
@@ -288,6 +362,8 @@ fn native_credential_round_trip() {
         .unwrap();
     let file = dir.path().join("settings.json");
     let original = fs::read(&file).unwrap();
+    #[cfg(target_os = "linux")]
+    check_existing_linux_item(fixtures.id, &settings);
     let mut previous = [None; 4];
     for (index, keys) in states.into_iter().enumerate() {
         for (field, (key, old)) in [
@@ -307,8 +383,13 @@ fn native_credential_round_trip() {
         fixtures.check_entries(keys);
         #[cfg(target_os = "linux")]
         // After the first save only the shared marker protects the other field.
-        if index == 1 || index == 2 || index == states.len() - 1 {
-            check_missing_service(fixtures.id, dir.path(), keys.iter().any(Option::is_some));
+        if index == 1 || index == 2 {
+            check_unavailable_store(fixtures.id, dir.path(), "offline");
+            if index == 1 {
+                check_unavailable_store(fixtures.id, dir.path(), "no-collection");
+            }
+        } else if index == states.len() - 1 {
+            check_unavailable_store(fixtures.id, dir.path(), "unconfigured");
         }
         #[cfg(windows)]
         if index == 2 {
