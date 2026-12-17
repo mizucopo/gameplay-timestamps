@@ -9,6 +9,7 @@ import { SettingsSaves } from "./lib/settings-saves.js";
 const ids = {
   ffmpegPath: "ffmpeg-path",
   ffprobePath: "ffprobe-path",
+  gpuAssist: "gpu-assist",
   analysisBase: "analysis-base",
   analysisModel: "analysis-model",
   analysisKey: "analysis-key",
@@ -25,6 +26,7 @@ const keyFields = ["analysisKey", "geminiKey", "braveKey", "tavilyKey"] as const
 interface SettingsView {
   ffmpegPath: string | null;
   ffprobePath: string | null;
+  gpuAssist: boolean | null;
   analysisBase: string | null;
   analysisModel: string | null;
   analysisKeySet: boolean;
@@ -50,6 +52,11 @@ const status = element("settings-status", HTMLElement);
 const deleteAutosaves = element("delete-autosaves", HTMLButtonElement);
 const deleteDialog = element("confirm-delete-autosaves", HTMLDialogElement);
 const deletionStatus = element("autosave-deletion-status", HTMLElement);
+const gpu = input("gpuAssist");
+const gpuStatus = element("gpu-assist-status", HTMLElement);
+const videoEdits = new Set<Field>();
+let savedGpu: boolean | null = null;
+let gpuRevision = 0;
 const fields = Object.keys(ids) as Field[];
 let loaded = false;
 let choosingPath = false;
@@ -81,9 +88,33 @@ function setKeyPlaceholder(field: Field, configured: boolean): void {
   input(field).placeholder = configured ? "••••••••" : "未設定";
 }
 
+async function checkGpu(): Promise<void> {
+  gpu.checked = savedGpu ?? false;
+  gpuStatus.classList.remove("available");
+  if (savedGpu === false) {
+    gpuStatus.textContent = "手動オフ · CPU を使用";
+    return;
+  }
+  const revision = ++gpuRevision;
+  gpuStatus.textContent = savedGpu ? "手動オン · 利用可否を確認中…" : "利用可否を確認中…";
+  const { available, reason } = await invoke<{ available: boolean; reason: string }>(
+    "check_gpu_assist",
+  ).catch((error: unknown) => ({ available: false, reason: errorMessage(error) }));
+  if (revision !== gpuRevision) {
+    return;
+  }
+  gpu.checked = savedGpu ?? available;
+  const mode = savedGpu ? "手動オン" : available ? "初期オン" : "初期オフ";
+  gpuStatus.classList.toggle("available", available);
+  gpuStatus.textContent = `${available ? "利用可能" : "利用不可"} · ${mode} · ${reason}`;
+}
+
 const saves = new SettingsSaves<Field>(async (field, value) => {
   try {
     await invoke("update_setting", { field, value });
+    if (field === "gpuAssist") {
+      savedGpu = value === "" ? null : value === "true";
+    }
     if (keyFields.some((key) => key === field)) {
       setKeyPlaceholder(field, Boolean(value.trim()));
     }
@@ -92,12 +123,26 @@ const saves = new SettingsSaves<Field>(async (field, value) => {
       failureCount += 1;
       fieldError(field, errorMessage(error));
     }
+  } finally {
+    // Check the saved combination only once, even when both tool paths changed together.
+    if (!saves.isPending(field) && videoEdits.delete(field) && !videoEdits.size && !closing) {
+      void checkGpu();
+    }
   }
 });
 
-function edit(field: Field): void {
+function edit(field: Field, value = input(field).value): void {
   fieldError(field, "");
-  saves.edit(field, input(field).value);
+  if (field === "gpuAssist" || field === "ffmpegPath" || field === "ffprobePath") {
+    gpuRevision += 1;
+    videoEdits.add(field);
+    gpuStatus.classList.remove("available");
+    gpuStatus.textContent = "設定を保存中…";
+    if (!videoEdits.has("gpuAssist")) {
+      gpu.checked = savedGpu ?? false;
+    }
+  }
+  saves.edit(field, value);
 }
 
 async function browse(field: Tool): Promise<void> {
@@ -143,6 +188,9 @@ async function dismiss(): Promise<void> {
   }
   closing = false;
   enableFields(loaded);
+  if (loaded) {
+    void checkGpu();
+  }
   if (focused instanceof HTMLElement) {
     focused.focus();
   }
@@ -229,10 +277,15 @@ async function initialize(): Promise<void> {
     loaded = true;
     enableFields(true);
     input("ffmpegPath").focus();
+    savedGpu = settings.gpuAssist;
+    void checkGpu();
   }
 }
 
 for (const field of fields) {
+  if (field === "gpuAssist") {
+    continue;
+  }
   input(field).addEventListener("input", (event) => {
     if (!(event instanceof InputEvent && event.isComposing)) {
       edit(field);
@@ -240,6 +293,11 @@ for (const field of fields) {
   });
   input(field).addEventListener("compositionend", () => edit(field));
 }
+gpu.addEventListener("change", () => edit("gpuAssist", String(gpu.checked)));
+element("reset-gpu-assist", HTMLButtonElement).addEventListener("click", () => {
+  gpu.checked = false;
+  edit("gpuAssist", "");
+});
 element("browse-ffmpeg", HTMLButtonElement).addEventListener(
   "click",
   () => void browse("ffmpegPath"),

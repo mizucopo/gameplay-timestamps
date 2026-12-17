@@ -8,6 +8,8 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+pub(crate) mod gpu;
+
 pub struct Frame {
     pub second: u64,
     pub jpeg: Vec<u8>,
@@ -28,7 +30,11 @@ pub struct VideoTools {
 
 impl VideoTools {
     pub(crate) fn source<'a>(&'a self, path: &'a Path) -> VideoSource<'a> {
-        VideoSource { path, tools: self }
+        VideoSource {
+            path,
+            tools: self,
+            staged: None,
+        }
     }
 
     pub(crate) fn ffprobe(&self) -> Command {
@@ -55,6 +61,7 @@ impl VideoTools {
 pub(crate) struct VideoSource<'a> {
     pub(crate) path: &'a Path,
     pub(crate) tools: &'a VideoTools,
+    pub(crate) staged: Option<&'a gpu::StagedFrames>,
 }
 
 #[cfg(test)]
@@ -80,6 +87,25 @@ struct Stream {
     codec_type: String,
     start_time: Option<String>,
     tags: Option<Tags>,
+    pix_fmt: Option<String>,
+    duration: Option<String>,
+    #[serde(default)]
+    side_data_list: Vec<SideData>,
+}
+
+#[derive(Deserialize)]
+struct SideData {
+    side_data_type: Option<String>,
+}
+
+impl Probe {
+    fn starts_at_origin(&self, stream: &Stream) -> bool {
+        stream.start_time == self.format.start_time
+            && stream
+                .start_time
+                .as_deref()
+                .is_some_and(|value| value.parse::<f64>().is_ok_and(f64::is_finite))
+    }
 }
 
 #[derive(Deserialize)]
@@ -93,22 +119,24 @@ struct Tags {
     language: Option<String>,
 }
 
-fn probe(video: VideoSource<'_>, only_video: bool) -> Result<Probe> {
+fn probe_command(video: VideoSource<'_>, only_video: bool, entries: &str) -> Command {
     let mut cmd = video.tools.ffprobe();
     if only_video {
         cmd.args(["-select_streams", "V:0"]);
     }
-    let output = cmd
-        .args([
-            "-show_entries",
-            "stream=index,codec_type,start_time:stream_tags=language:format=start_time,duration",
-            "-of",
-            "json",
-            "-i",
-        ])
-        .arg(video.path)
-        .output()
-        .context("ffprobe を起動できません")?;
+    cmd.args(["-show_entries", entries, "-of", "json", "-i"])
+        .arg(video.path);
+    cmd
+}
+
+fn probe(video: VideoSource<'_>, only_video: bool) -> Result<Probe> {
+    let output = probe_command(
+        video,
+        only_video,
+        "stream=index,codec_type,start_time:stream_tags=language:format=start_time,duration",
+    )
+    .output()
+    .context("ffprobe を起動できません")?;
     ensure!(
         output.status.success(),
         "ffprobe: {}",
@@ -212,31 +240,38 @@ fn first_playback_second(video: VideoSource<'_>) -> Result<u64> {
         .context("映像フレームの PTS を読み取れません")
 }
 
+fn origin_filter(step: u32, transfer: &str) -> String {
+    format!(
+        "setpts=PTS-STARTPTS,fps=1/{step}:start_time=0:round=up:eof_action=pass,{transfer}{FRAME_SCALE}"
+    )
+}
+
+fn jpeg_output(mut decoder: Command, filter: &str) -> Command {
+    decoder.args([
+        "-map", "0:V:0", "-vf", filter, "-c:v", "mjpeg", "-q:v", "3", "-f", "mpjpeg", "pipe:1",
+    ]);
+    decoder
+}
+
 /// Sample the screen at the first whole playback second containing video and
 /// every step seconds thereafter. A held VFR picture remains on screen until
 /// the following source PTS.
 pub fn scan(
     video: VideoSource<'_>,
     step: u32,
-    mut on_frame: impl FnMut(Frame) -> Result<()>,
+    on_frame: impl FnMut(Frame) -> Result<()>,
 ) -> Result<()> {
     ensure!(step > 0, "映像の走査間隔は 1 秒以上にしてください");
+    if step == crate::SCAN_STEP
+        && let Some(staged) = video.staged
+    {
+        return staged.replay(on_frame);
+    }
     let info = probe(video, true)?;
     let stream = info.streams.first().context("映像トラックがありません")?;
-    let (mut decoder, filter, first_second) = if stream.start_time == info.format.start_time
-        && stream
-            .start_time
-            .as_deref()
-            .is_some_and(|value| value.parse::<f64>().is_ok_and(f64::is_finite))
-    {
+    let (decoder, filter, first_second) = if info.starts_at_origin(stream) {
         // At the playback origin the stream-relative and absolute grids agree.
-        (
-            ffmpeg_input(video),
-            format!(
-                "setpts=PTS-STARTPTS,fps=1/{step}:start_time=0:round=up:eof_action=pass,{FRAME_SCALE}"
-            ),
-            0,
-        )
+        (ffmpeg_input(video), origin_filter(step, ""), 0)
     } else {
         // Run the same integer-second filter as sparse seeks before selecting
         // the requested stride. Do not pad a missing first or last picture.
@@ -256,10 +291,16 @@ pub fn scan(
             first,
         )
     };
+    stream_frames(jpeg_output(decoder, &filter), first_second, step, on_frame)
+}
+
+fn stream_frames(
+    mut decoder: Command,
+    first_second: u64,
+    step: u32,
+    mut on_frame: impl FnMut(Frame) -> Result<()>,
+) -> Result<()> {
     let mut child = decoder
-        .args([
-            "-map", "0:V:0", "-vf", &filter, "-c:v", "mjpeg", "-q:v", "3", "-f", "mpjpeg", "pipe:1",
-        ])
         .stdout(Stdio::piped())
         .spawn()
         .context("ffmpeg を起動できません")?;

@@ -16,19 +16,18 @@
 
 ### OS 別の配布ファイル
 
-[GitHub Releases](https://github.com/mizucopo/gameplay-timestamps/releases) から、お使いの PC に合う配布ファイルをダウンロードします。ZIP は展開してから開いてください。
+[最新安定版](https://github.com/mizucopo/gameplay-timestamps/releases/latest) の「Assets」から、お使いの PC に合うファイルをダウンロードします。[3.0.6](https://github.com/mizucopo/gameplay-timestamps/releases/tag/3.0.6) の配布ファイルは次のとおりです。
 
-| OS                     | 配布ファイルの末尾      | 起動するファイル                                                                                                      |
-| ---------------------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| Windows x64            | `windows-x64.zip`       | `gameplay-timestamps.exe`                                                                                             |
-| Windows ARM64          | `windows-arm64.zip`     | `gameplay-timestamps.exe`                                                                                             |
-| macOS（Apple Silicon） | `macos-arm64.zip`       | `Gameplay Timestamps.app`                                                                                             |
-| Linux x86_64           | `linux-x86_64.AppImage` | [AppImage](#linux-x86_64-で起動する)                                                                                  |
-| Linux x86_64（ZIP 版） | `linux-x86_64.zip`      | [`gameplay-timestamps`](https://github.com/mizucopo/gameplay-timestamps/blob/3.0.6/README.md#linux-x86_64-で起動する) |
+| OS                     | ZIP の末尾          | 展開後に起動するファイル                          |
+| ---------------------- | ------------------- | ------------------------------------------------- |
+| Windows x64            | `windows-x64.zip`   | `gameplay-timestamps.exe`                         |
+| Windows ARM64          | `windows-arm64.zip` | `gameplay-timestamps.exe`                         |
+| macOS（Apple Silicon） | `macos-arm64.zip`   | `Gameplay Timestamps.app`                         |
+| Linux x86_64           | `linux-x86_64.zip`  | [`gameplay-timestamps`](#linux-x86_64-で起動する) |
 
-Linux 版はリリースによって配布形式が異なります。公開済みの ZIP で実行ファイル名が異なる場合は、展開したファイル名に読み替えてください。
+**Linux x86_64 版 3.0.6** の配布ファイルは [`gameplay-timestamps-3.0.6-linux-x86_64.zip`](https://github.com/mizucopo/gameplay-timestamps/releases/download/3.0.6/gameplay-timestamps-3.0.6-linux-x86_64.zip) のみです。
 
-Linux と macOS の対応版では、起動時に安定版の更新が見つかると通知します。更新は「更新して再起動」を選択したときにだけ適用されます。Windows 版は新しい ZIP を手動で入れ替えてください。
+3.0.6 はアプリ内更新に対応していません。新版をダウンロードして手動で入れ替えてください。アプリ内更新を利用できるのは、Linux と macOS の対応する公開版に限ります。
 
 ### FFmpeg の準備
 
@@ -38,19 +37,21 @@ Linux と macOS の対応版では、起動時に安定版の更新が見つか�
 
 ### Linux x86_64 で起動する
 
-以下は AppImage 版の手順です。Linux 版は Ubuntu 22.04 x86_64 を基準にビルドしています。WebKitGTK 4.1 と GTK 3 が必要です。AppImage には H.264／AAC の MP4 プレビュー用の GStreamer プラグインを同梱します。Ubuntu 22.04 のパッケージ名は次のとおりです。
+3.0.6 の起動には WebKitGTK 4.1 と GTK 3 が必要です。Ubuntu 22.04 では、ZIP の展開に使う `unzip` と、H.264／AAC の MP4 プレビューに使う GStreamer プラグインも一緒にインストールします。
 
 ```sh
-sudo apt install libfuse2 libwebkit2gtk-4.1-0 libgtk-3-0
+sudo apt install unzip libwebkit2gtk-4.1-0 libgtk-3-0 \
+  gstreamer1.0-plugins-good gstreamer1.0-libav
 ```
 
 自動解析やサムネイル作成には FFmpeg 6.1 以降の `ffmpeg` と `ffprobe` を用意してください。Ubuntu 22.04 標準の FFmpeg 4.4 には、画像の抽出に使う `-fps_mode` がありません。
 
-ダウンロードした AppImage は自分が書き込める場所に置き、ファイル名を `gameplay-timestamps.AppImage` に変更して次を実行します。
+ZIP を保存したディレクトリで次のコマンドを実行します。
 
 ```sh
-chmod +x gameplay-timestamps.AppImage
-./gameplay-timestamps.AppImage
+unzip gameplay-timestamps-3.0.6-linux-x86_64.zip -d gameplay-timestamps-3.0.6
+cd gameplay-timestamps-3.0.6
+./gameplay-timestamps
 ```
 
 動画プレビューは `127.0.0.1` を使い、選択した録画を同じ PC のアプリ内で読み込みます。
@@ -110,6 +111,12 @@ llama-server -m /path/to/Qwen3VL-8B-Instruct-Q4_K_M.gguf \
   --mmproj /path/to/mmproj-Qwen3VL-8B-Instruct-Q8_0.gguf \
   --host 127.0.0.1 --port 8000 -c 16384
 ```
+
+### 解析用フレームの GPU 支援
+
+右上の歯車から「動画処理」→「GPU支援を使う」を選べます。初期値は、開いている録画で CPU と GPU の画像と取得時間を比べて決まります。録画を開いていないときはテスト映像で確認します。手動で選んだオン・オフは次の起動後も残ります。「初期値に戻す」で自動判定に戻せます。
+
+オンでも、解析時に同じ画像をより速く取得できると確認した場合だけ GPU を使います。抽出が60枚未満の場合や、回転指定のある録画、単発のシークには CPU を使います。GPU での取得に失敗した場合は CPU でやり直します。「解析完了」に使用した方式と切り替えた理由が表示されます。[判定方法と一時保存](docs/background-features.md#解析用フレームの-gpu-支援)
 
 ### 旧版からの移行
 

@@ -8,6 +8,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use crate::media;
 
 pub use media::VideoTools;
+pub use media::gpu::GpuStatus;
 
 const THUMBNAILS: usize = 12;
 const WAVEFORM_BINS: usize = 960;
