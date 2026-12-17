@@ -194,35 +194,43 @@ fn check_existing_linux_item(id: Uuid, settings: &Settings) {
 }
 
 #[cfg(target_os = "linux")]
-fn check_missing_service(id: Uuid, directory: &std::path::Path, configured: bool) {
-    // No activation directory: the bus is reachable but org.freedesktop.secrets
-    // has no owner and cannot be started on demand.
-    let config = directory.join("empty-bus.conf");
-    fs::write(
-        &config,
-        r#"<busconfig>
+fn check_unavailable_store(id: Uuid, directory: &std::path::Path, step: &str) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let mut session = Command::new("dbus-run-session");
+    let home = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .unwrap();
+    if step == "no-collection" {
+        // Let D-Bus activate Secret Service with a fresh, uninitialized keyring.
+        session
+            .env_remove("GNOME_KEYRING_CONTROL")
+            .env("HOME", home.path())
+            .env("XDG_RUNTIME_DIR", home.path())
+            .env("XDG_DATA_HOME", home.path().join("data"));
+    } else {
+        // A reachable bus without service activation.
+        let config = directory.join("empty-bus.conf");
+        fs::write(
+            &config,
+            r#"<busconfig>
         <type>session</type><listen>unix:tmpdir=/tmp</listen>
         <policy context="default">
             <allow user="*"/><allow send_destination="*"/><allow receive_sender="*"/>
         </policy>
     </busconfig>"#,
-    )
-    .unwrap();
+        )
+        .unwrap();
+        session.arg(format!("--config-file={}", config.display()));
+    }
     let cmd = restart();
-    let status = Command::new("dbus-run-session")
-        .arg(format!("--config-file={}", config.display()))
+    let status = session
         .arg("--")
         .arg(cmd.get_program())
         .args(cmd.get_args())
         .env(CHILD_ID, id.to_string())
-        .env(
-            STEP,
-            if configured {
-                "offline"
-            } else {
-                "unconfigured"
-            },
-        )
+        .env(STEP, step)
         .current_dir(directory)
         .status()
         .unwrap();
@@ -306,9 +314,24 @@ fn native_credential_round_trip() {
             return;
         }
         #[cfg(target_os = "linux")]
-        if step == "offline" {
+        if step == "no-collection" {
+            use gameplay_timestamps_lib::credentials::{Backend, OsBackend};
+            let name = service(id);
+            let backend = OsBackend { service: &name };
+            assert!(matches!(
+                backend.read("api-credentials"),
+                Err(Error::NoStorageAccess(_))
+            ));
+            assert!(matches!(
+                backend.delete("api-credentials"),
+                Err(Error::NoStorageAccess(_))
+            ));
+        }
+        #[cfg(target_os = "linux")]
+        if step == "offline" || step == "no-collection" {
             assert!(settings.analysis().is_err() && settings.thumbnail().is_err());
             assert!(settings.set(SettingField::AnalysisKey, None).is_err());
+            assert!(configured_path(&lock_path(&service(id)).unwrap()).exists());
             assert!(
                 settings
                     .set(SettingField::GeminiKey, Some("unavailable".into()))
@@ -360,8 +383,13 @@ fn native_credential_round_trip() {
         fixtures.check_entries(keys);
         #[cfg(target_os = "linux")]
         // After the first save only the shared marker protects the other field.
-        if index == 1 || index == 2 || index == states.len() - 1 {
-            check_missing_service(fixtures.id, dir.path(), keys.iter().any(Option::is_some));
+        if index == 1 || index == 2 {
+            check_unavailable_store(fixtures.id, dir.path(), "offline");
+            if index == 1 {
+                check_unavailable_store(fixtures.id, dir.path(), "no-collection");
+            }
+        } else if index == states.len() - 1 {
+            check_unavailable_store(fixtures.id, dir.path(), "unconfigured");
         }
         #[cfg(windows)]
         if index == 2 {

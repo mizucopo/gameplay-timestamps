@@ -165,6 +165,23 @@ impl OsBackend<'_> {
             std::io::Error::from(std::io::ErrorKind::Unsupported),
         )))
     }
+
+    fn confirm_absence() -> keyring::Result<()> {
+        #[cfg(target_os = "linux")]
+        {
+            use secret_service::{EncryptionType, blocking::SecretService};
+            use zbus_secret_service_keyring_store::errors::{decode_error, platform_failure};
+
+            // An empty service-wide search can also mean there is no usable
+            // default collection. Never clear a presence marker in that case.
+            let service = SecretService::connect(EncryptionType::Dh).map_err(platform_failure)?;
+            service
+                .get_default_collection()
+                .and_then(|collection| collection.ensure_unlocked())
+                .map_err(decode_error)?;
+        }
+        Ok(())
+    }
 }
 impl Backend for OsBackend<'_> {
     fn read(&self, account: &str) -> keyring::Result<Option<String>> {
@@ -178,7 +195,7 @@ impl Backend for OsBackend<'_> {
         };
         match result {
             Ok(value) => Ok(Some(value)),
-            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(keyring::Error::NoEntry) => Self::confirm_absence().map(|()| None),
             Err(error) => Err(error),
         }
     }
@@ -191,7 +208,7 @@ impl Backend for OsBackend<'_> {
     }
     fn delete(&self, account: &str) -> keyring::Result<()> {
         match self.entry(account)?.delete_credential() {
-            Err(keyring::Error::NoEntry) => Ok(()),
+            Err(keyring::Error::NoEntry) => Self::confirm_absence(),
             result => result,
         }
     }
