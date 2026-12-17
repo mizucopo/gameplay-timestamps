@@ -48,6 +48,7 @@ const SCAN_STEP: u32 = 1;
 struct AnalysisSettings<'a> {
     model: ModelOverrides,
     video_tools: VideoTools,
+    gpu_assist: bool,
     dictionary_cache: PathBuf,
     search: SearchSettings,
     use_ocr: bool,
@@ -59,6 +60,7 @@ impl AnalysisSettings<'_> {
         Self {
             model: model.clone(),
             video_tools: tools.clone(),
+            gpu_assist: false,
             dictionary_cache: default_cache(),
             search: search.clone(),
             use_ocr: true,
@@ -91,7 +93,7 @@ fn generate(
     output: &Path,
     settings: AnalysisSettings<'_>,
     scan: impl FnOnce(&analyze::Analyzer<'_>, media::VideoSource<'_>) -> Result<analyze::Scan>,
-) -> Result<()> {
+) -> Result<String> {
     ensure!(!game.trim().is_empty(), "ゲームタイトルが空です");
     let video = video.canonicalize().context("動画ファイルを開けません")?;
     ensure!(video.is_file(), "動画ファイルを指定してください");
@@ -127,19 +129,25 @@ fn generate(
         use_ocr: settings.use_ocr,
         ocr_reader: settings.ocr_reader,
     };
-    let mut scan = scan(&analyzer, video)?;
+    let (frames, extraction) = media::gpu::prepare(video, settings.gpu_assist)?;
+    let scan_video = media::VideoSource {
+        staged: frames.as_ref(),
+        ..video
+    };
+    let mut scan = scan(&analyzer, scan_video)?;
     let mut drops = item::Drops::default();
     let mut visits = visit::Tracker::default();
     let mut story = story::Tracker::default();
     let (mut phases, last_sample) = notice::supplement(
         &analyzer,
-        video,
+        scan_video,
         SCAN_STEP,
         &mut scan,
         &mut drops,
         &mut visits,
         &mut story,
     )?;
+    drop(frames);
     speech::supplement(&analyzer, video, &subtitles, &mut scan)?;
     let mut events = scan.events;
     meetings::qualify(&mut events, &analyzer, video)?;
@@ -177,7 +185,8 @@ fn generate(
     scenario::supplement(&mut events, &analyzer, video)?;
     story::supplement(story, &mut events, &analyzer, video)?;
     description::write(work.path(), events, coverage)?;
-    fs::rename(work.path(), output).context("結果の出力先を確定できません")
+    fs::rename(work.path(), output).context("結果の出力先を確定できません")?;
+    Ok(extraction)
 }
 
 #[cfg(test)]

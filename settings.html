@@ -11,7 +11,7 @@
     <main class="settings-dialog" aria-label="設定">
       <div class="settings-body">
         <fieldset class="settings-section" disabled>
-          <legend>動画ツール</legend>
+          <legend>動画処理</legend>
           <div class="settings-field">
             <label for="ffmpeg-path">FFmpeg のパス</label>
             <div class="settings-file">
@@ -41,6 +41,23 @@
               <button id="browse-ffprobe" type="button">参照…</button>
             </div>
             <p id="ffprobe-path-error" class="settings-error" role="alert" hidden></p>
+          </div>
+          <div class="settings-field">
+            <label for="gpu-assist">GPU支援を使う</label>
+            <div class="gpu-controls">
+              <input
+                id="gpu-assist"
+                type="checkbox"
+                role="switch"
+                aria-describedby="gpu-assist-hint gpu-assist-status gpu-assist-error"
+              />
+              <button id="reset-gpu-assist" type="button">初期値に戻す</button>
+            </div>
+            <p id="gpu-assist-status" class="settings-hint" role="status"></p>
+            <p id="gpu-assist-hint" class="settings-hint">
+              解析用フレームの連続抽出に使います。効果がない場合や失敗時は CPU を使います。
+            </p>
+            <p id="gpu-assist-error" class="settings-error" role="alert" hidden></p>
           </div>
         </fieldset>
         <fieldset class="settings-section" disabled>
