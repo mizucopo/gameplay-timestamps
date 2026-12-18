@@ -1,6 +1,6 @@
 [package]
 name = "gameplay-timestamps"
-version = "3.1.0"
+version = "3.1.1"
 description = "Gameplay Timestamps"
 authors = ["\u307f\u305a"]
 edition = "2024"
@@ -26,7 +26,6 @@ anyhow = "1"
 base64 = "0.23"
 gameplay-timestamps = { package = "gameplay-timestamps-core", path = ".." }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
-keyring = { version = "3.6.3", default-features = false, features = ["apple-native", "windows-native", "async-secret-service", "async-io", "crypto-rust"] }
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "rustls"] }
 tauri-plugin-clipboard-manager = "2"
 tauri-plugin-dialog = "2"
@@ -39,13 +38,19 @@ libc = "0.2"
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell"] }
 
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+keyring = { version = "3.6.3", default-features = false, features = ["apple-native", "windows-native"] }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+keyring = { package = "keyring-core", version = "1.1" }
 mime_guess = "2"
-secret-service = { version = "4", default-features = false }
+# Keep these types aligned with the store for settings::missing_secret_service.
+secret-service = { version = "5.2", default-features = false }
 tokio = { version = "1", features = ["net"] }
 tower-http = { version = "0.6", features = ["fs"] }
-zbus = { version = "4.4", default-features = false, features = ["async-io"] }
+zbus = { version = "5", default-features = false, features = ["async-io"] }
+zbus-secret-service-keyring-store = { version = "1.0.1", features = ["rt-async-io-crypto-rust"] }
 
 [target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
 tauri-plugin-updater = ">=2.14.1, <3"

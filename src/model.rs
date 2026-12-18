@@ -225,8 +225,7 @@ mod tests {
                 "http://127.0.0.1:8000/v1/chat/completions"
             );
             assert!(model.token.is_none());
-            assert!(settings.search.brave_key.is_none() && settings.search.tavily_key.is_none());
-            assert!(settings.search.command.is_none());
+            assert!(settings.search.brave_key.is_none());
             return Ok(());
         }
         // Isolate process-wide variables from the other tests.

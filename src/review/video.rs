@@ -46,6 +46,14 @@ pub fn frame_times(path: &Path, origin: f64, duration: f64) -> Result<Vec<f64>> 
 }
 
 impl VideoTools {
+    pub fn ffmpeg_version(&self) -> Result<String> {
+        crate::video_tool::version(self.ffmpeg.as_deref(), "ffmpeg")
+    }
+
+    pub fn ffprobe_version(&self) -> Result<String> {
+        crate::video_tool::version(self.ffprobe.as_deref(), "ffprobe")
+    }
+
     pub fn range(&self, path: &Path) -> Result<(f64, f64)> {
         media::playback_range(self.source(path))
     }

@@ -41,14 +41,6 @@ body {
   min-width: 690px;
 }
 
-body[data-settings-open]::after {
-  position: fixed;
-  z-index: 10;
-  inset: 0;
-  background: #17283c4d;
-  content: "";
-}
-
 button,
 input,
 summary {
@@ -130,7 +122,7 @@ button.danger:hover:not(:disabled) {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 9px 12px 5px;
+  padding: 4px 12px 1px;
   background: var(--panel);
 }
 
@@ -191,13 +183,20 @@ button.secondary-danger {
   position: relative;
 }
 
-#open-settings {
+button.icon-button {
   display: grid;
-  width: 34px;
-  padding: 5px;
-  font-size: 17px;
-  line-height: 1;
+  width: 42.4px;
+  height: 42.4px;
   place-items: center;
+  padding: 0;
+  color: #17253a;
+  background: #f5f8fc;
+  border: 1px solid #d2deee;
+  border-radius: 8px;
+}
+
+button.icon-button:hover:not(:disabled) {
+  border-color: #879ab3;
 }
 
 .settings-tooltip {
@@ -775,60 +774,102 @@ dialog p {
   text-align: left;
 }
 
-.settings-window {
-  min-width: 0;
+#settings-dialog {
+  width: min(706px, calc(100vw - 32px));
+  max-height: calc(100dvh - 40px);
+  padding: 0 19px 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: 16px;
+  background: #fff;
+  color: #17253a;
+  --line: #d2deee;
 }
 
-.settings-dialog {
-  display: grid;
-  gap: 12px;
-  max-width: 650px;
-  margin-inline: auto;
-  padding: 14px 16px 16px;
+.settings-header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 9px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+  background: #fff;
+}
+
+#settings-title {
+  font-size: 22px;
+}
+
+#close-settings {
+  font-size: 22px;
+  line-height: 1;
+}
+
+.icon-definitions {
+  position: absolute;
+  width: 0;
+  height: 0;
 }
 
 .settings-body {
   display: grid;
-  gap: 10px;
+  gap: 9px;
 }
 
 .settings-section {
   display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
   min-width: 0;
-  gap: 9px;
+  gap: 4px 16px;
   margin: 0;
-  padding: 8px 12px 12px;
+  padding: 8px 15px;
   border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--panel);
+  border-radius: 11px;
+  background: #f5f8fc;
 }
 
-.settings-section legend {
-  padding-inline: 4px;
-  font-weight: 700;
+.settings-section > :not(.half-width) {
+  grid-column: 1 / -1;
+}
+
+.settings-section h3 {
+  margin: 0;
+  font-size: 16px;
 }
 
 .settings-field {
   display: grid;
-  grid-template-columns: 11em minmax(0, 1fr);
-  align-items: center;
-  gap: 4px 10px;
+  gap: 3px;
+  min-width: 0;
 }
 
-.settings-field > label {
-  grid-column: 1;
+.settings-field > label,
+.settings-section button {
+  font-weight: 650;
 }
 
-.settings-field > :not(label) {
-  grid-column: 2;
+.settings-field input:not([type="checkbox"]),
+.settings-section button {
+  border-color: var(--line);
+  border-radius: 7px;
+  scroll-margin-top: 70px;
 }
 
-.settings-field > .settings-hint {
-  grid-column: 1 / -1;
+.settings-field input:not([type="checkbox"]) {
+  min-height: 34px;
+  padding-inline: 9px;
 }
 
-.settings-hint-path {
-  white-space: nowrap;
+.settings-field input::placeholder {
+  color: #52657c;
+}
+
+.settings-field button {
+  background: #f5f8fc;
 }
 
 .settings-file,
@@ -838,14 +879,30 @@ dialog p {
   gap: 6px;
 }
 
-.search-command-file {
+.settings-file {
   grid-template-columns: minmax(0, 1fr) auto auto;
+}
+
+.settings-field .icon-button {
+  width: 34px;
+  height: 34px;
+}
+
+.gpu-field {
+  grid-template-columns: auto auto 1fr;
+  align-items: center;
+  column-gap: 18px;
+  margin-top: 4px;
+}
+
+.gpu-field .settings-error {
+  grid-column: 1 / -1;
 }
 
 .gpu-controls {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: 16px;
 }
 
 #gpu-assist {
@@ -880,6 +937,7 @@ dialog p {
 }
 
 .settings-hint,
+.settings-result,
 .settings-error {
   margin: 0;
   color: var(--muted);
@@ -888,11 +946,18 @@ dialog p {
   overflow-wrap: anywhere;
 }
 
+.settings-result {
+  color: var(--teal);
+}
+
 .settings-error {
   color: var(--error);
 }
 
 #settings-version {
+  margin-top: 8px;
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
   text-align: right;
   white-space: nowrap;
 }
@@ -901,16 +966,13 @@ dialog p {
   justify-self: start;
 }
 
-.settings-window input[aria-invalid="true"] {
+#settings-dialog input[aria-invalid="true"] {
   border-color: var(--error);
 }
 
-@media (max-width: 440px) {
-  .settings-field {
+@media (max-width: 590px) {
+  .settings-section,
+  .gpu-field {
     grid-template-columns: minmax(0, 1fr);
-  }
-
-  .settings-field > :not(label) {
-    grid-column: 1;
   }
 }

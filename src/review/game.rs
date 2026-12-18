@@ -36,6 +36,12 @@ pub struct ModelOverrides {
 }
 
 impl ModelOverrides {
+    /// Use the same validated loopback base and path prefix as model discovery.
+    pub fn models_url(&self) -> Result<reqwest::Url> {
+        let base = local_base_url(self.api_base.as_deref().unwrap_or(DEFAULT_VLM_BASE))?;
+        Ok(base.join("models")?)
+    }
+
     pub(crate) fn connect(&self, cache: Option<&Path>, timeout: Duration) -> Result<Model> {
         Model::connect_configured(
             self.api_base.as_deref().unwrap_or(DEFAULT_VLM_BASE),
