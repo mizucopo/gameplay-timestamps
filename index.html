@@ -431,10 +431,23 @@
           </div>
         </fieldset>
         <fieldset class="settings-section" aria-labelledby="dictionary-title" disabled>
-          <h3 id="dictionary-title">作品別辞書のオンライン検索</h3>
-          <p class="settings-hint" id="search-hint">
-            解析時はゲーム名と検索語を送信します。疎通確認は「brave」の検索1回分を消費します。
-          </p>
+          <div class="search-heading">
+            <h3 id="dictionary-title">作品別辞書のオンライン検索</h3>
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              aria-hidden="true"
+            >
+              <circle cx="8" cy="8" r="6.25" />
+              <path d="M8 4.5v4.25M8 11v.25" stroke-linecap="round" />
+            </svg>
+            <span id="search-hint" role="tooltip">
+              解析時はゲーム名と検索語を送信します。<br />疎通確認は「brave」の検索1回分を消費します。
+            </span>
+          </div>
           <div class="settings-field">
             <label for="brave-key">Brave Search API キー</label>
             <div class="settings-key">
@@ -450,6 +463,7 @@
                 class="icon-button"
                 id="check-brave-key"
                 aria-label="Brave Search API の疎通確認"
+                aria-describedby="search-hint"
                 title="Brave Search API の疎通確認"
               >
                 <svg width="22" height="22" aria-hidden="true"><use href="#plug-icon" /></svg>
