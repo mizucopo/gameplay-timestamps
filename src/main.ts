@@ -48,6 +48,8 @@ const forward = element("step-forward", HTMLButtonElement);
 const speedDown = element("speed-down", HTMLButtonElement);
 const speedValue = element("speed-value", HTMLOutputElement);
 const speedUp = element("speed-up", HTMLButtonElement);
+const volume = element("volume", HTMLInputElement);
+const volumeValue = element("volume-value", HTMLOutputElement);
 const clock = element("clock", HTMLTimeElement);
 const add = element("add", HTMLButtonElement);
 const markers = element("markers", HTMLOListElement);
@@ -193,6 +195,7 @@ function transportState(): void {
   forward.disabled = backward.disabled;
   speedDown.disabled = !loaded || playbackRate === playbackRates[0];
   speedUp.disabled = !loaded || playbackRate === playbackRates.at(-1);
+  volume.disabled = !loaded;
   const playing = !video.paused;
   play.toggleAttribute("data-playing", playing);
   play.setAttribute("aria-label", playing ? "一時停止" : "再生");
@@ -886,7 +889,7 @@ function handleShortcut(event: KeyboardEvent): void {
     (target.isContentEditable ||
       target.matches("input[type=text], input:not([type]), textarea, select"));
   const action = shortcut(event, editing || (target !== null && composingInputs.has(target)));
-  if (!source || !action) {
+  if (!source || !action || (target === volume && action.action === "seek")) {
     return;
   }
   if (
@@ -1011,6 +1014,11 @@ backward.addEventListener("click", () => void stepFrame(-1));
 forward.addEventListener("click", () => void stepFrame(1));
 speedDown.addEventListener("click", () => stepSpeed(-1));
 speedUp.addEventListener("click", () => stepSpeed(1));
+volume.addEventListener("input", () => {
+  video.volume = volume.valueAsNumber / 100;
+  volumeValue.value = `${volume.value}%`;
+  volume.setAttribute("aria-valuetext", volumeValue.value);
+});
 tracks.addEventListener("click", (event) => {
   if (!source || (event.target instanceof Element && event.target.closest("button"))) {
     return;

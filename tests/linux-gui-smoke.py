@@ -455,6 +455,21 @@ def verify(executable, work, fixture):
             document.querySelector('#play').click();
         """)
         wait_for("video playback", lambda: execute("return document.querySelector('#video').currentTime > 0;"))
+        if not execute("""
+            const video = document.querySelector('#video');
+            const volume = document.querySelector('#volume');
+            const value = document.querySelector('#volume-value');
+            if (volume.disabled || volume.value !== '100' || video.volume !== 1) return false;
+            for (const percent of [60, 0, 100]) {
+                volume.value = String(percent);
+                volume.dispatchEvent(new Event('input', { bubbles: true }));
+                if (Math.round(video.volume * 100) !== percent || value.value !== percent + '%') return false;
+            }
+            return volume.dispatchEvent(new KeyboardEvent('keydown', {
+                key: 'ArrowRight', bubbles: true, cancelable: true,
+            }));
+        """):
+            raise RuntimeError("Preview volume must follow the slider and keep its arrow keys")
         position = execute("""
             document.querySelector('#open-settings').click();
             const video = document.querySelector('#video');

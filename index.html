@@ -62,6 +62,32 @@
                 &gt;&gt;
               </button>
             </div>
+            <div class="volume">
+              <svg
+                width="22"
+                height="22"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M11 3 5 8H2v8h3l6 5zM15 8a5 5 0 0 1 0 8M18 5a9 9 0 0 1 0 14" />
+              </svg>
+              <input
+                id="volume"
+                type="range"
+                min="0"
+                max="100"
+                value="100"
+                aria-label="プレビュー音量"
+                aria-valuetext="100%"
+                disabled
+              />
+              <output id="volume-value" for="volume">100%</output>
+            </div>
           </div>
         </section>
         <aside class="sidebar">
@@ -255,8 +281,8 @@
         <p id="settings-status" class="settings-error" role="alert" hidden></p>
         <fieldset class="gui-section" aria-labelledby="tools-title" disabled>
           <h2 class="gui-heading" id="tools-title">動画処理</h2>
-          <div class="settings-field half-width">
-            <label class="gui-label" for="ffmpeg-path">FFmpeg のパス</label>
+          <div class="settings-field">
+            <label class="gui-label" for="ffmpeg-path">ffmpeg のパス</label>
             <div class="settings-file">
               <input
                 id="ffmpeg-path"
@@ -271,8 +297,8 @@
                 type="button"
                 class="gui-button gui-icon"
                 id="check-ffmpeg-path"
-                aria-label="FFmpeg の実行確認"
-                title="FFmpeg の実行確認"
+                aria-label="ffmpeg の実行確認"
+                title="ffmpeg の実行確認"
               >
                 <svg width="22" height="22" aria-hidden="true"><use href="#plug-icon" /></svg>
               </button>
@@ -280,7 +306,7 @@
             <p id="ffmpeg-path-result" role="status" class="settings-result" hidden></p>
             <p id="ffmpeg-path-error" class="settings-error" role="alert" hidden></p>
           </div>
-          <div class="settings-field half-width">
+          <div class="settings-field">
             <label class="gui-label" for="ffprobe-path">ffprobe のパス</label>
             <div class="settings-file">
               <input
@@ -307,16 +333,13 @@
           </div>
           <div class="settings-field gpu-field">
             <label class="gui-label" for="gpu-assist">GPU 支援を使う</label>
-            <div class="gpu-controls">
-              <input
-                id="gpu-assist"
-                type="checkbox"
-                role="switch"
-                aria-describedby="gpu-assist-status gpu-assist-error"
-              />
-              <button class="gui-button" id="reset-gpu-assist" type="button">初期値に戻す</button>
-            </div>
-            <p id="gpu-assist-status" class="settings-hint" role="status"></p>
+            <input
+              id="gpu-assist"
+              type="checkbox"
+              role="switch"
+              aria-describedby="gpu-assist-error"
+              disabled
+            />
             <p id="gpu-assist-error" class="settings-error" role="alert" hidden></p>
           </div>
         </fieldset>

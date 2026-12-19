@@ -43,6 +43,32 @@ struct Recording {
     duration: f64,
     frames: Mutex<FrameTimes>,
     thumbnails: Mutex<Thumbnails>,
+    gpu_checks: Mutex<GpuChecks>,
+}
+
+// The settings check is specific to one open recording and tool pair.
+// An available result still requires the usual trial before extraction.
+#[derive(Default)]
+struct GpuChecks {
+    revision: u64,
+    unavailable: Option<VideoTools>,
+}
+
+impl GpuChecks {
+    fn begin(&mut self) -> u64 {
+        self.revision = self.revision.wrapping_add(1);
+        self.revision
+    }
+
+    fn finish(&mut self, revision: u64, tools: &VideoTools, available: bool) {
+        if self.revision == revision {
+            self.unavailable = (!available).then(|| tools.clone());
+        }
+    }
+
+    fn enabled(&self, tools: &VideoTools, preference: Option<bool>) -> bool {
+        preference != Some(false) && self.unavailable.as_ref() != Some(tools)
+    }
 }
 
 #[derive(Default)]
@@ -95,8 +121,15 @@ pub struct Analysis {
 
 impl Editor {
     pub fn check_gpu_assist(&self, tools: &VideoTools) -> Result<GpuStatus> {
-        let recording = self.selected()?.recording.clone();
-        Ok(tools.check_gpu_assist(recording.as_ref().map(|r| r.path.as_path())))
+        let Some(recording) = self.selected()?.recording.clone() else {
+            return Ok(tools.check_gpu_assist(None));
+        };
+        let revision = recording.gpu_checks()?.begin();
+        let status = tools.check_gpu_assist(Some(&recording.path));
+        recording
+            .gpu_checks()?
+            .finish(revision, tools, status.available);
+        Ok(status)
     }
 
     fn selected(&self) -> Result<MutexGuard<'_, Selection>> {
@@ -232,9 +265,16 @@ impl Recording {
                 duration,
                 frames: Mutex::default(),
                 thumbnails: Mutex::default(),
+                gpu_checks: Mutex::default(),
             },
             media,
         ))
+    }
+
+    fn gpu_checks(&self) -> Result<MutexGuard<'_, GpuChecks>> {
+        self.gpu_checks
+            .lock()
+            .map_err(|_| anyhow::anyhow!("GPU支援の確認結果を取得できません"))
     }
 
     fn frame_times(&self, tools: &VideoTools) -> Result<MutexGuard<'_, FrameTimes>> {
@@ -389,6 +429,7 @@ pub async fn analyze_video(app: AppHandle, game: String) -> Response<Analysis> {
     background(app, move |app| {
         let recording = app.state::<Editor>().get()?;
         let (tools, model, search, gpu_assist) = app.state::<Settings>().analysis_with_gpu()?;
+        let gpu_assist = recording.gpu_checks()?.enabled(&tools, gpu_assist);
         let directory = app.path().app_local_data_dir()?.join("analysis");
         fs::create_dir_all(&directory)?;
         let batch = tempfile::Builder::new()
@@ -402,7 +443,7 @@ pub async fn analyze_video(app: AppHandle, game: String) -> Response<Analysis> {
             &tools,
             &model,
             &search,
-            gpu_assist != Some(false),
+            gpu_assist,
         )?;
         let _ = batch.keep();
         Ok(Analysis {
@@ -538,6 +579,30 @@ pub async fn save_description(app: AppHandle, rows: Vec<ReviewRow>) -> Response<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn latest_gpu_check_overrides_saved_on_only_for_the_checked_tools() {
+        let mut checks = GpuChecks::default();
+        let tools = VideoTools::default();
+        let other = VideoTools {
+            ffmpeg: Some("other/ffmpeg".into()),
+            ..VideoTools::default()
+        };
+        assert!(checks.enabled(&tools, None));
+        let older = checks.begin();
+        let newer = checks.begin();
+        checks.finish(newer, &tools, false);
+        checks.finish(older, &tools, true);
+        assert!(!checks.enabled(&tools, Some(true)));
+        assert!(!checks.enabled(&tools, None));
+        assert!(checks.enabled(&other, Some(true)));
+
+        let retry = checks.begin();
+        checks.finish(retry, &tools, true);
+        assert!(checks.enabled(&tools, Some(true)));
+        assert!(checks.enabled(&tools, None));
+        assert!(!checks.enabled(&tools, Some(false)));
+    }
 
     #[test]
     fn export_is_complete_and_preserves_existing_files() -> Result<()> {
