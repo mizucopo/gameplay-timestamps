@@ -4,7 +4,7 @@ mod update_policy;
 mod autosave;
 pub mod credentials;
 mod editor;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod preview;
 pub mod settings;
 mod settings_commands;
@@ -62,7 +62,7 @@ pub fn run() {
                 app.path().app_config_dir()?,
                 app.config().identifier.clone(),
             ));
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             app.manage(preview::Preview::start()?);
             Ok(())
         })

@@ -988,7 +988,7 @@ video.addEventListener("loadedmetadata", () => {
 });
 video.addEventListener("error", () => {
   notice(
-    "動画を再生できません。H.264/AAC の MP4 など、この端末で再生できる形式を開いてください。",
+    "動画を再生できません。保存先に接続できるか、ファイルが破損していないか、この端末で再生できる形式かを確認してください。",
     true,
   );
   transportState();

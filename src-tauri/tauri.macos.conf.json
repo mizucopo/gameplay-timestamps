@@ -1,0 +1,8 @@
+{
+  "app": {
+    "security": {
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' data:; media-src http://127.0.0.1:*; style-src 'self' 'unsafe-inline'",
+      "devCsp": "default-src 'self'; connect-src ipc: http://ipc.localhost ws://localhost:1420; img-src 'self' data:; media-src http://127.0.0.1:*; style-src 'self' 'unsafe-inline'"
+    }
+  }
+}

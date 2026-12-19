@@ -58,7 +58,7 @@ pub struct Video {
     duration: f64,
     session: Option<Session>,
     autosave_error: Option<String>,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     preview_url: String,
 }
 
@@ -133,11 +133,11 @@ impl Editor {
             }
             Err(error) => (None, None, Some(error_message(error))),
         };
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         let preview_url = app
             .state::<crate::preview::Preview>()
             .select(&recording.path, media)?;
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         app.asset_protocol_scope().allow_file(&recording.path)?;
         selected.id = selected.id.wrapping_add(1);
         selected.recording = Some(Arc::new(recording));
@@ -148,7 +148,7 @@ impl Editor {
             duration,
             session,
             autosave_error,
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             preview_url,
         })
     }
