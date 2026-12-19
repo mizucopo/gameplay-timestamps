@@ -76,37 +76,52 @@ it("associates the focusable search help with both Brave controls", async () => 
   }
 });
 
-it("keeps settings open while the close button flushes an edit and after a failed save", async () => {
-  await openGpuSettings(false);
-  const { settingsDialog, openSettings } = await import("../src/settings.js");
-  let rejectSave!: (error: Error) => void;
-  const save = new Promise<void>((_, reject) => {
-    rejectSave = reject;
-  });
-  vi.mocked(invoke).mockReturnValueOnce(save);
-  change("analysis-model", "pending");
-  const close = settingsDialog.querySelector<HTMLButtonElement>(".gui-close")!;
-  close.click();
-  await vi.advanceTimersByTimeAsync(0);
-  expect(invoke).toHaveBeenCalledWith("update_setting", {
-    field: "analysisModel",
-    value: "pending",
-  });
-  expect(settingsDialog.open).toBe(true);
-  rejectSave(new Error("保存失敗"));
-  await vi.advanceTimersByTimeAsync(0);
-  expect(settingsDialog.open).toBe(true);
-  expect(element("analysis-model-error", HTMLElement).textContent).toBe("保存失敗");
-  vi.mocked(invoke).mockResolvedValueOnce(undefined);
-  change("analysis-model", "retry");
-  close.click();
-  await vi.advanceTimersByTimeAsync(0);
-  expect(settingsDialog.open).toBe(false);
-  vi.mocked(invoke).mockResolvedValueOnce({ gpuAssist: false, analysisModel: "retry", errors: {} });
-  openSettings.click();
-  await vi.advanceTimersByTimeAsync(0);
-  expect(element("analysis-model", HTMLInputElement).value).toBe("retry");
-});
+it.each(["×", "Escape"])(
+  "keeps settings open during a save started by %s and after failure",
+  async (action) => {
+    await openGpuSettings(false);
+    const { settingsDialog, openSettings } = await import("../src/settings.js");
+    let rejectSave!: (error: Error) => void;
+    const save = new Promise<void>((_, reject) => {
+      rejectSave = reject;
+    });
+    vi.mocked(invoke).mockReturnValueOnce(save);
+    change("analysis-model", "pending");
+    const close = settingsDialog.querySelector<HTMLButtonElement>(".gui-close")!;
+    if (action === "×") {
+      close.click();
+    } else {
+      expect(settingsDialog.dispatchEvent(new Event("cancel", { cancelable: true }))).toBe(false);
+    }
+    await vi.advanceTimersByTimeAsync(0);
+    expect(invoke).toHaveBeenCalledWith("update_setting", {
+      field: "analysisModel",
+      value: "pending",
+    });
+    expect(settingsDialog.open).toBe(true);
+    // A second native close request can be non-cancelable until the user interacts again.
+    expect(settingsDialog.getAttribute("closedby")).toBe("none");
+    rejectSave(new Error("保存失敗"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(settingsDialog.open).toBe(true);
+    expect(settingsDialog.getAttribute("closedby")).not.toBe("none");
+    expect(element("analysis-model-error", HTMLElement).textContent).toBe("保存失敗");
+    vi.mocked(invoke).mockResolvedValueOnce(undefined);
+    change("analysis-model", "retry");
+    close.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(settingsDialog.open).toBe(false);
+    vi.mocked(invoke).mockResolvedValueOnce({
+      gpuAssist: false,
+      analysisModel: "retry",
+      errors: {},
+    });
+    openSettings.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(settingsDialog.getAttribute("closedby")).not.toBe("none");
+    expect(element("analysis-model", HTMLInputElement).value).toBe("retry");
+  },
+);
 
 it("leaves untouched masks alone and deletes only an explicitly cleared key", async () => {
   vi.mocked(getVersion).mockRejectedValueOnce(new Error("Version unavailable"));

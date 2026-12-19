@@ -248,6 +248,7 @@ async function browse(field: Tool): Promise<void> {
     return;
   }
   choosingPath = true;
+  settingsDialog.setAttribute("closedby", "none");
   try {
     const path = await invoke<string | null>("choose_tool", { field });
     if (path !== null) {
@@ -257,6 +258,7 @@ async function browse(field: Tool): Promise<void> {
   } catch (error) {
     fieldError(field, errorMessage(error));
   } finally {
+    settingsDialog.removeAttribute("closedby");
     choosingPath = false;
   }
 }
@@ -276,6 +278,8 @@ export async function dismissSettings(): Promise<void> {
     return;
   }
   closing = true;
+  // Another Escape during the flush may issue a non-cancelable close request.
+  settingsDialog.setAttribute("closedby", "none");
   const focused = document.activeElement;
   const oldFailures = failureCount;
   enableFields(false);
@@ -295,6 +299,8 @@ export async function dismissSettings(): Promise<void> {
     }
   } catch (error) {
     showStatus(errorMessage(error));
+  } finally {
+    settingsDialog.removeAttribute("closedby");
   }
   closing = false;
   enableFields(loaded);
