@@ -18,7 +18,6 @@ use crate::{
     autosave::{Autosave, Deletion, VideoKey},
     settings::Settings,
     thumbnail::{self, Thumbnails},
-    update_policy::UpdateGate,
 };
 
 const VIDEO_EXTENSIONS: &[&str] = &["mp4", "m4v", "mov", "webm", "mkv"];
@@ -316,14 +315,10 @@ where
     M: Manager<tauri::Wry> + Send + 'static,
     T: Send + 'static,
 {
-    let guard = manager.state::<UpdateGate>().begin_work()?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let _work = guard;
-        operation(manager)
-    })
-    .await
-    .map_err(|error| error.to_string())?
-    .map_err(error_message)
+    tauri::async_runtime::spawn_blocking(move || operation(manager))
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(error_message)
 }
 
 #[tauri::command]
@@ -520,7 +515,6 @@ pub async fn save_thumbnail(
 
 #[tauri::command]
 pub fn copy_description(app: AppHandle, rows: Vec<ReviewRow>) -> Response<()> {
-    let _work = app.state::<UpdateGate>().begin_work()?;
     let text = review::render(rows).map_err(error_message)?;
     app.clipboard()
         .write_text(text)
