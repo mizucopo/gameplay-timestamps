@@ -87,8 +87,7 @@ const deleteAutosaves = element("delete-autosaves", HTMLButtonElement);
 const deleteDialog = element("confirm-delete-autosaves", HTMLDialogElement);
 const deletionStatus = element("autosave-deletion-status", HTMLElement);
 const gpu = input("gpuAssist");
-const gpuStatus = element("gpu-assist-status", HTMLElement);
-const videoEdits = new Set<Field>();
+const toolEdits = new Set<Field>();
 let savedGpu: boolean | null = null;
 let gpuRevision = 0;
 const fields = Object.keys(ids) as Field[];
@@ -132,45 +131,43 @@ function setKeyPlaceholder(field: Field, configured: boolean): void {
   }
 }
 
+function setGpuAvailable(available: boolean): void {
+  gpu.disabled = !available;
+  gpu.checked = available && (savedGpu ?? true);
+}
+
 async function checkGpu(): Promise<void> {
-  gpu.checked = savedGpu ?? false;
-  gpuStatus.classList.remove("available");
-  if (savedGpu === false) {
-    gpuStatus.textContent = "手動オフ · CPU を使用";
-    return;
-  }
   const revision = ++gpuRevision;
-  gpuStatus.textContent = savedGpu ? "手動オン · 利用可否を確認中…" : "利用可否を確認中…";
-  const { available, reason } = await invoke<{ available: boolean; reason: string }>(
-    "check_gpu_assist",
-  ).catch((error: unknown) => ({ available: false, reason: errorMessage(error) }));
-  if (revision !== gpuRevision) {
-    return;
+  setGpuAvailable(false);
+  const { available } = await invoke<{ available: boolean }>("check_gpu_assist").catch(() => ({
+    available: false,
+  }));
+  if (revision === gpuRevision) {
+    setGpuAvailable(available);
   }
-  gpu.checked = savedGpu ?? available;
-  const mode = savedGpu ? "手動オン" : available ? "初期オン" : "初期オフ";
-  gpuStatus.classList.toggle("available", available);
-  gpuStatus.textContent = `${available ? "利用可能" : "利用不可"} · ${mode} · ${reason}`;
 }
 
 const saves = new SettingsSaves<Field>(async (field, value) => {
   try {
     await invoke("update_setting", { field, value });
     if (field === "gpuAssist") {
-      savedGpu = value === "" ? null : value === "true";
+      savedGpu = value === "true";
     }
     if (keyFields.some((key) => key === field)) {
       setKeyPlaceholder(field, Boolean(value.trim()));
     }
   } catch (error) {
     if (!saves.isPending(field)) {
+      if (field === "gpuAssist" && !gpu.disabled) {
+        gpu.checked = savedGpu ?? true;
+      }
       failureCount += 1;
       saveErrors.add(field);
       fieldError(field, errorMessage(error));
     }
   } finally {
     // Check the saved combination only once, even when both tool paths changed together.
-    if (!saves.isPending(field) && videoEdits.delete(field) && !videoEdits.size && !closing) {
+    if (!saves.isPending(field) && toolEdits.delete(field) && !toolEdits.size && !closing) {
       void checkGpu();
     }
   }
@@ -231,14 +228,10 @@ function edit(field: Field, value = input(field).value): void {
   }
   saveErrors.delete(field);
   fieldError(field, "");
-  if (field === "gpuAssist" || field === "ffmpegPath" || field === "ffprobePath") {
-    gpuRevision += 1;
-    videoEdits.add(field);
-    gpuStatus.classList.remove("available");
-    gpuStatus.textContent = "設定を保存中…";
-    if (!videoEdits.has("gpuAssist")) {
-      gpu.checked = savedGpu ?? false;
-    }
+  if (field === "ffmpegPath" || field === "ffprobePath") {
+    gpuRevision++;
+    toolEdits.add(field);
+    setGpuAvailable(false);
   }
   saves.edit(field, value);
 }
@@ -410,8 +403,7 @@ openSettings.addEventListener("click", () => {
   for (const field of checkFields) {
     resetCheck(field);
   }
-  gpu.checked = false;
-  gpuStatus.textContent = "";
+  setGpuAvailable(false);
   settingsDialog.scrollTop = 0;
   void loadSettings(current).catch((error: unknown) => {
     if (current === session) {
@@ -478,10 +470,6 @@ for (const field of fields) {
   control.addEventListener("compositionend", changed);
 }
 gpu.addEventListener("change", () => edit("gpuAssist", String(gpu.checked)));
-element("reset-gpu-assist", HTMLButtonElement).addEventListener("click", () => {
-  gpu.checked = false;
-  edit("gpuAssist", "");
-});
 element("browse-ffmpeg", HTMLButtonElement).addEventListener(
   "click",
   () => void browse("ffmpegPath"),

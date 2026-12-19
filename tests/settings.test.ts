@@ -41,6 +41,9 @@ beforeEach(() => {
   vi.resetModules();
   vi.resetAllMocks();
   vi.mocked(getVersion).mockResolvedValue("3.12.4");
+  vi.mocked(invoke).mockImplementation(async (command) =>
+    command === "check_gpu_assist" ? { available: true } : undefined,
+  );
   vi.useFakeTimers();
   document.body.innerHTML = new DOMParser().parseFromString(
     readFileSync("index.html", "utf-8"),
@@ -143,7 +146,7 @@ it("leaves untouched masks alone and deletes only an explicitly cleared key", as
   brave.blur();
   change("analysis-model", "test");
   await vi.advanceTimersByTimeAsync(500);
-  expect(ipc.mock.calls.slice(1)).toEqual([
+  expect(ipc.mock.calls.slice(2)).toEqual([
     ["update_setting", { field: "analysisModel", value: "test" }],
   ]);
   brave.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace" }));
@@ -153,7 +156,7 @@ it("leaves untouched masks alone and deletes only an explicitly cleared key", as
   change("gemini-key", "");
   dialog.dispatchEvent(new Event("cancel", { cancelable: true }));
   await vi.advanceTimersByTimeAsync(0);
-  expect(ipc.mock.calls.slice(2)).toEqual([
+  expect(ipc.mock.calls.slice(3)).toEqual([
     ["update_setting", { field: "braveKey", value: "" }],
     ["update_setting", { field: "geminiKey", value: "replacement" }],
     ["update_setting", { field: "geminiKey", value: "" }],
@@ -177,7 +180,7 @@ it("flushes edits before testing credentials and ignores stale results after edi
   change("analysis-key", "secret");
   element("check-analysis-key", HTMLButtonElement).click();
   await vi.advanceTimersByTimeAsync(0);
-  expect(ipc.mock.calls.slice(1)).toEqual([
+  expect(ipc.mock.calls.slice(2)).toEqual([
     ["update_setting", { field: "analysisBase", value: "http://localhost:8100/v1" }],
     ["update_setting", { field: "analysisKey", value: "secret" }],
     ["check_setting", { field: "analysisKey", value: null }],
@@ -198,7 +201,11 @@ it("does not check the previous credential after a failed save", async () => {
   change("brave-key", "replacement");
   element("check-brave-key", HTMLButtonElement).click();
   await vi.advanceTimersByTimeAsync(0);
-  expect(ipc.mock.calls.map(([name]) => name)).toEqual(["read_settings", "update_setting"]);
+  expect(ipc.mock.calls.map(([name]) => name)).toEqual([
+    "read_settings",
+    "check_gpu_assist",
+    "update_setting",
+  ]);
   expect(element("brave-key-error", HTMLElement).textContent).toBe("保存失敗");
 });
 
@@ -211,7 +218,7 @@ it("checks each current tool path without saving or replacing it", async () => {
   element("check-ffmpeg-path", HTMLButtonElement).click();
   element("check-ffprobe-path", HTMLButtonElement).click();
   await vi.advanceTimersByTimeAsync(500);
-  expect(ipc.mock.calls.slice(1)).toEqual([
+  expect(ipc.mock.calls.slice(2)).toEqual([
     ["check_setting", { field: "ffmpegPath", value: "/tools/ffmpeg" }],
     ["check_setting", { field: "ffprobePath", value: "" }],
   ]);
@@ -234,7 +241,11 @@ it("cancels the deletion confirmation before closing settings and shows save fai
   void dismissSettings();
   expect(nested.open).toBe(false);
   expect(dialog.open).toBe(true);
-  expect(ipc.mock.calls.map(([name]) => name)).toEqual(["read_settings", "plan_autosave_deletion"]);
+  expect(ipc.mock.calls.map(([name]) => name)).toEqual([
+    "read_settings",
+    "check_gpu_assist",
+    "plan_autosave_deletion",
+  ]);
   ipc.mockRejectedValueOnce(new Error("保存失敗"));
   change("analysis-model", "test");
   dialog.dispatchEvent(new Event("cancel", { cancelable: true }));
@@ -264,37 +275,52 @@ function holdGpuCheck() {
 it("uses a completed GPU check as the initial value without saving it", async () => {
   const finish = holdGpuCheck();
   const gpu = await openGpuSettings(null);
-  const status = element("gpu-assist-status", HTMLElement);
   expect(gpu.checked).toBe(false);
-  expect(status.textContent).toContain("確認中");
+  expect(gpu.disabled).toBe(true);
   finish({ available: true, reason: "VideoToolbox" });
   await vi.advanceTimersByTimeAsync(500);
+  expect(gpu.disabled).toBe(false);
   expect(gpu.checked).toBe(true);
-  expect(status.textContent).toBe("利用可能 · 初期オン · VideoToolbox");
   expect(vi.mocked(invoke).mock.calls).toEqual([["read_settings"], ["check_gpu_assist"]]);
 });
 
-it("skips probing when off and keeps a manual on selection if GPU extraction is unavailable", async () => {
-  const ipc = vi.mocked(invoke);
-  const gpu = await openGpuSettings(false);
-  const status = element("gpu-assist-status", HTMLElement);
-  expect(gpu.checked).toBe(false);
-  expect(ipc.mock.calls).toEqual([["read_settings"]]);
-  ipc
-    .mockResolvedValueOnce(undefined)
-    .mockResolvedValueOnce({ available: false, reason: "非対応" });
+it.each([true, false, null])("locks GPU off when unavailable with preference %s", async (saved) => {
+  const finish = holdGpuCheck();
+  const gpu = await openGpuSettings(saved);
+  finish({ available: false, reason: "非対応" });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(gpu.disabled).toBe(true);
   gpu.click();
   await vi.advanceTimersByTimeAsync(500);
-  expect(ipc).toHaveBeenCalledWith("update_setting", { field: "gpuAssist", value: "true" });
-  expect(gpu.checked).toBe(true);
-  expect(status.textContent).toBe("利用不可 · 手動オン · 非対応");
-
-  ipc.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("確認に失敗"));
-  element("reset-gpu-assist", HTMLButtonElement).click();
-  await vi.advanceTimersByTimeAsync(500);
-  expect(ipc).toHaveBeenCalledWith("update_setting", { field: "gpuAssist", value: "" });
   expect(gpu.checked).toBe(false);
-  expect(status.textContent).toBe("利用不可 · 初期オフ · 確認に失敗");
+  expect(vi.mocked(invoke).mock.calls).toEqual([["read_settings"], ["check_gpu_assist"]]);
+});
+
+it("keeps manual off selectable when available and saves both directions", async () => {
+  const gpu = await openGpuSettings(false);
+  expect(gpu.checked).toBe(false);
+  expect(gpu.disabled).toBe(false);
+  for (const enabled of [true, false]) {
+    gpu.click();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(gpu.checked).toBe(enabled);
+    expect(invoke).toHaveBeenCalledWith("update_setting", {
+      field: "gpuAssist",
+      value: String(enabled),
+    });
+  }
+});
+
+it("locks GPU off on check failure and restores the preference after correcting the path", async () => {
+  const ipc = vi.mocked(invoke).mockRejectedValue(new Error("確認失敗"));
+  const gpu = await openGpuSettings(true);
+  expect(gpu.disabled).toBe(true);
+  expect(gpu.checked).toBe(false);
+  ipc.mockResolvedValueOnce(undefined).mockResolvedValueOnce({ available: true });
+  change("ffmpeg-path", "/tools/ffmpeg");
+  await vi.advanceTimersByTimeAsync(500);
+  expect(gpu.disabled).toBe(false);
+  expect(gpu.checked).toBe(true);
 });
 
 it("ignores stale probes after a tool edit and checks the saved pair of paths together", async () => {
@@ -314,9 +340,7 @@ it("ignores stale probes after a tool edit and checks the saved pair of paths to
   finish({ available: true, reason: "VideoToolbox" });
   await vi.advanceTimersByTimeAsync(0);
   expect(gpu.checked).toBe(false);
-  expect(element("gpu-assist-status", HTMLElement).textContent).toBe(
-    "利用不可 · 初期オフ · 非対応",
-  );
+  expect(gpu.disabled).toBe(true);
   expect(ipc.mock.calls.map(([command]) => command)).toEqual([
     "read_settings",
     "check_gpu_assist",
@@ -327,7 +351,7 @@ it("ignores stale probes after a tool edit and checks the saved pair of paths to
 });
 
 it("restores the saved selection when a manual edit cannot be written", async () => {
-  const ipc = vi.mocked(invoke).mockResolvedValue({ available: false, reason: "非対応" });
+  const ipc = vi.mocked(invoke);
   const gpu = await openGpuSettings(true);
   expect(gpu.checked).toBe(true);
   ipc.mockRejectedValueOnce(new Error("保存失敗"));

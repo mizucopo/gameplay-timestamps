@@ -75,7 +75,7 @@ summary:hover {
   outline-offset: 2px;
 }
 
-input:not([type="checkbox"]) {
+input:not([type="checkbox"], [type="range"]) {
   width: 100%;
   min-width: 0;
   min-height: 30px;
@@ -244,11 +244,11 @@ button.secondary-danger {
 }
 
 .transport {
-  display: flex;
-  align-items: center;
+  display: grid;
+  grid-template-columns: auto auto;
+  place-items: center;
   justify-content: center;
-  flex-wrap: wrap;
-  gap: 10px;
+  gap: 6px 10px;
   min-height: 47px;
   padding: 6px;
   background: var(--panel);
@@ -302,6 +302,40 @@ button.secondary-danger {
   color: var(--teal);
   font: 600 14px var(--mono);
   text-align: center;
+}
+
+.volume {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+#volume {
+  width: 100px;
+  height: 30px;
+  margin: 0;
+  accent-color: var(--blue);
+}
+
+.volume output {
+  min-width: 4ch;
+  font: 600 14px var(--mono);
+  text-align: right;
+}
+
+@media (min-width: 960px) {
+  .transport {
+    grid-template-columns: 1fr auto auto auto 1fr;
+    padding-inline: 12px;
+  }
+
+  .transport-buttons {
+    grid-column: 2;
+  }
+
+  .volume {
+    justify-self: end;
+  }
 }
 
 .sidebar {
@@ -774,19 +808,13 @@ dialog p {
 }
 
 .gpu-field {
-  grid-template-columns: auto auto minmax(0, 1fr);
+  grid-template-columns: auto 1fr;
   align-items: center;
   column-gap: var(--gui-space);
 }
 
 .gpu-field .settings-error {
   grid-column: 1 / -1;
-}
-
-.gpu-controls {
-  display: flex;
-  align-items: center;
-  gap: var(--gui-space);
 }
 
 #gpu-assist {
@@ -796,6 +824,9 @@ dialog p {
   padding: 3px;
   border-radius: 12px;
   background: var(--gui-control-line);
+}
+
+#gpu-assist:enabled {
   cursor: pointer;
 }
 
@@ -814,10 +845,6 @@ dialog p {
 
 #gpu-assist:checked::before {
   transform: translateX(18px);
-}
-
-#gpu-assist-status.available {
-  color: var(--gui-primary);
 }
 
 .settings-hint,
@@ -847,8 +874,7 @@ dialog p {
 }
 
 @media (max-width: 640px) {
-  #settings fieldset,
-  .gpu-field {
+  #settings fieldset {
     grid-template-columns: minmax(0, 1fr);
   }
 }
