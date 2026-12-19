@@ -244,11 +244,11 @@ button.secondary-danger {
 }
 
 .transport {
-  display: flex;
-  align-items: center;
+  display: grid;
+  grid-template-columns: auto auto;
+  place-items: center;
   justify-content: center;
-  flex-wrap: wrap;
-  gap: 10px;
+  gap: 6px 10px;
   min-height: 47px;
   padding: 6px;
   background: var(--panel);
@@ -325,7 +325,6 @@ button.secondary-danger {
 
 @media (min-width: 960px) {
   .transport {
-    display: grid;
     grid-template-columns: 1fr auto auto auto 1fr;
     padding-inline: 12px;
   }
