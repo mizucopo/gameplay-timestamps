@@ -49,7 +49,7 @@ mime_guess = "2"
 # Keep these types aligned with the store for settings::missing_secret_service.
 secret-service = { version = "5.2", default-features = false }
 tokio = { version = "1", features = ["net"] }
-tower-http = { version = "0.6", features = ["fs"] }
+tower-http = { version = "0.7", features = ["fs"] }
 zbus = { version = "5", default-features = false, features = ["async-io"] }
 zbus-secret-service-keyring-store = { version = "1.0.1", features = ["rt-async-io-crypto-rust"] }
 
