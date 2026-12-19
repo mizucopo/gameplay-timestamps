@@ -25,8 +25,8 @@ Object.defineProperties(HTMLDialogElement.prototype, {
 });
 
 async function openDialog() {
-  const { showSettings, settingsDialog } = await import("../src/settings.js");
-  showSettings();
+  const { openSettings, settingsDialog } = await import("../src/settings.js");
+  openSettings.click();
   await vi.advanceTimersByTimeAsync(0);
   return settingsDialog;
 }
@@ -54,11 +54,74 @@ it("shows the running version even if settings cannot be read", async () => {
   vi.mocked(getVersion).mockResolvedValueOnce("3.12.4");
   vi.mocked(invoke).mockRejectedValueOnce(new Error("Settings unavailable"));
   await openDialog();
-  const version = element("settings-version", HTMLElement);
+  const version = document.querySelector<HTMLElement>(".gui-version")!;
   expect(version.hidden).toBe(false);
-  expect(version.textContent).toBe("バージョン 3.12.4");
+  expect(version.textContent).toBe("v3.12.4");
   expect(element("settings-status", HTMLElement).textContent).toBe("Settings unavailable");
 });
+
+it("associates the focusable search help with both Brave controls", async () => {
+  await openGpuSettings(false);
+  const help = document.querySelector<HTMLButtonElement>("#search-heading button")!;
+  help.focus();
+  expect(document.activeElement).toBe(help);
+  const hint = element(help.getAttribute("aria-describedby")!, HTMLElement);
+  expect(hint.textContent).toBe(
+    "解析時はゲーム名と検索語を送信します。疎通確認は「brave」の検索1回分を消費します。",
+  );
+  for (const id of ["brave-key", "check-brave-key"]) {
+    expect(element(id, HTMLElement).getAttribute("aria-describedby")?.split(" ")).toContain(
+      hint.id,
+    );
+  }
+});
+
+it.each(["×", "Escape"])(
+  "keeps settings open during a save started by %s and after failure",
+  async (action) => {
+    await openGpuSettings(false);
+    const { settingsDialog, openSettings } = await import("../src/settings.js");
+    let rejectSave!: (error: Error) => void;
+    const save = new Promise<void>((_, reject) => {
+      rejectSave = reject;
+    });
+    vi.mocked(invoke).mockReturnValueOnce(save);
+    change("analysis-model", "pending");
+    const close = settingsDialog.querySelector<HTMLButtonElement>(".gui-close")!;
+    if (action === "×") {
+      close.click();
+    } else {
+      expect(settingsDialog.dispatchEvent(new Event("cancel", { cancelable: true }))).toBe(false);
+    }
+    await vi.advanceTimersByTimeAsync(0);
+    expect(invoke).toHaveBeenCalledWith("update_setting", {
+      field: "analysisModel",
+      value: "pending",
+    });
+    expect(settingsDialog.open).toBe(true);
+    // A second native close request can be non-cancelable until the user interacts again.
+    expect(settingsDialog.getAttribute("closedby")).toBe("none");
+    rejectSave(new Error("保存失敗"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(settingsDialog.open).toBe(true);
+    expect(settingsDialog.getAttribute("closedby")).not.toBe("none");
+    expect(element("analysis-model-error", HTMLElement).textContent).toBe("保存失敗");
+    vi.mocked(invoke).mockResolvedValueOnce(undefined);
+    change("analysis-model", "retry");
+    close.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(settingsDialog.open).toBe(false);
+    vi.mocked(invoke).mockResolvedValueOnce({
+      gpuAssist: false,
+      analysisModel: "retry",
+      errors: {},
+    });
+    openSettings.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(settingsDialog.getAttribute("closedby")).not.toBe("none");
+    expect(element("analysis-model", HTMLInputElement).value).toBe("retry");
+  },
+);
 
 it("leaves untouched masks alone and deletes only an explicitly cleared key", async () => {
   vi.mocked(getVersion).mockRejectedValueOnce(new Error("Version unavailable"));
@@ -70,7 +133,7 @@ it("leaves untouched masks alone and deletes only an explicitly cleared key", as
     errors: {},
   });
   const dialog = await openDialog();
-  expect(element("settings-version", HTMLElement).hidden).toBe(true);
+  expect(document.querySelector<HTMLElement>(".gui-version")!.hidden).toBe(true);
   const brave = element("brave-key", HTMLInputElement);
   expect(brave.type).toBe("password");
   expect(brave.value).toBe("");
@@ -123,7 +186,7 @@ it("flushes edits before testing credentials and ignores stale results after edi
   finish("古い結果");
   await vi.advanceTimersByTimeAsync(0);
   expect(element("analysis-key-result", HTMLElement).hidden).toBe(true);
-  element("close-settings", HTMLButtonElement).click();
+  document.querySelector<HTMLButtonElement>(".gui-close")!.click();
   await vi.advanceTimersByTimeAsync(0);
   expect(element("analysis-key", HTMLInputElement).value).toBe("");
 });
@@ -178,7 +241,7 @@ it("cancels the deletion confirmation before closing settings and shows save fai
   await vi.advanceTimersByTimeAsync(0);
   expect(dialog.open).toBe(true);
   expect(element("analysis-model-error", HTMLElement).textContent).toBe("保存失敗");
-  element("close-settings", HTMLButtonElement).click();
+  document.querySelector<HTMLButtonElement>(".gui-close")!.click();
   await vi.advanceTimersByTimeAsync(0);
   expect(dialog.open).toBe(false);
 });
