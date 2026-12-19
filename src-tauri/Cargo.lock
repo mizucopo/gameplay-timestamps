@@ -1329,7 +1329,7 @@ dependencies = [
 
 [[package]]
 name = "gameplay-timestamps"
-version = "4.0.1"
+version = "4.0.2"
 dependencies = [
  "anyhow",
  "axum",
@@ -1364,7 +1364,7 @@ dependencies = [
 
 [[package]]
 name = "gameplay-timestamps-core"
-version = "4.0.1"
+version = "4.0.2"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
