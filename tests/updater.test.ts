@@ -95,6 +95,21 @@ describe("startup ZIP download", () => {
     expect(close).toHaveBeenCalledOnce();
   });
 
+  it("lets the user cancel Save As and retry with a custom name", async () => {
+    await start();
+    const button = getButton(label);
+    ipc.mockResolvedValueOnce(null);
+    button.click();
+    await vi.waitFor(() => expect(status()).toBe("保存をキャンセルしました。"));
+    expect(document.querySelector<HTMLElement>("[role=status]")?.dataset.error).toBe("false");
+    expect(close).not.toHaveBeenCalled();
+    expect(button.disabled).toBe(false);
+    ipc.mockResolvedValueOnce("/custom/別名.zip");
+    button.click();
+    await vi.waitFor(() => expect(status()).toBe("ZIP を保存しました。/custom/別名.zip"));
+    expect(ipc).toHaveBeenLastCalledWith("download_update", { rid: 7 });
+  });
+
   it("keeps a failed download retryable and refreshes the selected language", async () => {
     let locale = "ja";
     const refresh = await start(() => false, {

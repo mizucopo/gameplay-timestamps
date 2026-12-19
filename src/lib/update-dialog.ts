@@ -14,7 +14,7 @@ type UpdateDialog = UpdateDialogOptions & {
   isBusy: () => boolean;
   onDismiss: () => void;
   onSkip: () => Promise<void>;
-  onDownload: () => Promise<string>;
+  onDownload: () => Promise<string | null>;
 };
 
 export function createUpdateDialog(options: UpdateDialog): () => void {
@@ -72,7 +72,7 @@ export function createUpdateDialog(options: UpdateDialog): () => void {
     close.disabled = later.disabled = state === "skipping";
     notice.hidden = false;
     notice.textContent = t(
-      "ダウンロードフォルダに保存します。展開とインストールは手動で行ってください。",
+      "保存先とファイル名を選べます。展開とインストールは手動で行ってください。",
     );
     status.textContent = feedback();
   }
@@ -110,8 +110,13 @@ export function createUpdateDialog(options: UpdateDialog): () => void {
       later.focus();
       const path = await options.onDownload();
       if (!dialog.isConnected) return;
-      state = "saved";
-      feedback = () => t("ZIP を保存しました。{path}").replace("{path}", () => path);
+      if (path === null) {
+        state = "idle";
+        feedback = () => t("保存をキャンセルしました。");
+      } else {
+        state = "saved";
+        feedback = () => t("ZIP を保存しました。{path}").replace("{path}", () => path);
+      }
     } catch (error) {
       if (!dialog.isConnected) return;
       state = "idle";

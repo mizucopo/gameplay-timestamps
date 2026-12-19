@@ -54,7 +54,6 @@ zbus = { version = "5", default-features = false, features = ["async-io"] }
 zbus-secret-service-keyring-store = { version = "1.0.1", features = ["rt-async-io-crypto-rust"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-# Keep the existing system proxy behavior for Gemini and other HTTPS clients.
-reqwest = { version = "0.13", default-features = false, features = ["system-proxy"] }
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSDictionary", "NSError", "NSObject", "NSString", "NSURL"] }
+reqwest = { version = "0.13", default-features = false, features = ["system-proxy"] }

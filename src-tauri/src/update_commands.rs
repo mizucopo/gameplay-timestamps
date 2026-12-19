@@ -9,6 +9,7 @@ use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::{Manager, Resource, ResourceId, Webview};
+use tauri_plugin_dialog::DialogExt;
 use tempfile::NamedTempFile;
 use tokio::sync::watch;
 
@@ -21,7 +22,8 @@ const UNAVAILABLE: &str = "このアップデートは利用できません。";
 const MISSING: &str = "この OS とアーキテクチャに対応する ZIP がありません。";
 const NETWORK: &str = "配布元に接続できませんでした。もう一度お試しください。";
 const INVALID: &str = "配布 ZIP のサイズまたは SHA-256 を確認できませんでした。";
-const SAVE: &str = "ダウンロードフォルダに ZIP を保存できませんでした。";
+const SAVE: &str = "選択した場所に ZIP を保存できませんでした。";
+const EXISTS: &str = "同名のファイルがあります。別の名前か場所を選んでください。";
 const CANCELLED: &str = "ダウンロードをキャンセルしました。";
 
 #[derive(Deserialize)]
@@ -74,13 +76,17 @@ fn native_platform() -> Result<&'static str, &'static str> {
     platform(std::env::consts::OS, std::env::consts::ARCH)
 }
 
+fn asset_name(version: &str, platform: &str) -> String {
+    let project = REPOSITORY.split_once('/').unwrap().1;
+    format!("{project}-{version}-{platform}.zip")
+}
+
 impl Release {
     fn select(&self, version: &str, platform: &str) -> Result<&Asset, &'static str> {
         if self.draft || self.prerelease || self.tag_name != version {
             return Err("最新版が変わりました。アプリを開き直して確認してください。");
         }
-        let project = REPOSITORY.split_once('/').unwrap().1;
-        let name = format!("{project}-{version}-{platform}.zip");
+        let name = asset_name(version, platform);
         let mut matching = self.assets.iter().filter(|asset| asset.name == name);
         let asset = matching.next().ok_or(MISSING)?;
         if matching.next().is_some() || asset.state != "uploaded" || asset.size == 0 {
@@ -218,9 +224,7 @@ fn publish(
     }
     file.persist_noclobber(path)
         .map_err(|error| match error.error.kind() {
-            std::io::ErrorKind::AlreadyExists => {
-                "同名の ZIP があります。移動してからもう一度お試しください。"
-            }
+            std::io::ErrorKind::AlreadyExists => EXISTS,
             _ => SAVE,
         })?;
     Ok(())
@@ -294,12 +298,59 @@ fn mark_download(path: &Path, url: &str) -> std::io::Result<()> {
     )
 }
 
-async fn download(
-    version: &str,
-    directory: &Path,
-    cancelled: &watch::Sender<bool>,
-) -> Result<PathBuf, &'static str> {
+async fn choose_destination(
+    webview: &Webview,
+    name: &str,
+) -> Result<Option<PathBuf>, &'static str> {
+    let mut dialog = webview
+        .dialog()
+        .file()
+        .set_parent(&webview.window())
+        .add_filter("ZIP", &["zip"])
+        .set_file_name(name);
+    if let Ok(directory) = webview.path().download_dir()
+        && directory.is_dir()
+    {
+        dialog = dialog.set_directory(directory);
+    }
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    dialog.save_file(move |selection| {
+        let _ = sender.send(selection);
+    });
+    receiver
+        .await
+        .map_err(|_| SAVE)?
+        .map(|file| file.into_path().map_err(|_| SAVE))
+        .transpose()
+}
+
+fn zip_path(mut path: PathBuf) -> Result<PathBuf, &'static str> {
+    if !path.is_absolute() || path.file_name().is_none() || path.to_str().is_none() {
+        return Err(SAVE);
+    }
+    match path.extension() {
+        None => {
+            path.set_extension("zip");
+        }
+        Some(ext) if ext.eq_ignore_ascii_case("zip") => {}
+        _ => return Err("ファイル名の末尾に .zip を指定してください。"),
+    }
+    if path.try_exists().map_err(|_| SAVE)? {
+        return Err(EXISTS);
+    }
+    Ok(path)
+}
+
+async fn download(webview: &Webview, pending: &Pending) -> Result<Option<PathBuf>, &'static str> {
+    let version = pending.offer.version();
     let target = native_platform()?;
+    let name = asset_name(version, target);
+    let Some(path) = choose_destination(webview, &name).await? else {
+        return Ok(None);
+    };
+    let path = zip_path(path)?;
+    let directory = path.parent().ok_or(SAVE)?;
+    // A newer release may have appeared while the native dialog was open.
     let client = client()?;
     let release = latest(&client).await?;
     let asset = release.select(version, target)?;
@@ -314,26 +365,26 @@ async fn download(
         .send()
         .await
         .map_err(|_| NETWORK)?;
-    let path = directory.join(&asset.name);
     let file = stage(response, asset, directory).await?;
     #[cfg(target_os = "macos")]
     quarantine::mark(file.path(), &url).map_err(|_| SAVE)?;
     #[cfg(target_os = "windows")]
     mark_download(file.path(), &url).map_err(|_| SAVE)?;
-    publish(file, &path, cancelled)?;
-    Ok(path)
+    publish(file, &path, &pending.cancelled)?;
+    Ok(Some(path))
 }
 
 #[tauri::command]
-pub async fn download_update(webview: Webview, rid: ResourceId) -> Result<PathBuf, &'static str> {
+pub async fn download_update(
+    webview: Webview,
+    rid: ResourceId,
+) -> Result<Option<PathBuf>, &'static str> {
     let pending = pending(&webview, rid)?;
-    let app = webview.app_handle();
-    let directory = app.path().download_dir().map_err(|_| SAVE)?;
     let mut cancel = pending.cancelled.subscribe();
     tokio::select! {
         biased;
         _ = cancel.wait_for(|value| *value) => Err(CANCELLED),
-        result = download(pending.offer.version(), &directory, &pending.cancelled) => result,
+        result = download(&webview, &pending) => result,
     }
 }
 
@@ -465,6 +516,22 @@ mod tests {
             );
             assert_eq!(fs::read_dir(dir).unwrap().count(), 0);
         }
+    }
+
+    #[test]
+    fn save_as_accepts_a_custom_zip_and_never_overwrites_an_existing_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let dir = folder.path();
+        let path = dir.join("名前 1.zip");
+        assert_eq!(zip_path(dir.join("名前 1")).unwrap(), path);
+        let uppercase = dir.join("別名.ZIP");
+        assert_eq!(zip_path(uppercase.clone()).unwrap(), uppercase);
+        assert!(zip_path(dir.join("wrong.exe")).is_err());
+        assert!(zip_path("relative.zip".into()).is_err());
+        fs::write(&path, b"existing").unwrap();
+        assert_eq!(zip_path(dir.join("名前 1")), Err(EXISTS));
+        assert_eq!(zip_path(path.clone()), Err(EXISTS));
+        assert_eq!(fs::read(path).unwrap(), b"existing");
     }
 
     #[tokio::test]

@@ -1,6 +1,6 @@
 # 更新画面から配布 ZIP をダウンロードする
 
-Windows・macOS・Linux で操作は共通です。更新画面で「ZIP をダウンロード」を選ぶと、実行中の OS とアーキテクチャに合う最新安定版の ZIP を、OS 標準の「ダウンロード」フォルダに保存します。保存が完了すると画面に保存先が表示されます。ブラウザーは開きません。現在のアプリと設定はそのままです。展開・インストール・置換・再起動は利用者が行います。
+Windows・macOS・Linux で操作は共通です。更新画面で「ZIP をダウンロード」を選ぶと、OS 標準の「名前を付けて保存」ダイアログが開きます。実行環境に合う最新安定版の ZIP 名が入力され、利用できる場合は「ダウンロード」フォルダが開きます。保存先とファイル名は変更できます。保存が完了すると画面に保存先が表示されます。ブラウザーは開きません。現在のアプリと設定はそのままです。展開・インストール・置換・再起動は利用者が行います。
 
 ## 旧版から初めて移行する利用者へ
 
@@ -21,9 +21,10 @@ macOS ARM64 の Homebrew Cask も同じ製品 ZIP を使います。Cask で導�
 
 `use_tauri=true` と `release_type=tauri` で共通処理を生成します。配布ワークフローは実行先が GitHub.com の `mizucopo/gameplay-timestamps` と一致しなければ停止します。新規アプリには次の設定が入っています。既存アプリでは Copier 更新後に接続箇所を確認してください。
 
-1. `src-tauri/src/lib.rs` で `mod update_commands;` と `mod update_policy;` を宣言します。`src-tauri/src/update_commands.rs` の `update_commands::check_update`、`update_commands::skip_update`、`update_commands::download_update` を全 OS で既存の `tauri::generate_handler!` に登録します。
-2. ラベルが `main` の画面のマウント後に `src/lib/updater.ts` の `startUpdater(isBusy)` を一度呼びます。キャンセルに使う `core:resources:allow-close` は既定の `core:default` に含まれます。作業中は `isBusy()` が真を返すようにし、作業状態が変わるたびに戻り値の関数を呼んで表示を更新します。候補の選択、取得、保存、結果表示は共通処理に任せます。
-3. 多言語アプリでは次のように表示言語と翻訳関数を渡します。言語変更時にも `refreshUpdater()` を呼びます。配色は `#app-update-dialog` の `--update-primary`、`--update-line`、`--update-surface` などで調整できます。
+1. `src-tauri/Cargo.toml` に `tauri-plugin-dialog = "2"` を追加し、Tauri のビルダーに `.plugin(tauri_plugin_dialog::init())` を一度だけ登録します。既存の登録があればそのまま使います。保存ダイアログは Rust から開くため、WebView にファイル書き込み権限を付ける必要はありません。
+2. `src-tauri/src/lib.rs` で `mod update_commands;` と `mod update_policy;` を宣言します。`src-tauri/src/update_commands.rs` の `update_commands::check_update`、`update_commands::skip_update`、`update_commands::download_update` を全 OS で既存の `tauri::generate_handler!` に登録します。
+3. ラベルが `main` の画面のマウント後に `src/lib/updater.ts` の `startUpdater(isBusy)` を一度呼びます。キャンセルに使う `core:resources:allow-close` は既定の `core:default` に含まれます。作業中は `isBusy()` が真を返すようにし、作業状態が変わるたびに戻り値の関数を呼んで表示を更新します。候補の選択、取得、保存、結果表示は共通処理に任せます。
+4. 多言語アプリでは次のように表示言語と翻訳関数を渡します。言語変更時にも `refreshUpdater()` を呼びます。配色は `#app-update-dialog` の `--update-primary`、`--update-line`、`--update-surface` などで調整できます。
 
 ```ts
 const refreshUpdater = startUpdater(isBusy, { getLocale, translate: t });
@@ -37,9 +38,10 @@ const refreshUpdater = startUpdater(isBusy, { getLocale, translate: t });
 
 ### 保存と失敗時の動作
 
-ダウンロード時に最新安定版と表示中の版を照合し、その版の対象 ZIP だけを取得します。別の OS・アーキテクチャ、古い版、Source code への切り替えは行いません。GitHub Releases API の `size` と `digest`（SHA-256）を照合してから ZIP を保存します。
+保存先を決めた後に最新安定版と表示中の版をもう一度照合し、その版の対象 ZIP だけを取得します。別の OS・アーキテクチャ、古い版、Source code への切り替えは行いません。GitHub Releases API の `size` と `digest`（SHA-256）を照合してから ZIP を保存します。
 
-- すでに同名のファイルがあれば上書きせずに停止します。既存ファイルを移動して再試行してください。
+- ダイアログをキャンセルすると、ZIP を取得せずに更新画面に戻ります。もう一度保存先を選べます。
+- 拡張子のない名前には `.zip` を補います。別の拡張子や同名の既存ファイルを指定した場合は保存しません。別の名前か場所を選んでください。
 - 該当 ZIP の欠落、通信や書き込みの失敗、検証エラー、キャンセルの際は完了を表示せず、未完了ファイルを製品 ZIP として残しません。
 
 Windows ではエミュレーションで起動していてもホストのアーキテクチャを使います。Windows は ZIP の `Zone.Identifier`、macOS は隔離属性にダウンロード元を記録します。保存先がこれらの記録に対応していない場合は保存を中止します。OS のセキュリティ設定は変更しません。
@@ -48,12 +50,13 @@ Windows ではエミュレーションで起動していてもホストのアー
 
 - 新方式の初回公開までに、製品 README に上記の手動更新手順を載せます。旧版が使う `latest.json`、macOS の `.app.tar.gz`、macOS と Linux の旧更新用 `.sig` は製品 ZIP の検証には使いません。移行時点でこれらの生成と添付を終了します。Linux の AppImage は ZIP 内にだけ収録します。過去の Release とアセットは保持します。
 - 旧 Updater プラグインと専用権限、インストールコマンド、置換・再起動処理、`UpdateGate` の登録と呼び出し、アプリ独自の更新処理を削除します。プロジェクト固有の依存を保ったまま npm と Cargo のロックファイルを更新し、`npm run check` を実行します。
+- 旧プラグイン経由で有効だった macOS のシステムプロキシ設定を引き継ぐため、`src-tauri/Cargo.toml` の macOS 用依存で `reqwest` の `system-proxy` を有効にします。すでに製品側で追加した場合は同じ節の `reqwest` を1行にまとめます。Windows などの通信経路を変えないよう、共通の依存には追加せず、アプリが個別に指定した `.no_proxy()` も維持します。
 - `src-tauri/tauri.conf.json` は既存プロジェクトで Copier が上書きしないため、製品側で旧設定を整理します。移行前の main の `.github/scripts/check-template-policy.py` が公開鍵を要求する場合だけ、移行 PR では未使用の `plugins.updater` を保持し、マージ後の次の PR で削除します。新しい配布ワークフローは旧更新専用の署名鍵を使いません。
 - [配布検証](native-distribution-configuration.md)で Linux の AppImage とライセンスの同梱を確認します。製品用の `tests/gui-smoke.sh` は Linux でも第 2 引数で展開済み実行ファイル、第 3 引数で配布 ZIP を受け取ります。
 
 ## 配布結果を確認する
 
 1. [公開ワークフロー](release.md)の対象タグと Latest を確認し、同じ Release に上記の製品 ZIP 4本だけが添付されていることを照合します。
-2. 各対応環境で、この共通画面を備えた一つ前の版またはテスト用の旧バージョンからダウンロードします。保存先、ファイル名、サイズ、SHA-256 を照合し、実行中のアプリ、インストール先、設定に変更がないことを確認します。保存した ZIP は別の場所に展開して起動します。
+2. 各対応環境で、この共通画面を備えた一つ前の版またはテスト用の旧バージョンからダウンロードします。ダイアログのキャンセル後に別名での保存を試します。選んだ保存先とファイル名、サイズ、SHA-256 を照合し、実行中のアプリ、インストール先、設定に変更がないことを確認します。保存した ZIP は別の場所に展開して起動します。
 3. テスト環境で該当 ZIP がない場合、通信断、保存失敗、検証エラー、キャンセルも試し、誤った完了表示や不完全な ZIP が残らないことを確認します。
 4. Tap 側の Cask が同じ版の macOS ARM64 用 ZIP を取得でき、URL と SHA-256 が一致することを確認します。
