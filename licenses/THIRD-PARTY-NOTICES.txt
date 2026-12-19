@@ -1232,6 +1232,7 @@ THE SOFTWARE.
 MIT
 
 core-foundation 0.10.1: https://crates.io/api/v1/crates/core-foundation/0.10.1/download
+core-foundation 0.9.4: https://crates.io/api/v1/crates/core-foundation/0.9.4/download
 core-foundation-sys 0.8.7: https://crates.io/api/v1/crates/core-foundation-sys/0.8.7/download
 core-graphics 0.25.0: https://crates.io/api/v1/crates/core-graphics/0.25.0/download
 core-graphics-types 0.2.0: https://crates.io/api/v1/crates/core-graphics-types/0.2.0/download
@@ -3804,6 +3805,38 @@ SOFTWARE.
 ========================================================================
 MIT
 
+system-configuration 0.7.0: https://crates.io/api/v1/crates/system-configuration/0.7.0/download
+system-configuration-sys 0.6.0: https://crates.io/api/v1/crates/system-configuration-sys/0.6.0/download
+
+Copyright (c) 2024 Mullvad VPN AB
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+========================================================================
+MIT
+
 zbus 5.19.0: https://crates.io/api/v1/crates/zbus/5.19.0/download
 zbus_macros 5.19.0: https://crates.io/api/v1/crates/zbus_macros/5.19.0/download
 zbus_names 4.3.5: https://crates.io/api/v1/crates/zbus_names/4.3.5/download
@@ -4284,6 +4317,7 @@ windows-interface 0.59.3: https://crates.io/api/v1/crates/windows-interface/0.59
 windows-link 0.101.0: https://crates.io/api/v1/crates/windows-link/0.101.0/download
 windows-link 0.2.1: https://crates.io/api/v1/crates/windows-link/0.2.1/download
 windows-numerics 0.3.1: https://crates.io/api/v1/crates/windows-numerics/0.3.1/download
+windows-registry 0.6.1: https://crates.io/api/v1/crates/windows-registry/0.6.1/download
 windows-result 0.4.1: https://crates.io/api/v1/crates/windows-result/0.4.1/download
 windows-strings 0.5.1: https://crates.io/api/v1/crates/windows-strings/0.5.1/download
 windows-sys 0.101.0: https://crates.io/api/v1/crates/windows-sys/0.101.0/download
