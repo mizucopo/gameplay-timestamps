@@ -118,10 +118,7 @@ button.danger:hover:not(:disabled) {
   height: 100%;
 }
 
-.workspace-bar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
+.editor .workspace-bar {
   padding: 4px 12px 1px;
   background: var(--panel);
 }
@@ -177,45 +174,6 @@ button.secondary-danger {
   border-bottom: 1px solid var(--line);
   background: var(--panel);
   color: var(--amber);
-}
-
-.settings-trigger {
-  position: relative;
-}
-
-button.icon-button {
-  display: grid;
-  width: 42.4px;
-  height: 42.4px;
-  place-items: center;
-  padding: 0;
-  color: #17253a;
-  background: #f5f8fc;
-  border: 1px solid #d2deee;
-  border-radius: 8px;
-}
-
-button.icon-button:hover:not(:disabled) {
-  border-color: #879ab3;
-}
-
-.settings-tooltip {
-  position: absolute;
-  z-index: 6;
-  inset: calc(100% + 4px) 0 auto auto;
-  display: none;
-  padding: 4px 8px;
-  border-radius: 4px;
-  background: #22364f;
-  color: #fff;
-  font-size: 11px;
-  pointer-events: none;
-  white-space: nowrap;
-}
-
-#open-settings:hover + .settings-tooltip,
-#open-settings:focus-visible + .settings-tooltip {
-  display: block;
 }
 
 .menu {
@@ -774,170 +732,51 @@ dialog p {
   text-align: left;
 }
 
-#settings-dialog {
-  width: min(706px, calc(100vw - 32px));
-  max-height: calc(100dvh - 40px);
-  padding: 0 19px 12px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  border-radius: 16px;
-  background: #fff;
-  color: #17253a;
-  --line: #d2deee;
-}
-
-.settings-header {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 10px;
-  padding: 8px 0;
-  background: #fff;
-}
-
-#settings-title {
-  font-size: 22px;
-}
-
-#close-settings {
-  font-size: 22px;
-  line-height: 1;
-}
-
 .icon-definitions {
   position: absolute;
   width: 0;
   height: 0;
 }
 
-.settings-body {
-  display: grid;
-  gap: 9px;
-}
-
-.settings-section {
-  display: grid;
+#settings fieldset {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: start;
-  min-width: 0;
-  gap: 4px 16px;
   margin: 0;
-  padding: 8px 15px;
-  border: 1px solid var(--line);
-  border-radius: 11px;
-  background: #f5f8fc;
 }
 
-.settings-section > :not(.half-width) {
+#settings fieldset > :not(.half-width) {
   grid-column: 1 / -1;
-}
-
-.settings-section h3 {
-  margin: 0;
-  font-size: 16px;
-}
-
-.search-heading {
-  position: relative;
-  display: grid;
-  grid-template-columns: auto auto 1fr;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 21px;
-}
-
-.search-heading svg {
-  color: #273b55;
-  cursor: help;
-}
-
-#search-hint {
-  position: absolute;
-  grid-column: 3;
-  display: none;
-  width: min(280px, 100%);
-  padding: 3px 8px;
-  border: 1px solid #b6c7df;
-  border-radius: 5px;
-  background: #fff;
-  color: #22364f;
-  font-size: 11px;
-  line-height: 1.25;
-  pointer-events: none;
-}
-
-#search-hint::before {
-  position: absolute;
-  top: 50%;
-  left: 0;
-  width: 7px;
-  height: 7px;
-  border: inherit;
-  border-width: 0 0 1px 1px;
-  background: inherit;
-  transform: translate(-60%, -50%) rotate(45deg);
-  content: "";
-}
-
-.search-heading svg:hover + #search-hint {
-  display: block;
 }
 
 .settings-field {
   display: grid;
-  gap: 3px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--gui-gap);
   min-width: 0;
 }
 
-.settings-field > label,
-.settings-section button {
-  font-weight: 650;
-}
-
-.settings-field input:not([type="checkbox"]),
-.settings-section button {
-  border-color: var(--line);
-  border-radius: 7px;
-  scroll-margin-top: 70px;
-}
-
-.settings-field input:not([type="checkbox"]) {
-  min-height: 34px;
-  padding-inline: 9px;
+.settings-field input:is([type="text"], [type="url"]) {
+  min-height: var(--gui-icon-button);
+  padding: var(--gui-gap);
+  border-color: var(--gui-control-line);
+  border-radius: var(--gui-gap);
+  font-size: var(--gui-control);
 }
 
 .settings-field input::placeholder {
-  color: #52657c;
-}
-
-.settings-field button {
-  background: #f5f8fc;
-}
-
-.settings-file,
-.settings-key {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 6px;
+  color: var(--gui-muted);
 }
 
 .settings-file {
+  display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
-}
-
-.settings-field .icon-button {
-  width: 34px;
-  height: 34px;
+  gap: var(--gui-gap);
 }
 
 .gpu-field {
-  grid-template-columns: auto auto 1fr;
+  grid-template-columns: auto auto minmax(0, 1fr);
   align-items: center;
-  column-gap: 18px;
-  margin-top: 4px;
+  column-gap: var(--gui-space);
 }
 
 .gpu-field .settings-error {
@@ -947,7 +786,7 @@ dialog p {
 .gpu-controls {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: var(--gui-space);
 }
 
 #gpu-assist {
@@ -956,7 +795,7 @@ dialog p {
   height: 22px;
   padding: 3px;
   border-radius: 12px;
-  background: var(--control-line);
+  background: var(--gui-control-line);
   cursor: pointer;
 }
 
@@ -965,12 +804,12 @@ dialog p {
   width: 16px;
   height: 16px;
   border-radius: 50%;
-  background: var(--control);
+  background: var(--gui-on-color);
   content: "";
 }
 
 #gpu-assist:checked {
-  background: var(--blue);
+  background: var(--gui-primary);
 }
 
 #gpu-assist:checked::before {
@@ -978,45 +817,48 @@ dialog p {
 }
 
 #gpu-assist-status.available {
-  color: var(--blue);
+  color: var(--gui-primary);
 }
 
 .settings-hint,
 .settings-result,
 .settings-error {
   margin: 0;
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.4;
-  overflow-wrap: anywhere;
+  color: var(--gui-muted);
+  font-size: var(--gui-note);
 }
 
 .settings-result {
-  color: var(--teal);
+  color: var(--gui-success);
 }
 
-.settings-error {
-  color: var(--error);
-}
-
-#settings-version {
-  margin-top: 9px;
-  padding-top: 10px;
-  text-align: right;
-  white-space: nowrap;
+.settings-error,
+#delete-autosaves {
+  color: var(--gui-error);
 }
 
 #delete-autosaves {
   justify-self: start;
+  white-space: normal;
 }
 
-#settings-dialog input[aria-invalid="true"] {
-  border-color: var(--error);
+#settings input[aria-invalid="true"] {
+  border-color: var(--gui-invalid);
 }
 
-@media (max-width: 590px) {
-  .settings-section,
+@media (max-width: 640px) {
+  #settings fieldset,
   .gpu-field {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 440px) {
+  .settings-file {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .settings-file input {
+    grid-column: 1 / -1;
   }
 }

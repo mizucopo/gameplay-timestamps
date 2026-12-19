@@ -5,6 +5,7 @@ import { confirmDialog } from "./lib/confirm.js";
 import { element, errorMessage } from "./lib/dom.js";
 import { composing } from "./lib/review.js";
 import { SettingsSaves } from "./lib/settings-saves.js";
+import { createHelp, mountGui } from "./lib/tauri-gui.js";
 
 const ids = {
   ffmpegPath: "ffmpeg-path",
@@ -47,8 +48,40 @@ interface AutosaveDeletion {
   failed: number;
 }
 
-export const settingsDialog = element("settings-dialog", HTMLDialogElement);
-const sections = document.querySelectorAll<HTMLFieldSetElement>(".settings-section");
+const editor = element("editor", HTMLElement);
+const settingsPanel = element("settings", HTMLElement);
+const version = await getVersion().catch(() => "");
+const gui = mountGui({
+  main: editor,
+  header: element("workspace-bar", HTMLElement),
+  settings: settingsPanel,
+  version,
+});
+export const openSettings = gui.settingsButton!;
+export const settingsDialog = gui.settingsDialog!;
+settingsPanel.hidden = false;
+settingsDialog.id = "settings-dialog";
+openSettings.id = "open-settings";
+openSettings.title = "設定";
+openSettings.setAttribute("aria-haspopup", "dialog");
+openSettings.setAttribute("aria-controls", settingsDialog.id);
+settingsDialog.querySelector<HTMLElement>(".gui-version")!.hidden = !version;
+
+const help = createHelp(
+  "解析時はゲーム名と検索語を送信します。疎通確認は「brave」の検索1回分を消費します。",
+  "オンライン検索の補足",
+);
+element("search-heading", HTMLElement).append(help);
+const hint = help.querySelector('[role="tooltip"]')!;
+for (const id of ["brave-key", "check-brave-key"]) {
+  const control = element(id, HTMLElement);
+  control.setAttribute(
+    "aria-describedby",
+    [hint.id, control.getAttribute("aria-describedby")].filter(Boolean).join(" "),
+  );
+}
+
+const sections = settingsPanel.querySelectorAll("fieldset");
 const status = element("settings-status", HTMLElement);
 const deleteAutosaves = element("delete-autosaves", HTMLButtonElement);
 const deleteDialog = element("confirm-delete-autosaves", HTMLDialogElement);
@@ -320,15 +353,6 @@ async function deleteSavedWork(): Promise<void> {
   }
 }
 
-async function showVersion(): Promise<void> {
-  const version = await getVersion().catch(() => null);
-  if (version) {
-    const label = element("settings-version", HTMLElement);
-    label.textContent = `バージョン ${version}`;
-    label.hidden = false;
-  }
-}
-
 async function loadSettings(current: number): Promise<void> {
   const settings = await invoke<SettingsView>("read_settings");
   if (current !== session || closing) {
@@ -350,7 +374,17 @@ async function loadSettings(current: number): Promise<void> {
   void checkGpu();
 }
 
-export function showSettings(): void {
+// Let the shared gear open the modal once, then restore this session's fields.
+openSettings.addEventListener(
+  "click",
+  (event) => {
+    if (settingsDialog.open || openSettings.disabled || editor.inert) {
+      event.stopImmediatePropagation();
+    }
+  },
+  true,
+);
+openSettings.addEventListener("click", () => {
   const current = ++session;
   closing = false;
   loaded = false;
@@ -372,23 +406,26 @@ export function showSettings(): void {
   }
   gpu.checked = false;
   gpuStatus.textContent = "";
-  settingsDialog.showModal();
   settingsDialog.scrollTop = 0;
-  void showVersion();
   void loadSettings(current).catch((error: unknown) => {
     if (current === session) {
       showStatus(errorMessage(error));
     }
   });
-}
+});
 
 settingsDialog.addEventListener("cancel", (event) => {
   event.preventDefault();
   void dismissSettings();
 });
-element("close-settings", HTMLButtonElement).addEventListener(
+// Intercept the shared button before its immediate close so pending saves can fail visibly.
+settingsDialog.querySelector<HTMLButtonElement>(".gui-close")!.addEventListener(
   "click",
-  () => void dismissSettings(),
+  (event) => {
+    event.stopImmediatePropagation();
+    void dismissSettings();
+  },
+  true,
 );
 for (const field of checkFields) {
   element(`check-${ids[field]}`, HTMLButtonElement).addEventListener(

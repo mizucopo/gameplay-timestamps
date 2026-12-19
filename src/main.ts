@@ -1,7 +1,7 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
-import { settingsDialog, showSettings, dismissSettings } from "./settings.js";
+import { openSettings, settingsDialog, dismissSettings } from "./settings.js";
 import { startUpdater } from "./lib/updater.js";
 import { VideoAutosave } from "./lib/autosave.js";
 import { confirmDialog } from "./lib/confirm.js";
@@ -39,7 +39,6 @@ const gameChoice = element("game-choice", HTMLDialogElement);
 const gameCandidates = element("game-candidates", HTMLElement);
 const analyze = element("analyze", HTMLButtonElement);
 const openVideo = element("open-video", HTMLButtonElement);
-const openSettings = element("open-settings", HTMLButtonElement);
 const workspace = element("editor", HTMLElement);
 const status = element("status", HTMLElement);
 const autosaveError = element("autosave-error", HTMLElement);
@@ -861,17 +860,8 @@ function editField(event: KeyboardEvent, field: HTMLInputElement): void {
 }
 
 function handleShortcut(event: KeyboardEvent): void {
-  if (settingsDialog.open) {
-    // Repeated native close requests can bypass the cancel event's preventDefault.
-    if (event.key === "Escape" && !event.defaultPrevented && !composing(event)) {
-      event.preventDefault();
-      if (!event.repeat) {
-        void dismissSettings();
-      }
-    }
-    return;
-  }
   if (
+    settingsDialog.open ||
     suspending ||
     discard.open ||
     replaceMarkers.open ||
@@ -960,13 +950,9 @@ openSettings.addEventListener("mousedown", (event) => {
   }
 });
 openSettings.addEventListener("click", () => {
-  if (settingsDialog.open || openSettings.disabled || suspending) {
-    return;
-  }
   closeMenu();
   video.pause();
   playbackRevision++;
-  showSettings();
   refreshUpdater();
 });
 settingsDialog.addEventListener("close", () => {
