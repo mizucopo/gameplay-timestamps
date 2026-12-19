@@ -16,18 +16,25 @@
 
 ### OS 別の配布ファイル
 
-[最新安定版](https://github.com/mizucopo/gameplay-timestamps/releases/latest) の「Assets」から、お使いの PC に合うファイルをダウンロードします。[3.0.6](https://github.com/mizucopo/gameplay-timestamps/releases/tag/3.0.6) の配布ファイルは次のとおりです。
+[最新安定版の Assets](https://github.com/mizucopo/gameplay-timestamps/releases/latest) から、お使いの PC に合う `gameplay-timestamps-<バージョン>-<対象環境>.zip` をダウンロードします。GitHub が表示する「Source code」には起動用のアプリが入っていません。
 
-| OS                     | ZIP の末尾          | 展開後に起動するファイル                          |
-| ---------------------- | ------------------- | ------------------------------------------------- |
-| Windows x64            | `windows-x64.zip`   | `gameplay-timestamps.exe`                         |
-| Windows ARM64          | `windows-arm64.zip` | `gameplay-timestamps.exe`                         |
-| macOS（Apple Silicon） | `macos-arm64.zip`   | `Gameplay Timestamps.app`                         |
-| Linux x86_64           | `linux-x86_64.zip`  | [`gameplay-timestamps`](#linux-x86_64-で起動する) |
+| OS                     | ZIP の末尾          | 展開後に起動するファイル                         |
+| ---------------------- | ------------------- | ------------------------------------------------ |
+| Windows x64            | `windows-x64.zip`   | `gameplay-timestamps.exe`                        |
+| Windows ARM64          | `windows-arm64.zip` | `gameplay-timestamps.exe`                        |
+| macOS（Apple Silicon） | `macos-arm64.zip`   | `Gameplay Timestamps.app`                        |
+| Linux x86_64           | `linux-x86_64.zip`  | [`.AppImage` ファイル](#linux-x86_64-で起動する) |
 
-**Linux x86_64 版 3.0.6** の配布ファイルは [`gameplay-timestamps-3.0.6-linux-x86_64.zip`](https://github.com/mizucopo/gameplay-timestamps/releases/download/3.0.6/gameplay-timestamps-3.0.6-linux-x86_64.zip) のみです。
+### 旧版からアプリを更新する
 
-3.0.6 はアプリ内更新に対応していません。新版をダウンロードして手動で入れ替えてください。アプリ内更新を利用できるのは、Linux と macOS の対応する公開版に限ります。
+**旧版からの初回は手動で更新してください。** 従来の macOS・Linux 版の更新画面では、新しい ZIP 配布版を検出できません。
+
+1. 上の表で該当する ZIP を選び、新しいフォルダに展開します。
+2. 作業を保存して旧版を終了し、展開したアプリを起動します。設定画面でバージョンと以前の設定を確認してください。
+
+次の安定版からは、起動時の更新画面で「ZIP をダウンロード」を選ぶと、対応するファイルが OS 標準の「ダウンロード」フォルダに保存されます。保存先が表示されたら、上記と同じ手順で展開・起動します。アプリの自動置換や再起動はありません。[保存に失敗したときの確認事項](docs/tauri-updater.md#保存と失敗時の動作)
+
+macOS で [Homebrew Cask](https://github.com/mizucopo/homebrew-tap) からインストールした場合は、引き続き `brew upgrade --cask mizucopo/tap/gameplay-timestamps` で更新できます。Cask も同じ macOS 版の ZIP を使用します。
 
 ### FFmpeg の準備
 
@@ -39,7 +46,7 @@
 
 ### Linux x86_64 で起動する
 
-3.0.6 の起動には WebKitGTK 4.1 と GTK 3 が必要です。Ubuntu 22.04 では、ZIP の展開に使う `unzip` と、H.264／AAC の MP4 プレビューに使う GStreamer プラグインも一緒にインストールします。
+Ubuntu 22.04 では、ZIP の展開用に `unzip`、アプリの起動用に WebKitGTK 4.1 と GTK 3、H.264／AAC の MP4 プレビュー用に GStreamer プラグインを用意します。
 
 ```sh
 sudo apt install unzip libwebkit2gtk-4.1-0 libgtk-3-0 \
@@ -48,12 +55,12 @@ sudo apt install unzip libwebkit2gtk-4.1-0 libgtk-3-0 \
 
 自動解析やサムネイル作成には FFmpeg 6.1 以降の `ffmpeg` と `ffprobe` を用意してください。Ubuntu 22.04 標準の FFmpeg 4.4 には、画像の抽出に使う `-fps_mode` がありません。
 
-ZIP を保存したディレクトリで次のコマンドを実行します。
+ZIP を保存したディレクトリで、次の `<バージョン>` をダウンロードした版に置き換えて実行します。ZIP を新しいディレクトリに展開してから、中の AppImage を起動します。
 
 ```sh
-unzip gameplay-timestamps-3.0.6-linux-x86_64.zip -d gameplay-timestamps-3.0.6
-cd gameplay-timestamps-3.0.6
-./gameplay-timestamps
+zip='gameplay-timestamps-<バージョン>-linux-x86_64.zip'
+mkdir "${zip%.zip}" && unzip "$zip" -d "${zip%.zip}" && cd "${zip%.zip}" &&
+  chmod +x ./*.AppImage && APPIMAGE_EXTRACT_AND_RUN=1 ./*.AppImage
 ```
 
 動画プレビューは `127.0.0.1` を使い、選択した録画を同じ PC のアプリ内で読み込みます。
