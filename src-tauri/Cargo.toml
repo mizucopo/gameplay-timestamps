@@ -42,14 +42,17 @@ windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_System
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 keyring = { version = "3.6.3", default-features = false, features = ["apple-native", "windows-native"] }
 
-[target.'cfg(target_os = "linux")'.dependencies]
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
-keyring = { package = "keyring-core", version = "1.1" }
+futures-util = { version = "0.3", default-features = false }
+http-range = "0.1.6"
 mime_guess = "2"
+tokio = { version = "1", features = ["net"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { package = "keyring-core", version = "1.1" }
 # Keep these types aligned with the store for settings::missing_secret_service.
 secret-service = { version = "5.2", default-features = false }
-tokio = { version = "1", features = ["net"] }
-tower-http = { version = "0.6", features = ["fs"] }
 zbus = { version = "5", default-features = false, features = ["async-io"] }
 zbus-secret-service-keyring-store = { version = "1.0.1", features = ["rt-async-io-crypto-rust"] }
 
