@@ -1,6 +1,6 @@
 [package]
 name = "gameplay-timestamps"
-version = "4.0.0"
+version = "4.0.1"
 description = "Gameplay Timestamps"
 authors = ["\u307f\u305a"]
 edition = "2024"
