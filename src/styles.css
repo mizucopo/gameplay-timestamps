@@ -793,9 +793,8 @@ dialog p {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 9px;
+  margin-bottom: 10px;
   padding: 8px 0;
-  border-bottom: 1px solid var(--line);
   background: #fff;
 }
 
@@ -839,6 +838,52 @@ dialog p {
 .settings-section h3 {
   margin: 0;
   font-size: 16px;
+}
+
+.search-heading {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto auto 1fr;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 21px;
+}
+
+.search-heading svg {
+  color: #273b55;
+  cursor: help;
+}
+
+#search-hint {
+  position: absolute;
+  grid-column: 3;
+  display: none;
+  width: min(280px, 100%);
+  padding: 3px 8px;
+  border: 1px solid #b6c7df;
+  border-radius: 5px;
+  background: #fff;
+  color: #22364f;
+  font-size: 11px;
+  line-height: 1.25;
+  pointer-events: none;
+}
+
+#search-hint::before {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: 7px;
+  height: 7px;
+  border: inherit;
+  border-width: 0 0 1px 1px;
+  background: inherit;
+  transform: translate(-60%, -50%) rotate(45deg);
+  content: "";
+}
+
+.search-heading svg:hover + #search-hint {
+  display: block;
 }
 
 .settings-field {
@@ -955,8 +1000,7 @@ dialog p {
 }
 
 #settings-version {
-  margin-top: 8px;
-  border-top: 1px solid var(--line);
+  margin-top: 9px;
   padding-top: 10px;
   text-align: right;
   white-space: nowrap;
