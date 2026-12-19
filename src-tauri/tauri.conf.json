@@ -48,12 +48,5 @@
       "icons/icon.png"
     ],
     "targets": "all"
-  },
-  "plugins": {
-    "updater": {
-      "endpoints": [],
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDdDNEJDNTQ1RDc1Q0NCMjYKUldRbXkxelhSY1ZMZkRYOXc0SEU4aEY3dGcwamJZN1N5Y1lIMVZCallicSs1bitDNmJJSk0zS3MK",
-      "requireSignedVersion": true
-    }
   }
 }
