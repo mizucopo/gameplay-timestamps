@@ -5,6 +5,7 @@ import { confirmDialog } from "./lib/confirm.js";
 import { element, errorMessage } from "./lib/dom.js";
 import { composing } from "./lib/review.js";
 import { SettingsSaves } from "./lib/settings-saves.js";
+import { createHelp, mountGui } from "./lib/tauri-gui.js";
 
 const ids = {
   ffmpegPath: "ffmpeg-path",
@@ -47,15 +48,46 @@ interface AutosaveDeletion {
   failed: number;
 }
 
-export const settingsDialog = element("settings-dialog", HTMLDialogElement);
-const sections = document.querySelectorAll<HTMLFieldSetElement>(".settings-section");
+const editor = element("editor", HTMLElement);
+const settingsPanel = element("settings", HTMLElement);
+const version = await getVersion().catch(() => "");
+const gui = mountGui({
+  main: editor,
+  header: element("workspace-bar", HTMLElement),
+  settings: settingsPanel,
+  version,
+});
+export const openSettings = gui.settingsButton!;
+export const settingsDialog = gui.settingsDialog!;
+settingsPanel.hidden = false;
+settingsDialog.id = "settings-dialog";
+openSettings.id = "open-settings";
+openSettings.title = "設定";
+openSettings.setAttribute("aria-haspopup", "dialog");
+openSettings.setAttribute("aria-controls", settingsDialog.id);
+settingsDialog.querySelector<HTMLElement>(".gui-version")!.hidden = !version;
+
+const help = createHelp(
+  "解析時はゲーム名と検索語を送信します。疎通確認は「brave」の検索1回分を消費します。",
+  "オンライン検索の補足",
+);
+element("search-heading", HTMLElement).append(help);
+const hint = help.querySelector('[role="tooltip"]')!;
+for (const id of ["brave-key", "check-brave-key"]) {
+  const control = element(id, HTMLElement);
+  control.setAttribute(
+    "aria-describedby",
+    [hint.id, control.getAttribute("aria-describedby")].filter(Boolean).join(" "),
+  );
+}
+
+const sections = settingsPanel.querySelectorAll("fieldset");
 const status = element("settings-status", HTMLElement);
 const deleteAutosaves = element("delete-autosaves", HTMLButtonElement);
 const deleteDialog = element("confirm-delete-autosaves", HTMLDialogElement);
 const deletionStatus = element("autosave-deletion-status", HTMLElement);
 const gpu = input("gpuAssist");
-const gpuStatus = element("gpu-assist-status", HTMLElement);
-const videoEdits = new Set<Field>();
+const toolEdits = new Set<Field>();
 let savedGpu: boolean | null = null;
 let gpuRevision = 0;
 const fields = Object.keys(ids) as Field[];
@@ -99,45 +131,43 @@ function setKeyPlaceholder(field: Field, configured: boolean): void {
   }
 }
 
+function setGpuAvailable(available: boolean): void {
+  gpu.disabled = !available;
+  gpu.checked = available && (savedGpu ?? true);
+}
+
 async function checkGpu(): Promise<void> {
-  gpu.checked = savedGpu ?? false;
-  gpuStatus.classList.remove("available");
-  if (savedGpu === false) {
-    gpuStatus.textContent = "手動オフ · CPU を使用";
-    return;
-  }
   const revision = ++gpuRevision;
-  gpuStatus.textContent = savedGpu ? "手動オン · 利用可否を確認中…" : "利用可否を確認中…";
-  const { available, reason } = await invoke<{ available: boolean; reason: string }>(
-    "check_gpu_assist",
-  ).catch((error: unknown) => ({ available: false, reason: errorMessage(error) }));
-  if (revision !== gpuRevision) {
-    return;
+  setGpuAvailable(false);
+  const { available } = await invoke<{ available: boolean }>("check_gpu_assist").catch(() => ({
+    available: false,
+  }));
+  if (revision === gpuRevision) {
+    setGpuAvailable(available);
   }
-  gpu.checked = savedGpu ?? available;
-  const mode = savedGpu ? "手動オン" : available ? "初期オン" : "初期オフ";
-  gpuStatus.classList.toggle("available", available);
-  gpuStatus.textContent = `${available ? "利用可能" : "利用不可"} · ${mode} · ${reason}`;
 }
 
 const saves = new SettingsSaves<Field>(async (field, value) => {
   try {
     await invoke("update_setting", { field, value });
     if (field === "gpuAssist") {
-      savedGpu = value === "" ? null : value === "true";
+      savedGpu = value === "true";
     }
     if (keyFields.some((key) => key === field)) {
       setKeyPlaceholder(field, Boolean(value.trim()));
     }
   } catch (error) {
     if (!saves.isPending(field)) {
+      if (field === "gpuAssist" && !gpu.disabled) {
+        gpu.checked = savedGpu ?? true;
+      }
       failureCount += 1;
       saveErrors.add(field);
       fieldError(field, errorMessage(error));
     }
   } finally {
     // Check the saved combination only once, even when both tool paths changed together.
-    if (!saves.isPending(field) && videoEdits.delete(field) && !videoEdits.size && !closing) {
+    if (!saves.isPending(field) && toolEdits.delete(field) && !toolEdits.size && !closing) {
       void checkGpu();
     }
   }
@@ -198,14 +228,10 @@ function edit(field: Field, value = input(field).value): void {
   }
   saveErrors.delete(field);
   fieldError(field, "");
-  if (field === "gpuAssist" || field === "ffmpegPath" || field === "ffprobePath") {
-    gpuRevision += 1;
-    videoEdits.add(field);
-    gpuStatus.classList.remove("available");
-    gpuStatus.textContent = "設定を保存中…";
-    if (!videoEdits.has("gpuAssist")) {
-      gpu.checked = savedGpu ?? false;
-    }
+  if (field === "ffmpegPath" || field === "ffprobePath") {
+    gpuRevision++;
+    toolEdits.add(field);
+    setGpuAvailable(false);
   }
   saves.edit(field, value);
 }
@@ -215,6 +241,7 @@ async function browse(field: Tool): Promise<void> {
     return;
   }
   choosingPath = true;
+  settingsDialog.setAttribute("closedby", "none");
   try {
     const path = await invoke<string | null>("choose_tool", { field });
     if (path !== null) {
@@ -224,6 +251,7 @@ async function browse(field: Tool): Promise<void> {
   } catch (error) {
     fieldError(field, errorMessage(error));
   } finally {
+    settingsDialog.removeAttribute("closedby");
     choosingPath = false;
   }
 }
@@ -243,6 +271,8 @@ export async function dismissSettings(): Promise<void> {
     return;
   }
   closing = true;
+  // Another Escape during the flush may issue a non-cancelable close request.
+  settingsDialog.setAttribute("closedby", "none");
   const focused = document.activeElement;
   const oldFailures = failureCount;
   enableFields(false);
@@ -262,6 +292,8 @@ export async function dismissSettings(): Promise<void> {
     }
   } catch (error) {
     showStatus(errorMessage(error));
+  } finally {
+    settingsDialog.removeAttribute("closedby");
   }
   closing = false;
   enableFields(loaded);
@@ -320,15 +352,6 @@ async function deleteSavedWork(): Promise<void> {
   }
 }
 
-async function showVersion(): Promise<void> {
-  const version = await getVersion().catch(() => null);
-  if (version) {
-    const label = element("settings-version", HTMLElement);
-    label.textContent = `バージョン ${version}`;
-    label.hidden = false;
-  }
-}
-
 async function loadSettings(current: number): Promise<void> {
   const settings = await invoke<SettingsView>("read_settings");
   if (current !== session || closing) {
@@ -350,7 +373,17 @@ async function loadSettings(current: number): Promise<void> {
   void checkGpu();
 }
 
-export function showSettings(): void {
+// Let the shared gear open the modal once, then restore this session's fields.
+openSettings.addEventListener(
+  "click",
+  (event) => {
+    if (settingsDialog.open || openSettings.disabled || editor.inert) {
+      event.stopImmediatePropagation();
+    }
+  },
+  true,
+);
+openSettings.addEventListener("click", () => {
   const current = ++session;
   closing = false;
   loaded = false;
@@ -370,25 +403,27 @@ export function showSettings(): void {
   for (const field of checkFields) {
     resetCheck(field);
   }
-  gpu.checked = false;
-  gpuStatus.textContent = "";
-  settingsDialog.showModal();
+  setGpuAvailable(false);
   settingsDialog.scrollTop = 0;
-  void showVersion();
   void loadSettings(current).catch((error: unknown) => {
     if (current === session) {
       showStatus(errorMessage(error));
     }
   });
-}
+});
 
 settingsDialog.addEventListener("cancel", (event) => {
   event.preventDefault();
   void dismissSettings();
 });
-element("close-settings", HTMLButtonElement).addEventListener(
+// Intercept the shared button before its immediate close so pending saves can fail visibly.
+settingsDialog.querySelector<HTMLButtonElement>(".gui-close")!.addEventListener(
   "click",
-  () => void dismissSettings(),
+  (event) => {
+    event.stopImmediatePropagation();
+    void dismissSettings();
+  },
+  true,
 );
 for (const field of checkFields) {
   element(`check-${ids[field]}`, HTMLButtonElement).addEventListener(
@@ -435,10 +470,6 @@ for (const field of fields) {
   control.addEventListener("compositionend", changed);
 }
 gpu.addEventListener("change", () => edit("gpuAssist", String(gpu.checked)));
-element("reset-gpu-assist", HTMLButtonElement).addEventListener("click", () => {
-  gpu.checked = false;
-  edit("gpuAssist", "");
-});
 element("browse-ffmpeg", HTMLButtonElement).addEventListener(
   "click",
   () => void browse("ffmpegPath"),

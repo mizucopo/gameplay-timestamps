@@ -166,6 +166,16 @@ def enter_path(path):
     subprocess.run(["xdotool", "key", "--clearmodifiers", "Return"], check=True, timeout=5)
 
 
+def escape_settings():
+    # A synthetic keydown does not trigger the native dialog cancel event.
+    subprocess.run(
+        ["xdotool", "search", "--onlyvisible", "--name", "Gameplay Timestamps", "windowfocus", "--sync"],
+        check=True,
+        timeout=5,
+    )
+    subprocess.run(["xdotool", "key", "--clearmodifiers", "Escape"], check=True, timeout=5)
+
+
 def verify_settings(execute, request, base_url):
     main = request("GET", "/window")
     config = Path(__file__).resolve().parents[1] / "src-tauri" / "tauri.conf.json"
@@ -190,9 +200,9 @@ def verify_settings(execute, request, base_url):
         wait_for(
             f"the running app version {version}",
             lambda: execute("""
-                const label = document.getElementById('settings-version');
+                const label = document.querySelector('#settings-dialog .gui-version');
                 return label?.offsetHeight > 0 && label.innerText === arguments[0];
-            """, f"バージョン {version}"),
+            """, f"v{version}"),
         )
 
     def edit_and_close(value):
@@ -205,11 +215,11 @@ def verify_settings(execute, request, base_url):
                 field.value = text;
                 field.dispatchEvent(new Event('input', { bubbles: true }));
             }
-            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
             """,
             value,
             base_url,
         )
+        escape_settings()
         wait_for(
             "focus restored to the settings button",
             lambda: execute("""
@@ -220,6 +230,22 @@ def verify_settings(execute, request, base_url):
 
     saved_model = "linux-settings-smoke"
     open_settings()
+    if not execute("""
+        const dialog = document.querySelector('#settings-dialog');
+        const header = dialog.querySelector('header');
+        const close = header.querySelector('button');
+        const version = dialog.querySelector('.gui-version');
+        const top = header.getBoundingClientRect().top;
+        const buttonTop = close.getBoundingClientRect().top;
+        const versionTop = version.getBoundingClientRect().top;
+        dialog.scrollTop = dialog.scrollHeight;
+        const badge = version.getBoundingClientRect();
+        const last = document.getElementById('delete-autosaves').getBoundingClientRect();
+        return dialog.scrollTop > 0 && dialog.scrollWidth <= dialog.clientWidth &&
+            header.getBoundingClientRect().top === top && close.getBoundingClientRect().top === buttonTop &&
+            badge.top < versionTop && badge.top >= last.bottom && badge.bottom <= dialog.getBoundingClientRect().bottom;
+    """):
+        raise RuntimeError("Settings must scroll to the version while keeping the header and close button fixed")
     edit_and_close(saved_model)
     open_settings()
     if execute("return document.querySelector('#analysis-model').value;") != saved_model:
@@ -399,7 +425,7 @@ def verify(executable, work, fixture):
         "LC_ALL": "C.UTF-8",
     }
     with webview(executable, work, env) as (execute, request):
-        wait_for("the application controls", lambda: execute("return !!document.querySelector('#open-video');"))
+        wait_for("the settings gear", lambda: execute("return !!document.querySelector('#open-settings');"))
         verify_settings(execute, request, f"http://127.0.0.1:{fixture.server_port}/v1")
         # Emulate an old installation without offering the legacy field in the UI.
         settings = next((work / "config").rglob("settings.json"))
@@ -429,12 +455,27 @@ def verify(executable, work, fixture):
             document.querySelector('#play').click();
         """)
         wait_for("video playback", lambda: execute("return document.querySelector('#video').currentTime > 0;"))
+        if not execute("""
+            const video = document.querySelector('#video');
+            const volume = document.querySelector('#volume');
+            const value = document.querySelector('#volume-value');
+            if (volume.disabled || volume.value !== '100' || video.volume !== 1) return false;
+            for (const percent of [60, 0, 100]) {
+                volume.value = String(percent);
+                volume.dispatchEvent(new Event('input', { bubbles: true }));
+                if (Math.round(video.volume * 100) !== percent || value.value !== percent + '%') return false;
+            }
+            return volume.dispatchEvent(new KeyboardEvent('keydown', {
+                key: 'ArrowRight', bubbles: true, cancelable: true,
+            }));
+        """):
+            raise RuntimeError("Preview volume must follow the slider and keep its arrow keys")
         position = execute("""
             document.querySelector('#open-settings').click();
             const video = document.querySelector('#video');
             return video.paused && video.currentTime;
         """)
-        execute("document.querySelector('#close-settings').click();")
+        execute("document.querySelector('#settings-dialog .gui-close').click();")
         wait_for("settings to close", lambda: execute("return !document.querySelector('#settings-dialog').open;"))
         if not position or execute("return document.querySelector('#video').currentTime;") != position:
             raise RuntimeError("Opening settings did not preserve the video position")
@@ -465,8 +506,8 @@ def verify(executable, work, fixture):
             heading.focus();
             heading.value = '入力途中';
             document.querySelector('#open-settings').click();
-            document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', cancelable: true}));
         """)
+        escape_settings()
         wait_for("return to the editor", lambda: execute("return !document.querySelector('#settings-dialog').open;"))
         if not execute("""
             const heading = document.querySelector('#heading');
