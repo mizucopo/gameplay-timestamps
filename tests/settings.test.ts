@@ -19,7 +19,8 @@ Object.defineProperties(HTMLDialogElement.prototype, {
   close: {
     value(this: HTMLDialogElement) {
       this.open = false;
-      this.dispatchEvent(new Event("close"));
+      // A real dialog queues close after the activating click finishes.
+      queueMicrotask(() => this.dispatchEvent(new Event("close")));
     },
   },
 });
@@ -164,6 +165,22 @@ it("leaves untouched masks alone and deletes only an explicitly cleared key", as
   expect(dialog.open).toBe(false);
 });
 
+it("allows retrying a failed deletion of a masked key", async () => {
+  const ipc = vi.mocked(invoke).mockResolvedValueOnce({ braveKeySet: true, errors: {} });
+  await openDialog();
+  const key = element("brave-key", HTMLInputElement);
+  ipc.mockRejectedValueOnce(new Error("削除失敗"));
+  key.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete" }));
+  await vi.advanceTimersByTimeAsync(500);
+  expect(key.placeholder).toBe("••••••••");
+  expect(element("brave-key-error", HTMLElement).textContent).toBe("削除失敗");
+  key.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace" }));
+  await vi.advanceTimersByTimeAsync(500);
+  expect(key.placeholder).toBe("未設定");
+  expect(element("brave-key-result", HTMLElement).hidden).toBe(true);
+  expect(element("check-brave-key", HTMLButtonElement).disabled).toBe(true);
+});
+
 it("flushes edits before testing credentials and ignores stale results after editing the URL", async () => {
   const ipc = vi.mocked(invoke);
   await openGpuSettings(false);
@@ -188,10 +205,44 @@ it("flushes edits before testing credentials and ignores stale results after edi
   change("analysis-base", "http://localhost:8200/v1");
   finish("古い結果");
   await vi.advanceTimersByTimeAsync(0);
-  expect(element("analysis-key-result", HTMLElement).hidden).toBe(true);
+  expect(element("analysis-key-result", HTMLElement).textContent).toBe("未確認");
+  expect(element("analysis-key", HTMLInputElement).getAttribute("aria-invalid")).toBe("true");
   document.querySelector<HTMLButtonElement>(".gui-close")!.click();
   await vi.advanceTimersByTimeAsync(0);
   expect(element("analysis-key", HTMLInputElement).value).toBe("");
+});
+
+it("marks only configured keys as unverified until the current check succeeds", async () => {
+  const ipc = vi.mocked(invoke).mockResolvedValueOnce({ braveKeySet: true, errors: {} });
+  await openDialog();
+  const key = element("brave-key", HTMLInputElement);
+  const result = element("brave-key-result", HTMLElement);
+  const check = element("check-brave-key", HTMLButtonElement);
+  expect(element("check-gemini-key", HTMLButtonElement).disabled).toBe(true);
+  expect(element("check-analysis-key", HTMLButtonElement).disabled).toBe(false);
+  expect(key.value).toBe("");
+  expect(result.textContent).toBe("未確認");
+  expect(key.getAttribute("aria-invalid")).toBe("true");
+  ipc.mockRejectedValueOnce(new Error("接続できません"));
+  check.click();
+  expect(result.textContent).toBe("確認中…");
+  expect(check.disabled).toBe(true);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(ipc).toHaveBeenCalledWith("check_setting", { field: "braveKey", value: null });
+  expect(result.textContent).toBe("接続できません");
+  expect(key.getAttribute("aria-invalid")).toBe("true");
+  ipc.mockResolvedValueOnce("接続できました");
+  check.click();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(key.getAttribute("aria-invalid")).toBe("false");
+  expect(result.textContent).toBe("接続できました");
+  change("brave-key", "replacement");
+  expect(result.textContent).toBe("未確認");
+  expect(key.getAttribute("aria-invalid")).toBe("true");
+  change("brave-key", "");
+  expect(result.hidden).toBe(true);
+  expect(key.getAttribute("aria-invalid")).toBe("false");
+  expect(check.disabled).toBe(true);
 });
 
 it("does not check the previous credential after a failed save", async () => {
@@ -235,8 +286,9 @@ it("cancels the deletion confirmation before closing settings and shows save fai
   ipc.mockResolvedValueOnce({ videoId: 1, videoName: "test.mp4" });
   element("delete-autosaves", HTMLButtonElement).click();
   await vi.advanceTimersByTimeAsync(0);
-  const nested = element("confirm-delete-autosaves", HTMLDialogElement);
+  const nested = document.querySelector<HTMLDialogElement>("dialog.gui-confirm[open]")!;
   expect(nested.open).toBe(true);
+  expect(nested.textContent).toContain("開いている「test.mp4」の作業内容は残ります。");
   const { dismissSettings } = await import("../src/settings.js");
   void dismissSettings();
   expect(nested.open).toBe(false);
@@ -255,6 +307,36 @@ it("cancels the deletion confirmation before closing settings and shows save fai
   document.querySelector<HTMLButtonElement>(".gui-close")!.click();
   await vi.advanceTimersByTimeAsync(0);
   expect(dialog.open).toBe(false);
+});
+
+it("only deletes saved work on explicit confirmation and preserves the active video", async () => {
+  await openGpuSettings(false);
+  const ipc = vi.mocked(invoke);
+  const remove = element("delete-autosaves", HTMLButtonElement);
+  for (const proceed of [false, true]) {
+    ipc.mockResolvedValueOnce({ videoId: 8, videoName: "active.mp4" });
+    remove.click();
+    await vi.advanceTimersByTimeAsync(0);
+    const dialog = document.querySelector<HTMLDialogElement>("dialog.gui-confirm[open]")!;
+    // The browser needs a focusable opener to return to on dismissal.
+    expect(remove.disabled).toBe(false);
+    remove.click();
+    expect(ipc.mock.calls.filter(([name]) => name === "plan_autosave_deletion")).toHaveLength(
+      proceed ? 2 : 1,
+    );
+    const actions = dialog.querySelectorAll("button");
+    expect(actions[0]!.autofocus).toBe(true);
+    expect(actions[1]!.classList.contains("gui-danger")).toBe(true);
+    if (proceed) ipc.mockResolvedValueOnce({ deleted: 2, failed: 0 });
+    actions[proceed ? 1 : 0]!.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(dialog.isConnected).toBe(false);
+    expect(remove.disabled).toBe(false);
+    expect(ipc.mock.calls.filter(([name]) => name === "delete_autosaves")).toEqual(
+      proceed ? [["delete_autosaves", { videoId: 8 }]] : [],
+    );
+  }
+  expect(element("settings-dialog", HTMLDialogElement).open).toBe(true);
 });
 
 async function openGpuSettings(gpuAssist: boolean | null): Promise<HTMLInputElement> {

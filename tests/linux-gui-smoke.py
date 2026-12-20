@@ -166,14 +166,14 @@ def enter_path(path):
     subprocess.run(["xdotool", "key", "--clearmodifiers", "Return"], check=True, timeout=5)
 
 
-def escape_settings():
-    # A synthetic keydown does not trigger the native dialog cancel event.
+def press_app_key(key):
+    # Synthetic key events don't trigger native dialog, button or slider actions.
     subprocess.run(
         ["xdotool", "search", "--onlyvisible", "--name", "Gameplay Timestamps", "windowfocus", "--sync"],
         check=True,
         timeout=5,
     )
-    subprocess.run(["xdotool", "key", "--clearmodifiers", "Escape"], check=True, timeout=5)
+    subprocess.run(["xdotool", "key", "--clearmodifiers", key], check=True, timeout=5)
 
 
 def verify_settings(execute, request, base_url):
@@ -219,7 +219,7 @@ def verify_settings(execute, request, base_url):
             value,
             base_url,
         )
-        escape_settings()
+        press_app_key("Escape")
         wait_for(
             "focus restored to the settings button",
             lambda: execute("""
@@ -280,8 +280,10 @@ def choose_text(execute, path):
 
 
 def verify_text_import(execute, video, output):
+    prompt = 'dialog.gui-confirm[open][aria-label="既存マーカーを置き換えますか？"]'
+
     def replace_prompt():
-        return execute("return document.querySelector('#replace-markers').open;")
+        return execute("return !!document.querySelector(arguments[0]);", prompt)
 
     wait_for("text export completion", lambda: import_ready(execute))
     execute("""
@@ -304,7 +306,7 @@ def verify_text_import(execute, video, output):
         choose_text(execute, output)
         wait_for("the replace-markers dialog", replace_prompt)
         if action == "cancel":
-            execute("document.querySelector('#replace-markers button[value=cancel]').click();")
+            execute("document.querySelector(arguments[0]).click();", prompt + " button[autofocus]")
         else:
             subprocess.run(["xdotool", "key", "--clearmodifiers", "Escape"], check=True, timeout=5)
         wait_for("the cancelled replacement", lambda: import_ready(execute))
@@ -331,7 +333,7 @@ def verify_text_import(execute, video, output):
 
     choose_text(execute, output)
     wait_for("the replace-markers dialog", replace_prompt)
-    execute("document.querySelector('#replace-markers button[value=confirm]').click();")
+    execute("document.querySelector(arguments[0]).click();", prompt + " button.gui-primary")
     wait_for("the confirmed replacement", lambda: import_ready(execute))
     imported = [["00:00:00.000", "動画開始", "", "手動"]]
     if marker_rows(execute) != imported:
@@ -394,6 +396,76 @@ def verify_long_text_import(execute, work):
     )
 
 
+def verify_preview_volume(execute):
+    if not execute("""
+        const video = document.querySelector('#video');
+        const control = document.querySelector('.transport .gui-volume');
+        const mute = control.querySelector('button');
+        const slider = control.querySelector('input[type=range]');
+        if (mute.disabled || slider.disabled || slider.value !== '100' || video.volume !== 1) return false;
+        mute.click();
+        document.querySelector('#play').click();
+        return video.muted && slider.value === '0';
+    """):
+        raise RuntimeError("The loaded preview must start at 100% and allow muting")
+    wait_for("video playback", lambda: execute("return document.querySelector('#video').currentTime > 0;"))
+    if not execute("""
+        const video = document.querySelector('#video');
+        const control = document.querySelector('.transport .gui-volume');
+        const mute = control.querySelector('button');
+        const slider = control.querySelector('input[type=range]');
+        const value = control.querySelector('output');
+        const layout = () => [mute, slider, value].map(element => {
+            const {left, top, width, height} = element.getBoundingClientRect();
+            return [left, top, width, height];
+        }).join();
+        const initial = layout();
+        const matches = (percent, muted) => {
+            const shown = muted ? 0 : percent;
+            return video.muted === muted && Math.round(video.volume * 100) === percent &&
+                mute.getAttribute('aria-pressed') === String(muted) && slider.valueAsNumber === shown &&
+                value.value === shown + '%' && layout() === initial;
+        };
+        for (const percent of [60, 0, 100]) {
+            slider.valueAsNumber = percent;
+            slider.dispatchEvent(new Event('input', { bubbles: true }));
+            if (!matches(percent, false)) return false;
+            mute.click();
+            if (!matches(percent, true)) return false;
+            mute.click();
+            if (!matches(percent, false)) return false;
+        }
+        return slider.getBoundingClientRect().width > 0 && !video.seeking;
+    """):
+        raise RuntimeError("Muting must keep the controls in place and restore the previous preview volume")
+
+
+def verify_volume_keys(execute, position):
+    for key, control, percent, muted in [
+        ("Left", "input", 99, False),
+        ("Return", "button", 99, True),
+        ("space", "button", 99, False),
+        ("Right", "input", 100, False),
+    ]:
+        execute("document.querySelector('.transport .gui-volume ' + arguments[0]).focus();", control)
+        press_app_key(key)
+        wait_for(
+            f"preview volume via {key}",
+            lambda: execute("""
+                const [percent, muted] = arguments;
+                const video = document.querySelector('#video');
+                const value = document.querySelector('.transport .gui-volume output');
+                return video.muted === muted && Math.round(video.volume * 100) === percent &&
+                    value.value === (muted ? 0 : percent) + '%';
+            """, percent, muted),
+        )
+    if not execute("""
+        const video = document.querySelector('#video');
+        return video.paused && video.currentTime === arguments[0];
+    """, position):
+        raise RuntimeError("Volume keys must not play or seek the paused video")
+
+
 def verify(executable, work, fixture):
     video = work / "recording.mp4"
     output = work / "timestamps.txt"
@@ -427,6 +499,11 @@ def verify(executable, work, fixture):
     with webview(executable, work, env) as (execute, request):
         wait_for("the settings gear", lambda: execute("return !!document.querySelector('#open-settings');"))
         verify_settings(execute, request, f"http://127.0.0.1:{fixture.server_port}/v1")
+        if not execute("""
+            const control = document.querySelector('.transport .gui-volume');
+            return control.querySelector('button').disabled && control.querySelector('input').disabled;
+        """):
+            raise RuntimeError("Both volume controls must be disabled before loading a video")
         # Emulate an old installation without offering the legacy field in the UI.
         settings = next((work / "config").rglob("settings.json"))
         values = json.loads(settings.read_text(encoding="utf-8"))
@@ -450,35 +527,23 @@ def verify(executable, work, fixture):
             return preview["width"] == 160
 
         wait_for("the H.264 video preview", preview_loaded)
-        execute("""
-            document.querySelector('#video').muted = true;
-            document.querySelector('#play').click();
-        """)
-        wait_for("video playback", lambda: execute("return document.querySelector('#video').currentTime > 0;"))
-        if not execute("""
-            const video = document.querySelector('#video');
-            const volume = document.querySelector('#volume');
-            const value = document.querySelector('#volume-value');
-            if (volume.disabled || volume.value !== '100' || video.volume !== 1) return false;
-            for (const percent of [60, 0, 100]) {
-                volume.value = String(percent);
-                volume.dispatchEvent(new Event('input', { bubbles: true }));
-                if (Math.round(video.volume * 100) !== percent || value.value !== percent + '%') return false;
-            }
-            return volume.dispatchEvent(new KeyboardEvent('keydown', {
-                key: 'ArrowRight', bubbles: true, cancelable: true,
-            }));
-        """):
-            raise RuntimeError("Preview volume must follow the slider and keep its arrow keys")
+        verify_preview_volume(execute)
         position = execute("""
             document.querySelector('#open-settings').click();
             const video = document.querySelector('#video');
             return video.paused && video.currentTime;
         """)
         execute("document.querySelector('#settings-dialog .gui-close').click();")
-        wait_for("settings to close", lambda: execute("return !document.querySelector('#settings-dialog').open;"))
+        wait_for(
+            "settings to close and restore focus",
+            lambda: execute("""
+                return !document.querySelector('#settings-dialog').open &&
+                    document.activeElement.id === 'open-settings';
+            """),
+        )
         if not position or execute("return document.querySelector('#video').currentTime;") != position:
             raise RuntimeError("Opening settings did not preserve the video position")
+        verify_volume_keys(execute, position)
         execute("""
             const title = document.querySelector('#game');
             title.value = 'Linux CI';
@@ -507,7 +572,7 @@ def verify(executable, work, fixture):
             heading.value = '入力途中';
             document.querySelector('#open-settings').click();
         """)
-        escape_settings()
+        press_app_key("Escape")
         wait_for("return to the editor", lambda: execute("return !document.querySelector('#settings-dialog').open;"))
         if not execute("""
             const heading = document.querySelector('#heading');
