@@ -9,7 +9,7 @@
   </head>
   <body>
     <main id="editor" class="editor">
-      <header class="workspace-bar">
+      <header id="workspace-bar" class="workspace-bar gui-header">
         <button id="open-video" type="button">動画を開く</button>
         <span id="video-name">動画未選択</span>
         <form id="analyze-form">
@@ -18,27 +18,6 @@
           <button id="lookup-game" type="button">候補を探す</button>
           <button id="analyze" type="submit" class="primary">解析</button>
         </form>
-        <div class="settings-trigger">
-          <button
-            id="open-settings"
-            class="icon-button"
-            type="button"
-            aria-label="設定"
-            aria-haspopup="dialog"
-            aria-controls="settings-dialog"
-          >
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <path
-                d="m10 2-.7 2.8a8 8 0 0 0-1.6.9L5 4.9 3 8.4l2 2a8 8 0 0 0 0 1.9l-2 2 2 3.5 2.7-.8a8 8 0 0 0 1.6 1l.7 2.8h4l.7-2.8a8 8 0 0 0 1.6-1l2.7.8 2-3.5-2-2a8 8 0 0 0 0-1.9l2-2-2-3.5-2.7.8a8 8 0 0 0-1.6-.9L14 2Z"
-                stroke="currentColor"
-                stroke-width="1.5"
-                stroke-linejoin="round"
-              />
-              <circle cx="12" cy="11.4" r="3" stroke="currentColor" stroke-width="1.5" />
-            </svg>
-          </button>
-          <span class="settings-tooltip" aria-hidden="true">設定</span>
-        </div>
       </header>
       <p id="status" class="status" role="status"></p>
       <p id="autosave-error" class="status error" role="alert" hidden></p>
@@ -82,6 +61,32 @@
               <button id="speed-up" type="button" aria-label="再生速度を上げる" disabled>
                 &gt;&gt;
               </button>
+            </div>
+            <div class="volume">
+              <svg
+                width="22"
+                height="22"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M11 3 5 8H2v8h3l6 5zM15 8a5 5 0 0 1 0 8M18 5a9 9 0 0 1 0 14" />
+              </svg>
+              <input
+                id="volume"
+                type="range"
+                min="0"
+                max="100"
+                value="100"
+                aria-label="プレビュー音量"
+                aria-valuetext="100%"
+                disabled
+              />
+              <output id="volume-value" for="volume">100%</output>
             </div>
           </div>
         </section>
@@ -260,19 +265,7 @@
         </div>
       </form>
     </dialog>
-    <dialog id="settings-dialog" aria-labelledby="settings-title">
-      <header class="settings-header">
-        <h2 id="settings-title">設定</h2>
-        <button
-          id="close-settings"
-          class="icon-button"
-          type="button"
-          aria-label="設定を閉じる"
-          autofocus
-        >
-          <span aria-hidden="true">×</span>
-        </button>
-      </header>
+    <div id="settings" hidden>
       <svg class="icon-definitions" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
         <symbol id="plug-icon" viewBox="0 0 24 24">
           <path
@@ -284,12 +277,12 @@
           />
         </symbol>
       </svg>
-      <div class="settings-body">
+      <div class="gui-sections">
         <p id="settings-status" class="settings-error" role="alert" hidden></p>
-        <fieldset class="settings-section" aria-labelledby="tools-title" disabled>
-          <h3 id="tools-title">動画処理</h3>
-          <div class="settings-field half-width">
-            <label for="ffmpeg-path">FFmpeg のパス</label>
+        <fieldset class="gui-section" aria-labelledby="tools-title" disabled>
+          <h2 class="gui-heading" id="tools-title">動画処理</h2>
+          <div class="settings-field">
+            <label class="gui-label" for="ffmpeg-path">ffmpeg のパス</label>
             <div class="settings-file">
               <input
                 id="ffmpeg-path"
@@ -299,13 +292,13 @@
                 placeholder="自動検出（PATH）"
                 aria-describedby="ffmpeg-path-error ffmpeg-path-result"
               />
-              <button id="browse-ffmpeg" type="button">参照…</button
+              <button class="gui-button" id="browse-ffmpeg" type="button">参照…</button
               ><button
                 type="button"
-                class="icon-button"
+                class="gui-button gui-icon"
                 id="check-ffmpeg-path"
-                aria-label="FFmpeg の実行確認"
-                title="FFmpeg の実行確認"
+                aria-label="ffmpeg の実行確認"
+                title="ffmpeg の実行確認"
               >
                 <svg width="22" height="22" aria-hidden="true"><use href="#plug-icon" /></svg>
               </button>
@@ -313,8 +306,8 @@
             <p id="ffmpeg-path-result" role="status" class="settings-result" hidden></p>
             <p id="ffmpeg-path-error" class="settings-error" role="alert" hidden></p>
           </div>
-          <div class="settings-field half-width">
-            <label for="ffprobe-path">ffprobe のパス</label>
+          <div class="settings-field">
+            <label class="gui-label" for="ffprobe-path">ffprobe のパス</label>
             <div class="settings-file">
               <input
                 id="ffprobe-path"
@@ -324,10 +317,10 @@
                 placeholder="自動検出（PATH）"
                 aria-describedby="ffprobe-path-error ffprobe-path-result"
               />
-              <button id="browse-ffprobe" type="button">参照…</button
+              <button class="gui-button" id="browse-ffprobe" type="button">参照…</button
               ><button
                 type="button"
-                class="icon-button"
+                class="gui-button gui-icon"
                 id="check-ffprobe-path"
                 aria-label="ffprobe の実行確認"
                 title="ffprobe の実行確認"
@@ -339,24 +332,21 @@
             <p id="ffprobe-path-error" class="settings-error" role="alert" hidden></p>
           </div>
           <div class="settings-field gpu-field">
-            <label for="gpu-assist">GPU 支援を使う</label>
-            <div class="gpu-controls">
-              <input
-                id="gpu-assist"
-                type="checkbox"
-                role="switch"
-                aria-describedby="gpu-assist-status gpu-assist-error"
-              />
-              <button id="reset-gpu-assist" type="button">初期値に戻す</button>
-            </div>
-            <p id="gpu-assist-status" class="settings-hint" role="status"></p>
+            <label class="gui-label" for="gpu-assist">GPU 支援を使う</label>
+            <input
+              id="gpu-assist"
+              type="checkbox"
+              role="switch"
+              aria-describedby="gpu-assist-error"
+              disabled
+            />
             <p id="gpu-assist-error" class="settings-error" role="alert" hidden></p>
           </div>
         </fieldset>
-        <fieldset class="settings-section" aria-labelledby="analysis-title" disabled>
-          <h3 id="analysis-title">解析モデル</h3>
+        <fieldset class="gui-section" aria-labelledby="analysis-title" disabled>
+          <h2 class="gui-heading" id="analysis-title">解析モデル</h2>
           <div class="settings-field half-width">
-            <label for="analysis-base">接続先 URL</label>
+            <label class="gui-label" for="analysis-base">接続先 URL</label>
             <input
               id="analysis-base"
               type="url"
@@ -369,7 +359,7 @@
             <p id="analysis-base-error" class="settings-error" role="alert" hidden></p>
           </div>
           <div class="settings-field half-width">
-            <label for="analysis-model">モデル名</label>
+            <label class="gui-label" for="analysis-model">モデル名</label>
             <input
               id="analysis-model"
               type="text"
@@ -381,9 +371,10 @@
             <p id="analysis-model-error" class="settings-error" role="alert" hidden></p>
           </div>
           <div class="settings-field">
-            <label for="analysis-key">解析用 API キー</label>
-            <div class="settings-key">
+            <label class="gui-label" for="analysis-key">解析用 API キー</label>
+            <div class="gui-key-row">
               <input
+                class="gui-input"
                 id="analysis-key"
                 type="password"
                 autocomplete="off"
@@ -392,7 +383,7 @@
               />
               <button
                 type="button"
-                class="icon-button"
+                class="gui-button gui-icon"
                 id="check-analysis-key"
                 aria-label="解析用 API の疎通確認"
                 title="解析用 API の疎通確認"
@@ -404,12 +395,13 @@
             <p id="analysis-key-error" class="settings-error" role="alert" hidden></p>
           </div>
         </fieldset>
-        <fieldset class="settings-section" aria-labelledby="thumbnail-title" disabled>
-          <h3 id="thumbnail-title">サムネイル</h3>
+        <fieldset class="gui-section" aria-labelledby="thumbnail-title" disabled>
+          <h2 class="gui-heading" id="thumbnail-title">サムネイル</h2>
           <div class="settings-field">
-            <label for="gemini-key">Gemini API キー</label>
-            <div class="settings-key">
+            <label class="gui-label" for="gemini-key">Gemini API キー</label>
+            <div class="gui-key-row">
               <input
+                class="gui-input"
                 id="gemini-key"
                 type="password"
                 autocomplete="off"
@@ -418,7 +410,7 @@
               />
               <button
                 type="button"
-                class="icon-button"
+                class="gui-button gui-icon"
                 id="check-gemini-key"
                 aria-label="Gemini API の疎通確認"
                 title="Gemini API の疎通確認"
@@ -430,34 +422,26 @@
             <p id="gemini-key-error" class="settings-error" role="alert" hidden></p>
           </div>
         </fieldset>
-        <fieldset class="settings-section" aria-labelledby="dictionary-title" disabled>
-          <div class="search-heading">
-            <h3 id="dictionary-title">作品別辞書のオンライン検索</h3>
-            <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
-              <circle cx="8" cy="8" r="7" fill="currentColor" />
-              <path d="M8 4.25V8.5" stroke="#fff" stroke-width="1.4" stroke-linecap="round" />
-              <circle cx="8" cy="11.2" r=".8" fill="#fff" />
-            </svg>
-            <span id="search-hint" role="tooltip">
-              解析時はゲーム名と検索語を送信します。<br />疎通確認は「brave」の検索1回分を消費します。
-            </span>
+        <fieldset class="gui-section" aria-labelledby="dictionary-title" disabled>
+          <div id="search-heading" class="gui-label">
+            <h2 class="gui-heading" id="dictionary-title">作品別辞書のオンライン検索</h2>
           </div>
           <div class="settings-field">
-            <label for="brave-key">Brave Search API キー</label>
-            <div class="settings-key">
+            <label class="gui-label" for="brave-key">Brave Search API キー</label>
+            <div class="gui-key-row">
               <input
+                class="gui-input"
                 id="brave-key"
                 type="password"
                 autocomplete="off"
                 title="空欄にすると登録を解除します。保存済みのキーは Backspace または Delete で消去できます。"
-                aria-describedby="search-hint brave-key-error brave-key-result"
+                aria-describedby="brave-key-error brave-key-result"
               />
               <button
                 type="button"
-                class="icon-button"
+                class="gui-button gui-icon"
                 id="check-brave-key"
                 aria-label="Brave Search API の疎通確認"
-                aria-describedby="search-hint"
                 title="Brave Search API の疎通確認"
               >
                 <svg width="22" height="22" aria-hidden="true"><use href="#plug-icon" /></svg>
@@ -467,15 +451,15 @@
             <p id="brave-key-error" class="settings-error" role="alert" hidden></p>
           </div>
         </fieldset>
-        <fieldset class="settings-section" aria-labelledby="autosaves-title" disabled>
-          <h3 id="autosaves-title">動画ごとの作業内容</h3>
+        <fieldset class="gui-section" aria-labelledby="autosaves-title" disabled>
+          <h2 class="gui-heading" id="autosaves-title">動画ごとの作業内容</h2>
           <p id="autosave-hint" class="settings-hint">
             一括削除しても、開いている動画の作業内容は残ります。
           </p>
           <button
             id="delete-autosaves"
             type="button"
-            class="secondary-danger"
+            class="gui-button secondary-danger"
             aria-describedby="autosave-hint"
           >
             保存した作業内容を一括削除…
@@ -483,8 +467,7 @@
           <p id="autosave-deletion-status" class="settings-hint" role="status" hidden></p>
         </fieldset>
       </div>
-      <p id="settings-version" class="settings-hint" hidden></p>
-    </dialog>
+    </div>
     <dialog id="confirm-delete-autosaves" aria-labelledby="delete-autosaves-heading">
       <form method="dialog">
         <h2 id="delete-autosaves-heading"></h2>

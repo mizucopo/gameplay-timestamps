@@ -1,7 +1,7 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
-import { settingsDialog, showSettings, dismissSettings } from "./settings.js";
+import { openSettings, settingsDialog, dismissSettings } from "./settings.js";
 import { startUpdater } from "./lib/updater.js";
 import { VideoAutosave } from "./lib/autosave.js";
 import { confirmDialog } from "./lib/confirm.js";
@@ -39,7 +39,6 @@ const gameChoice = element("game-choice", HTMLDialogElement);
 const gameCandidates = element("game-candidates", HTMLElement);
 const analyze = element("analyze", HTMLButtonElement);
 const openVideo = element("open-video", HTMLButtonElement);
-const openSettings = element("open-settings", HTMLButtonElement);
 const workspace = element("editor", HTMLElement);
 const status = element("status", HTMLElement);
 const autosaveError = element("autosave-error", HTMLElement);
@@ -49,6 +48,8 @@ const forward = element("step-forward", HTMLButtonElement);
 const speedDown = element("speed-down", HTMLButtonElement);
 const speedValue = element("speed-value", HTMLOutputElement);
 const speedUp = element("speed-up", HTMLButtonElement);
+const volume = element("volume", HTMLInputElement);
+const volumeValue = element("volume-value", HTMLOutputElement);
 const clock = element("clock", HTMLTimeElement);
 const add = element("add", HTMLButtonElement);
 const markers = element("markers", HTMLOListElement);
@@ -194,6 +195,7 @@ function transportState(): void {
   forward.disabled = backward.disabled;
   speedDown.disabled = !loaded || playbackRate === playbackRates[0];
   speedUp.disabled = !loaded || playbackRate === playbackRates.at(-1);
+  volume.disabled = !loaded;
   const playing = !video.paused;
   play.toggleAttribute("data-playing", playing);
   play.setAttribute("aria-label", playing ? "一時停止" : "再生");
@@ -861,17 +863,8 @@ function editField(event: KeyboardEvent, field: HTMLInputElement): void {
 }
 
 function handleShortcut(event: KeyboardEvent): void {
-  if (settingsDialog.open) {
-    // Repeated native close requests can bypass the cancel event's preventDefault.
-    if (event.key === "Escape" && !event.defaultPrevented && !composing(event)) {
-      event.preventDefault();
-      if (!event.repeat) {
-        void dismissSettings();
-      }
-    }
-    return;
-  }
   if (
+    settingsDialog.open ||
     suspending ||
     discard.open ||
     replaceMarkers.open ||
@@ -896,7 +889,7 @@ function handleShortcut(event: KeyboardEvent): void {
     (target.isContentEditable ||
       target.matches("input[type=text], input:not([type]), textarea, select"));
   const action = shortcut(event, editing || (target !== null && composingInputs.has(target)));
-  if (!source || !action) {
+  if (!source || !action || (target === volume && action.action === "seek")) {
     return;
   }
   if (
@@ -960,13 +953,9 @@ openSettings.addEventListener("mousedown", (event) => {
   }
 });
 openSettings.addEventListener("click", () => {
-  if (settingsDialog.open || openSettings.disabled || suspending) {
-    return;
-  }
   closeMenu();
   video.pause();
   playbackRevision++;
-  showSettings();
   refreshUpdater();
 });
 settingsDialog.addEventListener("close", () => {
@@ -1002,7 +991,7 @@ video.addEventListener("loadedmetadata", () => {
 });
 video.addEventListener("error", () => {
   notice(
-    "動画を再生できません。H.264/AAC の MP4 など、この端末で再生できる形式を開いてください。",
+    "動画を再生できません。保存先に接続できるか、ファイルが破損していないか、この端末で再生できる形式かを確認してください。",
     true,
   );
   transportState();
@@ -1025,6 +1014,11 @@ backward.addEventListener("click", () => void stepFrame(-1));
 forward.addEventListener("click", () => void stepFrame(1));
 speedDown.addEventListener("click", () => stepSpeed(-1));
 speedUp.addEventListener("click", () => stepSpeed(1));
+volume.addEventListener("input", () => {
+  video.volume = volume.valueAsNumber / 100;
+  volumeValue.value = `${volume.value}%`;
+  volume.setAttribute("aria-valuetext", volumeValue.value);
+});
 tracks.addEventListener("click", (event) => {
   if (!source || (event.target instanceof Element && event.target.closest("button"))) {
     return;
