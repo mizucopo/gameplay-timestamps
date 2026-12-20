@@ -334,6 +334,10 @@ async function deleteSavedWork(): Promise<void> {
     if (closing) {
       return;
     }
+    // The modal blocks clicks. Leave its opener focusable so the browser can
+    // restore focus immediately on Escape, before the queued close event.
+    deleteAutosaves.disabled = false;
+    deleteAutosaves.focus();
     const keep = videoName ? `開いている「${videoName}」の作業内容は残ります。` : "";
     const confirmed = await confirmDialog({
       title: videoName
@@ -348,6 +352,7 @@ async function deleteSavedWork(): Promise<void> {
     if (!confirmed) {
       return;
     }
+    deleteAutosaves.disabled = true;
     reportDeletion("保存した作業内容を削除しています…");
     const { deleted, failed } = await invoke<AutosaveDeletion>("delete_autosaves", { videoId });
     if (failed) {
@@ -500,5 +505,8 @@ element("browse-ffprobe", HTMLButtonElement).addEventListener(
   () => void browse("ffprobePath"),
 );
 deleteAutosaves.addEventListener("click", () => {
-  deletion = deleteSavedWork();
+  if (deletion) return;
+  deletion = deleteSavedWork().finally(() => {
+    deletion = undefined;
+  });
 });

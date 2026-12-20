@@ -318,6 +318,12 @@ it("only deletes saved work on explicit confirmation and preserves the active vi
     remove.click();
     await vi.advanceTimersByTimeAsync(0);
     const dialog = document.querySelector<HTMLDialogElement>("dialog.gui-confirm[open]")!;
+    // The browser needs a focusable opener to return to on dismissal.
+    expect(remove.disabled).toBe(false);
+    remove.click();
+    expect(ipc.mock.calls.filter(([name]) => name === "plan_autosave_deletion")).toHaveLength(
+      proceed ? 2 : 1,
+    );
     const actions = dialog.querySelectorAll("button");
     expect(actions[0]!.autofocus).toBe(true);
     expect(actions[1]!.classList.contains("gui-danger")).toBe(true);
