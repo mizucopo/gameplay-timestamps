@@ -112,7 +112,7 @@ export function createUpdateDialog(options: UpdateDialog): () => void {
       if (!dialog.isConnected) return;
       if (path === null) {
         state = "idle";
-        feedback = () => t("保存をキャンセルしました。");
+        feedback = () => "";
       } else {
         state = "saved";
         feedback = () => t("ZIP を保存しました。{path}").replace("{path}", () => path);
