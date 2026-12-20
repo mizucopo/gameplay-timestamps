@@ -55,8 +55,6 @@ def resolve_template(crate, spdx, template):
                 return read_license(root / filename), ""
         if name == "dpi":
             return read_license(root / "LICENSE-LIBM-MIT"), ""
-        if name == "minisign-verify":
-            return read_license(root / "LICENSE"), ""
         if name == "brotli-decompressor":
             # The crate's LICENSE is BSD. context.rs carries its own MIT notice.
             source = (root / "src/context.rs").read_text(encoding="utf-8")
@@ -121,12 +119,6 @@ version = json.loads((npm / "package.json").read_text(encoding="utf-8"))["versio
 print(f"@tauri-apps/api {version} — MIT")
 print(f"Source: https://registry.npmjs.org/@tauri-apps/api/-/api-{version}.tgz\n")
 print(read_license(npm / "LICENSE-MIT"))
-
-updater = Path("node_modules/@tauri-apps/plugin-updater")
-version = json.loads((updater / "package.json").read_text(encoding="utf-8"))["version"]
-print(f"\n@tauri-apps/plugin-updater {version} — MIT OR Apache-2.0")
-print(f"Source: https://registry.npmjs.org/@tauri-apps/plugin-updater/-/plugin-updater-{version}.tgz\n")
-print(read_license(updater / "LICENSE.spdx"))
 
 report = json.load(sys.stdin)
 for (spdx, text), packages in sorted(group_licenses(report).items()):

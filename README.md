@@ -16,18 +16,25 @@
 
 ### OS 別の配布ファイル
 
-[最新安定版](https://github.com/mizucopo/gameplay-timestamps/releases/latest) の「Assets」から、お使いの PC に合うファイルをダウンロードします。[3.0.6](https://github.com/mizucopo/gameplay-timestamps/releases/tag/3.0.6) の配布ファイルは次のとおりです。
+[最新安定版の Assets](https://github.com/mizucopo/gameplay-timestamps/releases/latest) から、お使いの PC に合う `gameplay-timestamps-<バージョン>-<対象環境>.zip` をダウンロードします。GitHub が表示する「Source code」には起動用のアプリが入っていません。
 
-| OS                     | ZIP の末尾          | 展開後に起動するファイル                          |
-| ---------------------- | ------------------- | ------------------------------------------------- |
-| Windows x64            | `windows-x64.zip`   | `gameplay-timestamps.exe`                         |
-| Windows ARM64          | `windows-arm64.zip` | `gameplay-timestamps.exe`                         |
-| macOS（Apple Silicon） | `macos-arm64.zip`   | `Gameplay Timestamps.app`                         |
-| Linux x86_64           | `linux-x86_64.zip`  | [`gameplay-timestamps`](#linux-x86_64-で起動する) |
+| OS                     | ZIP の末尾          | 展開後に起動するファイル                         |
+| ---------------------- | ------------------- | ------------------------------------------------ |
+| Windows x64            | `windows-x64.zip`   | `gameplay-timestamps.exe`                        |
+| Windows ARM64          | `windows-arm64.zip` | `gameplay-timestamps.exe`                        |
+| macOS（Apple Silicon） | `macos-arm64.zip`   | `Gameplay Timestamps.app`                        |
+| Linux x86_64           | `linux-x86_64.zip`  | [`.AppImage` ファイル](#linux-x86_64-で起動する) |
 
-**Linux x86_64 版 3.0.6** の配布ファイルは [`gameplay-timestamps-3.0.6-linux-x86_64.zip`](https://github.com/mizucopo/gameplay-timestamps/releases/download/3.0.6/gameplay-timestamps-3.0.6-linux-x86_64.zip) のみです。
+### 旧版からアプリを更新する
 
-3.0.6 はアプリ内更新に対応していません。新版をダウンロードして手動で入れ替えてください。アプリ内更新を利用できるのは、Linux と macOS の対応する公開版に限ります。
+**旧版からの初回は手動で更新してください。** 従来の macOS・Linux 版の更新画面では、新しい ZIP 配布版を検出できません。
+
+1. 上の表で該当する ZIP を選び、新しいフォルダに展開します。
+2. 作業を保存して旧版を終了し、展開したアプリを起動します。設定画面でバージョンと以前の設定を確認してください。
+
+次の安定版からは、起動時の更新画面で「ZIP をダウンロード」を選ぶと、OS 標準の「名前を付けて保存」ダイアログが開きます。対応する ZIP のファイル名が入っているので、保存先を選んでください。キャンセルしても選び直せます。保存完了が表示されたら、上記と同じ手順で展開・起動します。アプリの自動置換や再起動はありません。[保存に失敗したときの確認事項](docs/tauri-updater.md#保存と失敗時の動作)
+
+macOS で [Homebrew Cask](https://github.com/mizucopo/homebrew-tap) からインストールした場合は、引き続き `brew upgrade --cask mizucopo/tap/gameplay-timestamps` で更新できます。Cask も同じ macOS 版の ZIP を使用します。
 
 ### FFmpeg の準備
 
@@ -39,7 +46,7 @@
 
 ### Linux x86_64 で起動する
 
-3.0.6 の起動には WebKitGTK 4.1 と GTK 3 が必要です。Ubuntu 22.04 では、ZIP の展開に使う `unzip` と、H.264／AAC の MP4 プレビューに使う GStreamer プラグインも一緒にインストールします。
+Ubuntu 22.04 では、ZIP の展開用に `unzip`、アプリの起動用に WebKitGTK 4.1 と GTK 3、H.264／AAC の MP4 プレビュー用に GStreamer プラグインを用意します。
 
 ```sh
 sudo apt install unzip libwebkit2gtk-4.1-0 libgtk-3-0 \
@@ -48,21 +55,23 @@ sudo apt install unzip libwebkit2gtk-4.1-0 libgtk-3-0 \
 
 自動解析やサムネイル作成には FFmpeg 6.1 以降の `ffmpeg` と `ffprobe` を用意してください。Ubuntu 22.04 標準の FFmpeg 4.4 には、画像の抽出に使う `-fps_mode` がありません。
 
-ZIP を保存したディレクトリで次のコマンドを実行します。
+ZIP を保存したディレクトリで、次の `<バージョン>` をダウンロードした版に置き換えて実行します。ZIP を新しいディレクトリに展開してから、中の AppImage を起動します。
 
 ```sh
-unzip gameplay-timestamps-3.0.6-linux-x86_64.zip -d gameplay-timestamps-3.0.6
-cd gameplay-timestamps-3.0.6
-./gameplay-timestamps
+zip='gameplay-timestamps-<バージョン>-linux-x86_64.zip'
+mkdir "${zip%.zip}" && unzip "$zip" -d "${zip%.zip}" && cd "${zip%.zip}" &&
+  chmod +x ./*.AppImage && APPIMAGE_EXTRACT_AND_RUN=1 ./*.AppImage
 ```
-
-動画プレビューは `127.0.0.1` を使い、選択した録画を同じ PC のアプリ内で読み込みます。
 
 ## タイムスタンプを作成する
 
-1. 「動画を開く」で録画を選び、ゲーム名を入力して「解析」を押します。普段使う略称でも入力できます。再生できない場合は、H.264 の映像と AAC の音声を使った MP4 を指定してください。
+macOS と Linux では、プレビュー用に同じ PC 内の通信（`127.0.0.1`）を使い、選択した録画の必要な部分だけを読み込みます。元動画は変更しません。
+
+1. 「動画を開く」で録画を選び、ゲーム名を入力して「解析」を押します。普段使う略称でも入力できます。プレビューには端末で再生できる形式（H.264 の映像と AAC の音声を使った MP4 など）を使ってください。
 2. 一覧またはタイムラインでマーカーを選ぶと、プレビューが開始位置へ移動します。根拠が別の時刻なら「根拠へ」で確認できます。時刻やラベルを直し、不要な行は除外し、必要な場面は「現在位置に追加」で補います。
 3. 「概要欄をコピー」または「テキストを保存…」で、確認した一覧を出力します。概要欄の半角換算5,000文字を超えた場合は、ラベルを短くするか行を減らしてください。「未確認のみ」は表示を絞り込む操作で、確認済みの行も出力に含まれます。
+
+再生速度の右にあるスライダーで、プレビューの音量を 0%（無音）から 100%（元の音量）まで調整できます。スライダーにフォーカスがある間は、← / → で音量を調整できます。元動画、書き出し、OS の音量には影響しません。
 
 ゲーム名を確認したいときは「候補を探す」を押します。ローカルモデルが提案した候補から選べます。5件を超える場合は警告が出るので、入力欄にシリーズ番号や副題を足して探し直してください。候補が見つからない場合は、入力したゲーム名のまま解析できます。
 
@@ -123,7 +132,7 @@ llama-server -m /path/to/Qwen3VL-8B-Instruct-Q4_K_M.gguf \
 
 ### 解析用フレームの GPU 支援
 
-右上の歯車から「動画処理」→「GPU支援を使う」を選べます。初期値は、開いている録画で CPU と GPU の画像と取得時間を比べて決まります。録画を開いていないときはテスト映像で確認します。手動で選んだオン・オフは次の起動後も残ります。「初期値に戻す」で自動判定に戻せます。
+右上の歯車から「動画処理」→「GPU 支援を使う」を選べます。開いている録画で CPU と GPU の画像と取得時間を比べ、利用できる場合は初期状態でオンになります。録画を開いていないときはテスト映像で確認します。手動で選んだオン・オフは次の起動後も残ります。利用できない場合は保存した選択にかかわらずオフに固定され、解析には CPU を使います。
 
 オンでも、解析時に同じ画像をより速く取得できると確認した場合だけ GPU を使います。抽出が60枚未満の場合や、回転指定のある録画、単発のシークには CPU を使います。GPU での取得に失敗した場合は CPU でやり直します。「解析完了」に使用した方式と切り替えた理由が表示されます。[判定方法と一時保存](docs/background-features.md#解析用フレームの-gpu-支援)
 
