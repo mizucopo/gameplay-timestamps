@@ -1,25 +1,10 @@
 :root {
   color-scheme: light;
-  font-family:
-    system-ui,
-    -apple-system,
-    "Hiragino Sans",
-    sans-serif;
-  font-size: 13px;
-  color: #18283a;
-  background: #fff;
-  --panel: #f6f8fc;
-  --control: #fff;
+  font: var(--gui-body) / 1.5 var(--gui-font);
+  color: var(--gui-text);
+  background: var(--gui-background);
   --surface: #edf2f8;
-  --line: #cad5e3;
-  --control-line: #71869e;
-  --muted: #4c6077;
-  --blue: #1859a8;
-  --blue-hover: #134780;
   --selected: #deebfb;
-  --teal: #146b60;
-  --amber: #805015;
-  --error: #a02536;
   --mono: ui-monospace, "SF Mono", Consolas, monospace;
 }
 
@@ -47,11 +32,16 @@ summary {
   font: inherit;
 }
 
+.editor :where(button:not(.gui-button), input:not([type="range"])) {
+  font-size: var(--gui-control);
+  line-height: 1.25;
+}
+
 button,
 summary {
-  border: 1px solid var(--control-line);
+  border: 1px solid var(--gui-control-line);
   border-radius: 5px;
-  background: var(--control);
+  background: var(--gui-background);
   color: inherit;
   white-space: nowrap;
   min-height: 30px;
@@ -62,16 +52,18 @@ summary {
 button:disabled,
 input:disabled {
   cursor: default;
-  opacity: 0.43;
+  color: var(--gui-disabled);
+  border-color: var(--gui-line);
+  background: var(--gui-surface);
 }
 
-button:hover:not(:disabled),
+button:not(.gui-button):hover:enabled,
 summary:hover {
   background: var(--surface);
 }
 
 :focus-visible {
-  outline: 2px solid var(--blue);
+  outline: 2px solid var(--gui-focus);
   outline-offset: 2px;
 }
 
@@ -80,47 +72,37 @@ input:not([type="checkbox"], [type="range"]) {
   min-width: 0;
   min-height: 30px;
   padding: 4px 8px;
-  border: 1px solid var(--control-line);
+  border: 1px solid var(--gui-control-line);
   border-radius: 5px;
-  background: var(--control);
+  background: var(--gui-background);
   color: inherit;
 }
 
 input[type="checkbox"] {
   margin: 0;
-  accent-color: var(--blue);
+  accent-color: var(--gui-primary);
 }
 
-button.primary {
-  border-color: var(--blue);
-  background: var(--blue);
-  color: #fff;
+button.primary:enabled {
+  border-color: var(--gui-primary);
+  background: var(--gui-primary);
+  color: var(--gui-on-color);
 }
 
 button.primary:hover:not(:disabled) {
-  background: var(--blue-hover);
+  background: var(--gui-primary-hover);
 }
 
-button.danger {
-  border-color: var(--error);
-  background: var(--error);
-  color: #fff;
-}
-
-button.danger:hover:not(:disabled) {
-  background: #842133;
-}
-
-.editor {
-  display: flex;
-  flex-direction: column;
+.editor.gui-main {
+  gap: 0;
+  padding: 0;
   min-height: 530px;
   height: 100%;
 }
 
 .editor .workspace-bar {
   padding: 4px 12px 1px;
-  background: var(--panel);
+  background: var(--gui-surface);
 }
 
 #video-name {
@@ -129,14 +111,14 @@ button.danger:hover:not(:disabled) {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  color: var(--muted);
+  color: var(--gui-muted);
 }
 
 #analyze-form {
   display: flex;
   flex: 1;
   align-items: center;
-  gap: 8px;
+  gap: var(--gui-gap);
 }
 
 #analyze-form label {
@@ -152,28 +134,29 @@ button.danger:hover:not(:disabled) {
 }
 
 .status {
+  font-size: var(--gui-note);
   min-height: 26px;
   margin: 0;
   padding: 2px 12px 6px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  border-bottom: 1px solid var(--line);
-  background: var(--panel);
-  color: var(--muted);
+  border-bottom: 1px solid var(--gui-line);
+  background: var(--gui-surface);
+  color: var(--gui-muted);
 }
 
 .status.error,
 button.secondary-danger {
-  color: var(--error);
+  color: var(--gui-error);
 }
 
 .game-warning {
   margin: 0;
   padding: 6px 12px;
-  border-bottom: 1px solid var(--line);
-  background: var(--panel);
-  color: var(--amber);
+  border-bottom: 1px solid var(--gui-line);
+  background: var(--gui-surface);
+  color: var(--gui-warning);
 }
 
 .menu {
@@ -184,8 +167,8 @@ button.secondary-danger {
   max-width: min(420px, 65vw);
   padding: 4px;
   overflow: auto;
-  background: var(--control);
-  border: 1px solid var(--line);
+  background: var(--gui-background);
+  border: 1px solid var(--gui-line);
   border-radius: 6px;
   box-shadow: 0 8px 18px #22364f29;
 }
@@ -207,7 +190,7 @@ button.secondary-danger {
   display: grid;
   flex: 1;
   min-height: 0;
-  grid-template-columns: minmax(290px, 1fr) minmax(325px, 34%);
+  grid-template-columns: minmax(290px, 1fr) minmax(340px, 34%);
 }
 
 .preview-pane {
@@ -240,7 +223,7 @@ button.secondary-danger {
   inset: 0;
   display: grid;
   place-items: center;
-  color: var(--muted);
+  color: var(--gui-muted);
 }
 
 .transport {
@@ -251,7 +234,7 @@ button.secondary-danger {
   gap: 6px 10px;
   min-height: 47px;
   padding: 6px;
-  background: var(--panel);
+  background: var(--gui-surface);
 }
 
 .transport-buttons {
@@ -280,7 +263,7 @@ button.secondary-danger {
 }
 
 #clock {
-  font: 600 16px var(--mono);
+  font: 600 var(--gui-body) var(--mono);
   white-space: nowrap;
 }
 
@@ -299,41 +282,28 @@ button.secondary-danger {
 
 .speed output {
   min-width: 4ch;
-  color: var(--teal);
-  font: 600 14px var(--mono);
+  color: var(--gui-success);
+  font: 600 var(--gui-note) var(--mono);
   text-align: center;
 }
 
-.volume {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-#volume {
-  width: 100px;
-  height: 30px;
-  margin: 0;
-  accent-color: var(--blue);
-}
-
-.volume output {
-  min-width: 4ch;
-  font: 600 14px var(--mono);
-  text-align: right;
+.transport .gui-volume {
+  width: 192px;
 }
 
 @media (min-width: 960px) {
   .transport {
-    grid-template-columns: 1fr auto auto auto 1fr;
-    padding-inline: 12px;
+    grid-template-columns: 1fr auto auto auto minmax(168px, 1.4fr);
+    gap: var(--gui-gap);
+    padding-inline: var(--gui-gap);
   }
 
   .transport-buttons {
     grid-column: 2;
   }
 
-  .volume {
+  .transport .gui-volume {
+    width: min(100%, 192px);
     justify-self: end;
   }
 }
@@ -342,11 +312,12 @@ button.secondary-danger {
   display: flex;
   min-width: 0;
   min-height: 0;
+  overflow: auto;
   flex-direction: column;
-  gap: 9px;
+  gap: var(--gui-gap);
   padding: 10px;
-  border-left: 1px solid var(--line);
-  background: var(--panel);
+  border-left: 1px solid var(--gui-line);
+  background: var(--gui-surface);
 }
 
 .sidebar-views {
@@ -359,9 +330,9 @@ button.secondary-danger {
 }
 
 .sidebar-views [aria-pressed="true"] {
-  border-color: var(--blue);
+  border-color: var(--gui-primary);
   background: var(--selected);
-  color: var(--blue-hover);
+  color: var(--gui-primary-hover);
 }
 
 .marks,
@@ -370,7 +341,11 @@ button.secondary-danger {
   flex: 1;
   min-height: 0;
   flex-direction: column;
-  gap: 9px;
+  gap: var(--gui-gap);
+}
+
+.marks > :not(.list) {
+  flex-shrink: 0;
 }
 
 .thumbnail-panel {
@@ -387,11 +362,11 @@ button.secondary-danger {
 
 .thumbnail-disclosure,
 #thumbnail-summary {
-  color: var(--muted);
+  color: var(--gui-muted);
 }
 
 .thumbnail-status.error {
-  color: var(--error);
+  color: var(--gui-error);
 }
 
 #thumbnail-drafts {
@@ -414,7 +389,7 @@ button.secondary-danger {
 #thumbnail-preview {
   width: 100%;
   height: auto;
-  border: 1px solid var(--line);
+  border: 1px solid var(--gui-line);
   border-radius: 6px;
   background: var(--surface);
 }
@@ -425,7 +400,6 @@ button.secondary-danger {
 }
 
 .list-tools,
-.export,
 .selected-actions {
   display: flex;
   align-items: center;
@@ -441,8 +415,23 @@ button.secondary-danger {
   white-space: nowrap;
 }
 
-.export {
+.list-tools {
   flex-wrap: wrap;
+}
+
+.list-tools button,
+.export button {
+  padding-inline: 5px;
+}
+
+.export {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 5px;
+}
+
+#copy {
+  grid-column: 1 / -1;
 }
 
 .history {
@@ -452,7 +441,7 @@ button.secondary-danger {
 
 .history button {
   min-height: 26px;
-  padding: 2px 9px;
+  padding: 2px 5px;
 }
 
 .list {
@@ -461,16 +450,16 @@ button.secondary-danger {
   flex: 1;
   min-height: 62px;
   overflow: auto;
-  border: 1px solid var(--line);
+  border: 1px solid var(--gui-line);
   border-radius: 6px;
-  background: var(--control);
+  background: var(--gui-background);
 }
 
 #marks-empty,
 #selection-empty {
   margin: auto;
   padding: 12px;
-  color: var(--muted);
+  color: var(--gui-muted);
   text-align: center;
 }
 
@@ -498,12 +487,12 @@ button.secondary-danger {
 }
 
 .marker-row[aria-pressed="true"] {
-  border-color: var(--blue);
+  border-color: var(--gui-primary);
   background: var(--selected);
 }
 
 .row-time {
-  color: var(--muted);
+  color: var(--gui-muted);
   font: 11px var(--mono);
   align-self: center;
 }
@@ -515,7 +504,7 @@ button.secondary-danger {
 
 .row-reviewed {
   text-align: center;
-  color: var(--teal);
+  color: var(--gui-success);
 }
 
 .origin {
@@ -524,18 +513,18 @@ button.secondary-danger {
 }
 
 .automatic {
-  color: var(--teal);
+  color: var(--gui-success);
 }
 
 .manual {
-  color: var(--amber);
+  color: var(--gui-warning);
 }
 
 .more {
   padding: 3px 6px;
   background: transparent;
   border-color: transparent;
-  color: var(--muted);
+  color: var(--gui-muted);
 }
 
 .inspector {
@@ -543,13 +532,13 @@ button.secondary-danger {
   min-height: 107px;
   align-items: center;
   padding: 5px 0;
-  border-top: 1px solid var(--line);
-  border-bottom: 1px solid var(--line);
+  border-top: 1px solid var(--gui-line);
+  border-bottom: 1px solid var(--gui-line);
 }
 
 .field {
   display: grid;
-  grid-template-columns: 40px minmax(0, 1fr);
+  grid-template-columns: 3em minmax(0, 1fr);
   align-items: center;
   gap: 6px;
   margin-bottom: 5px;
@@ -576,10 +565,11 @@ button.secondary-danger {
 .timeline {
   display: grid;
   grid-template-columns: 84px minmax(0, 1fr);
+  font-size: var(--gui-note);
   padding-right: 11px;
   padding-bottom: 8px;
-  border-top: 1px solid var(--line);
-  background: var(--panel);
+  border-top: 1px solid var(--gui-line);
+  background: var(--gui-surface);
 }
 
 .track-labels,
@@ -589,14 +579,14 @@ button.secondary-danger {
 }
 
 .track-labels {
-  color: var(--muted);
+  color: var(--gui-muted);
 }
 
 .track-labels span {
   display: flex;
   align-items: center;
   padding-left: 12px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--gui-line);
 }
 
 .tracks {
@@ -609,9 +599,9 @@ button.secondary-danger {
 .ruler {
   display: flex;
   justify-content: space-between;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--gui-line);
   align-items: end;
-  color: var(--muted);
+  color: var(--gui-muted);
 }
 
 .ruler-label {
@@ -621,7 +611,7 @@ button.secondary-danger {
 
 .pins {
   position: relative;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--gui-line);
   background: var(--surface);
 }
 
@@ -649,7 +639,7 @@ button.secondary-danger {
 
 .pin.cluster {
   background: var(--selected);
-  color: var(--blue-hover);
+  color: var(--gui-primary-hover);
   font: 11px var(--mono);
 }
 
@@ -662,15 +652,15 @@ button.secondary-danger {
   display: flex;
   min-width: 0;
   padding: 3px 0;
-  background: var(--control);
-  color: var(--muted);
+  background: var(--gui-background);
+  color: var(--gui-muted);
 }
 
 .frames div {
   flex: 1;
   min-width: 0;
   overflow: hidden;
-  border-right: 1px solid var(--line);
+  border-right: 1px solid var(--gui-line);
   background: var(--surface);
 }
 
@@ -683,8 +673,8 @@ button.secondary-danger {
 
 .audio-track {
   position: relative;
-  border-top: 1px solid var(--line);
-  border-bottom: 1px solid var(--line);
+  border-top: 1px solid var(--gui-line);
+  border-bottom: 1px solid var(--gui-line);
   background: var(--surface);
 }
 
@@ -699,7 +689,7 @@ button.secondary-danger {
   inset: 0;
   display: grid;
   place-items: center;
-  color: var(--muted);
+  color: var(--gui-muted);
   pointer-events: none;
 }
 
@@ -721,33 +711,6 @@ button.secondary-danger {
   background: inherit;
   clip-path: polygon(0 0, 100% 0, 50% 100%);
   content: "";
-}
-
-dialog {
-  padding: 20px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--panel);
-  color: inherit;
-}
-
-dialog::backdrop {
-  background: #17283c63;
-}
-
-dialog h2 {
-  margin: 0;
-  font-size: 16px;
-}
-
-dialog p {
-  overflow-wrap: anywhere;
-}
-
-.dialog-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
 }
 
 #game-choice {
@@ -853,10 +816,6 @@ dialog p {
   margin: 0;
   color: var(--gui-muted);
   font-size: var(--gui-note);
-}
-
-.settings-result {
-  color: var(--gui-success);
 }
 
 .settings-error,

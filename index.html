@@ -8,7 +8,7 @@
     <script type="module" src="/src/main.ts" defer></script>
   </head>
   <body>
-    <main id="editor" class="editor">
+    <main id="editor" class="editor gui-main">
       <header id="workspace-bar" class="workspace-bar gui-header">
         <button id="open-video" type="button">動画を開く</button>
         <span id="video-name">動画未選択</span>
@@ -30,7 +30,7 @@
             <video id="video" preload="metadata" playsinline></video>
             <div id="preview-empty" class="preview-empty">動画を開いてください</div>
           </div>
-          <div class="transport">
+          <div id="transport" class="transport">
             <div class="transport-buttons">
               <button
                 id="step-back"
@@ -61,32 +61,6 @@
               <button id="speed-up" type="button" aria-label="再生速度を上げる" disabled>
                 &gt;&gt;
               </button>
-            </div>
-            <div class="volume">
-              <svg
-                width="22"
-                height="22"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M11 3 5 8H2v8h3l6 5zM15 8a5 5 0 0 1 0 8M18 5a9 9 0 0 1 0 14" />
-              </svg>
-              <input
-                id="volume"
-                type="range"
-                min="0"
-                max="100"
-                value="100"
-                aria-label="プレビュー音量"
-                aria-valuetext="100%"
-                disabled
-              />
-              <output id="volume-value" for="volume">100%</output>
             </div>
           </div>
         </section>
@@ -238,31 +212,11 @@
       </section>
     </main>
     <div id="marker-menu" class="menu marker-menu" role="menu" hidden></div>
-    <dialog id="game-choice" aria-labelledby="game-choice-heading">
-      <h2 id="game-choice-heading">ゲームを選択</h2>
+    <dialog class="gui-dialog" id="game-choice" aria-labelledby="game-choice-heading">
+      <h2 class="gui-heading" id="game-choice-heading">ゲームを選択</h2>
       <div id="game-candidates" class="game-candidates"></div>
-      <form method="dialog" class="dialog-actions">
-        <button>入力を修正</button>
-      </form>
-    </dialog>
-    <dialog id="replace-markers" aria-labelledby="replace-markers-heading">
-      <form method="dialog">
-        <h2 id="replace-markers-heading">既存マーカーを置き換えますか？</h2>
-        <p>読み込んだテキストの一覧に置き換えます。</p>
-        <div class="dialog-actions">
-          <button value="cancel" autofocus>キャンセル</button>
-          <button value="confirm" class="primary">置き換える</button>
-        </div>
-      </form>
-    </dialog>
-    <dialog id="discard" aria-labelledby="discard-heading">
-      <form method="dialog">
-        <h2 id="discard-heading">自動保存できていない編集があります</h2>
-        <p>このまま続けると、現在の編集内容が失われます。</p>
-        <div class="dialog-actions">
-          <button value="cancel" autofocus>キャンセル</button>
-          <button value="confirm">破棄して続ける</button>
-        </div>
+      <form method="dialog" class="gui-actions">
+        <button class="gui-button" autofocus>入力を修正</button>
       </form>
     </dialog>
     <div id="settings" hidden>
@@ -303,7 +257,7 @@
                 <svg width="22" height="22" aria-hidden="true"><use href="#plug-icon" /></svg>
               </button>
             </div>
-            <p id="ffmpeg-path-result" role="status" class="settings-result" hidden></p>
+            <p id="ffmpeg-path-result" role="status" class="gui-note settings-result" hidden></p>
             <p id="ffmpeg-path-error" class="settings-error" role="alert" hidden></p>
           </div>
           <div class="settings-field">
@@ -328,7 +282,7 @@
                 <svg width="22" height="22" aria-hidden="true"><use href="#plug-icon" /></svg>
               </button>
             </div>
-            <p id="ffprobe-path-result" role="status" class="settings-result" hidden></p>
+            <p id="ffprobe-path-result" role="status" class="gui-note settings-result" hidden></p>
             <p id="ffprobe-path-error" class="settings-error" role="alert" hidden></p>
           </div>
           <div class="settings-field gpu-field">
@@ -391,7 +345,7 @@
                 <svg width="22" height="22" aria-hidden="true"><use href="#plug-icon" /></svg>
               </button>
             </div>
-            <p id="analysis-key-result" role="status" class="settings-result" hidden></p>
+            <p id="analysis-key-result" role="status" class="gui-note settings-result" hidden></p>
             <p id="analysis-key-error" class="settings-error" role="alert" hidden></p>
           </div>
         </fieldset>
@@ -418,7 +372,7 @@
                 <svg width="22" height="22" aria-hidden="true"><use href="#plug-icon" /></svg>
               </button>
             </div>
-            <p id="gemini-key-result" role="status" class="settings-result" hidden></p>
+            <p id="gemini-key-result" role="status" class="gui-note settings-result" hidden></p>
             <p id="gemini-key-error" class="settings-error" role="alert" hidden></p>
           </div>
         </fieldset>
@@ -447,7 +401,7 @@
                 <svg width="22" height="22" aria-hidden="true"><use href="#plug-icon" /></svg>
               </button>
             </div>
-            <p id="brave-key-result" role="status" class="settings-result" hidden></p>
+            <p id="brave-key-result" role="status" class="gui-note settings-result" hidden></p>
             <p id="brave-key-error" class="settings-error" role="alert" hidden></p>
           </div>
         </fieldset>
@@ -468,17 +422,5 @@
         </fieldset>
       </div>
     </div>
-    <dialog id="confirm-delete-autosaves" aria-labelledby="delete-autosaves-heading">
-      <form method="dialog">
-        <h2 id="delete-autosaves-heading"></h2>
-        <p id="keep-autosave" hidden></p>
-        <p>動画ファイルや書き出したテキストは削除されません。</p>
-        <p>削除した作業内容は復元できません。</p>
-        <div class="dialog-actions">
-          <button value="cancel" autofocus>キャンセル</button>
-          <button value="confirm" class="danger">一括削除</button>
-        </div>
-      </form>
-    </dialog>
   </body>
 </html>

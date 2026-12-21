@@ -1,11 +1,10 @@
-import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 
-import { confirmDialog } from "./lib/confirm.js";
+import { confirmDialog, openSettings, settingsDialog } from "./gui.js";
 import { element, errorMessage } from "./lib/dom.js";
 import { composing } from "./lib/review.js";
 import { SettingsSaves } from "./lib/settings-saves.js";
-import { createHelp, mountGui } from "./lib/tauri-gui.js";
+import { createHelp } from "./lib/tauri-gui.js";
 
 const ids = {
   ffmpegPath: "ffmpeg-path",
@@ -22,6 +21,10 @@ type Field = keyof typeof ids;
 const toolFields = ["ffmpegPath", "ffprobePath"] as const;
 type Tool = (typeof toolFields)[number];
 const keyFields = ["analysisKey", "geminiKey", "braveKey"] as const;
+
+function isKeyField(field: Field): field is (typeof keyFields)[number] {
+  return keyFields.some((key) => key === field);
+}
 
 const checkFields = [...toolFields, ...keyFields];
 type CheckField = (typeof checkFields)[number];
@@ -50,22 +53,13 @@ interface AutosaveDeletion {
 
 const editor = element("editor", HTMLElement);
 const settingsPanel = element("settings", HTMLElement);
-const version = await getVersion().catch(() => "");
-const gui = mountGui({
-  main: editor,
-  header: element("workspace-bar", HTMLElement),
-  settings: settingsPanel,
-  version,
-});
-export const openSettings = gui.settingsButton!;
-export const settingsDialog = gui.settingsDialog!;
+export { openSettings, settingsDialog };
 settingsPanel.hidden = false;
 settingsDialog.id = "settings-dialog";
 openSettings.id = "open-settings";
 openSettings.title = "設定";
 openSettings.setAttribute("aria-haspopup", "dialog");
 openSettings.setAttribute("aria-controls", settingsDialog.id);
-settingsDialog.querySelector<HTMLElement>(".gui-version")!.hidden = !version;
 
 const help = createHelp(
   "解析時はゲーム名と検索語を送信します。疎通確認は「brave」の検索1回分を消費します。",
@@ -84,7 +78,6 @@ for (const id of ["brave-key", "check-brave-key"]) {
 const sections = settingsPanel.querySelectorAll("fieldset");
 const status = element("settings-status", HTMLElement);
 const deleteAutosaves = element("delete-autosaves", HTMLButtonElement);
-const deleteDialog = element("confirm-delete-autosaves", HTMLDialogElement);
 const deletionStatus = element("autosave-deletion-status", HTMLElement);
 const gpu = input("gpuAssist");
 const toolEdits = new Set<Field>();
@@ -153,8 +146,11 @@ const saves = new SettingsSaves<Field>(async (field, value) => {
     if (field === "gpuAssist") {
       savedGpu = value === "true";
     }
-    if (keyFields.some((key) => key === field)) {
+    if (isKeyField(field)) {
       setKeyPlaceholder(field, Boolean(value.trim()));
+      if (!value && !saves.isPending(field) && !checks.has(field)) {
+        resetCheck(field);
+      }
     }
   } catch (error) {
     if (!saves.isPending(field)) {
@@ -175,19 +171,37 @@ const saves = new SettingsSaves<Field>(async (field, value) => {
 
 function resetCheck(field: CheckField): void {
   checks.delete(field);
-  element(`check-${ids[field]}`, HTMLButtonElement).disabled = false;
-  element(`${ids[field]}-result`, HTMLElement).hidden = true;
+  showCheck(field, "unchecked");
+}
+
+// Saved keys stay in the OS store. An empty input may represent a saved key or
+// a local analysis server that accepts connections without authentication.
+function showCheck(
+  field: CheckField,
+  state: "unchecked" | "pending" | "verified" | "failed",
+  message = "",
+): void {
+  const result = element(`${ids[field]}-result`, HTMLElement);
+  const isKey = isKeyField(field);
+  const configured = isKey && (maskedKeys.has(field) || !!input(field).value.trim());
+  if (isKey) {
+    const error = element(`${ids[field]}-error`, HTMLElement);
+    input(field).setAttribute(
+      "aria-invalid",
+      String(!error.hidden || (configured && state !== "verified")),
+    );
+  }
+  element(`check-${ids[field]}`, HTMLButtonElement).disabled =
+    state === "pending" || (isKey && !configured && field !== "analysisKey");
+  result.dataset.state = state;
+  result.textContent = state === "unchecked" && configured ? "未確認" : message;
+  result.hidden = !result.textContent;
 }
 
 async function check(field: CheckField): Promise<void> {
-  const button = element(`check-${ids[field]}`, HTMLButtonElement);
-  const result = element(`${ids[field]}-result`, HTMLElement);
   const token = Symbol();
   checks.set(field, token);
-  button.disabled = true;
-  result.classList.remove("settings-error");
-  result.textContent = "確認中…";
-  result.hidden = false;
+  showCheck(field, "pending", "確認中…");
   try {
     const tool = field === "ffmpegPath" || field === "ffprobePath";
     if (!tool) {
@@ -205,29 +219,27 @@ async function check(field: CheckField): Promise<void> {
       value: tool ? input(field).value : null,
     });
     if (checks.get(field) === token) {
-      result.textContent = message;
+      showCheck(field, "verified", message);
     }
   } catch (error) {
     if (checks.get(field) === token) {
-      result.classList.add("settings-error");
-      result.textContent = errorMessage(error);
+      showCheck(field, "failed", errorMessage(error));
     }
   } finally {
     if (checks.get(field) === token) {
       checks.delete(field);
-      button.disabled = false;
     }
   }
 }
 
 function edit(field: Field, value = input(field).value): void {
+  saveErrors.delete(field);
+  fieldError(field, "");
   if (field === "analysisBase") {
     resetCheck("analysisKey");
   } else if (field !== "analysisModel" && field !== "gpuAssist") {
     resetCheck(field);
   }
-  saveErrors.delete(field);
-  fieldError(field, "");
   if (field === "ffmpegPath" || field === "ffprobePath") {
     gpuRevision++;
     toolEdits.add(field);
@@ -263,11 +275,12 @@ function enableFields(enabled: boolean): void {
 }
 
 export async function dismissSettings(): Promise<void> {
-  if (deleteDialog.open) {
-    deleteDialog.close();
+  if (!settingsDialog.open || closing || choosingPath) {
     return;
   }
-  if (!settingsDialog.open || closing || choosingPath) {
+  const confirmation = document.querySelector<HTMLDialogElement>("dialog.gui-confirm[open]");
+  if (confirmation) {
+    confirmation.close();
     return;
   }
   closing = true;
@@ -321,15 +334,25 @@ async function deleteSavedWork(): Promise<void> {
     if (closing) {
       return;
     }
-    element("delete-autosaves-heading", HTMLElement).textContent = videoName
-      ? "他の動画の作業内容をすべて削除しますか？"
-      : "すべての動画の作業内容を削除しますか？";
-    const keep = element("keep-autosave", HTMLElement);
-    keep.textContent = videoName ? `開いている「${videoName}」の作業内容は残ります。` : "";
-    keep.hidden = !videoName;
-    if (!(await confirmDialog(deleteDialog))) {
+    // The modal blocks clicks. Leave its opener focusable so the browser can
+    // restore focus immediately on Escape, before the queued close event.
+    deleteAutosaves.disabled = false;
+    deleteAutosaves.focus();
+    const keep = videoName ? `開いている「${videoName}」の作業内容は残ります。` : "";
+    const confirmed = await confirmDialog({
+      title: videoName
+        ? "他の動画の作業内容をすべて削除しますか？"
+        : "すべての動画の作業内容を削除しますか？",
+      message:
+        keep +
+        "動画ファイルや書き出したテキストは削除されません。削除した作業内容は復元できません。",
+      confirmLabel: "一括削除",
+      danger: true,
+    });
+    if (!confirmed) {
       return;
     }
+    deleteAutosaves.disabled = true;
     reportDeletion("保存した作業内容を削除しています…");
     const { deleted, failed } = await invoke<AutosaveDeletion>("delete_autosaves", { videoId });
     if (failed) {
@@ -366,6 +389,9 @@ async function loadSettings(current: number): Promise<void> {
   }
   for (const field of fields) {
     fieldError(field, settings.errors[field] ?? "");
+  }
+  for (const field of keyFields) {
+    resetCheck(field);
   }
   loaded = true;
   enableFields(true);
@@ -479,5 +505,8 @@ element("browse-ffprobe", HTMLButtonElement).addEventListener(
   () => void browse("ffprobePath"),
 );
 deleteAutosaves.addEventListener("click", () => {
-  deletion = deleteSavedWork();
+  if (deletion) return;
+  deletion = deleteSavedWork().finally(() => {
+    deletion = undefined;
+  });
 });

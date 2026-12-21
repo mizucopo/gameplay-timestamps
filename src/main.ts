@@ -1,10 +1,11 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
-import { openSettings, settingsDialog, dismissSettings } from "./settings.js";
+import { confirmDialog } from "./gui.js";
+import { dismissSettings, openSettings, settingsDialog } from "./settings.js";
 import { startUpdater } from "./lib/updater.js";
 import { VideoAutosave } from "./lib/autosave.js";
-import { confirmDialog } from "./lib/confirm.js";
+import { createPreviewVolume } from "./lib/tauri-gui.js";
 import { element, errorMessage } from "./lib/dom.js";
 import { composing, formatTime, parseTime, quantizeTime, Review, shortcut } from "./lib/review.js";
 import type { Marker, Session } from "./lib/review.js";
@@ -48,8 +49,11 @@ const forward = element("step-forward", HTMLButtonElement);
 const speedDown = element("speed-down", HTMLButtonElement);
 const speedValue = element("speed-value", HTMLOutputElement);
 const speedUp = element("speed-up", HTMLButtonElement);
-const volume = element("volume", HTMLInputElement);
-const volumeValue = element("volume-value", HTMLOutputElement);
+const volume = createPreviewVolume(video);
+element("transport", HTMLElement).append(volume.element);
+window.addEventListener("pagehide", (event) => {
+  if (!event.persisted) volume.dispose();
+});
 const clock = element("clock", HTMLTimeElement);
 const add = element("add", HTMLButtonElement);
 const markers = element("markers", HTMLOListElement);
@@ -72,8 +76,6 @@ const waveform = element("waveform", HTMLCanvasElement);
 const waveformStatus = element("waveform-status", HTMLElement);
 const playhead = element("playhead", HTMLElement);
 const menu = element("marker-menu", HTMLElement);
-const discard = element("discard", HTMLDialogElement);
-const replaceMarkers = element("replace-markers", HTMLDialogElement);
 
 const review = new Review();
 const playbackRates = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
@@ -195,7 +197,7 @@ function transportState(): void {
   forward.disabled = backward.disabled;
   speedDown.disabled = !loaded || playbackRate === playbackRates[0];
   speedUp.disabled = !loaded || playbackRate === playbackRates.at(-1);
-  volume.disabled = !loaded;
+  volume.setDisabled(!loaded);
   const playing = !video.paused;
   play.toggleAttribute("data-playing", playing);
   play.setAttribute("aria-label", playing ? "一時停止" : "再生");
@@ -254,7 +256,15 @@ function scheduleAutosave(): void {
 }
 
 async function saveOrConfirmDiscard(): Promise<boolean> {
-  return (await saves.flush()) || confirmDialog(discard);
+  return (
+    (await saves.flush()) ||
+    confirmDialog({
+      title: "自動保存できていない編集があります",
+      message: "このまま続けると、現在の編集内容が失われます。",
+      confirmLabel: "破棄して続ける",
+      danger: true,
+    })
+  );
 }
 
 function pauseEditor(): boolean {
@@ -362,7 +372,15 @@ async function importDescription(): Promise<void> {
     const rows = await invoke<Pick<Marker, "start" | "heading">[] | null>("choose_description", {
       duration: duration(),
     });
-    if (!rows || (review.markers.length > 0 && !(await confirmDialog(replaceMarkers)))) {
+    if (!rows) return;
+    if (
+      review.markers.length > 0 &&
+      !(await confirmDialog({
+        title: "既存マーカーを置き換えますか？",
+        message: "読み込んだテキストの一覧に置き換えます。",
+        confirmLabel: "置き換える",
+      }))
+    ) {
       return;
     }
     review.replaceAll(rows.map((row) => ({ ...row, id: markerId(), seen: null, reviewed: false })));
@@ -412,6 +430,7 @@ async function findGame(): Promise<void> {
     ...result.candidates.map((name) => {
       const option = document.createElement("button");
       option.type = "button";
+      option.className = "gui-button";
       option.textContent = name;
       option.addEventListener("click", () => {
         game.value = name;
@@ -764,7 +783,7 @@ function showWaveform(values: number[]): void {
   }
   const height = waveform.height;
   context.clearRect(0, 0, waveform.width, height);
-  context.strokeStyle = getComputedStyle(waveform).getPropertyValue("--teal").trim();
+  context.strokeStyle = getComputedStyle(waveform).getPropertyValue("--gui-success").trim();
   context.beginPath();
   for (const [index, peak] of values.entries()) {
     const x = ((index + 0.5) * waveform.width) / values.length;
@@ -863,14 +882,7 @@ function editField(event: KeyboardEvent, field: HTMLInputElement): void {
 }
 
 function handleShortcut(event: KeyboardEvent): void {
-  if (
-    settingsDialog.open ||
-    suspending ||
-    discard.open ||
-    replaceMarkers.open ||
-    gameChoice.open ||
-    event.defaultPrevented
-  ) {
+  if (suspending || event.defaultPrevented || document.querySelector("dialog[open]")) {
     return;
   }
   if (!menu.hidden) {
@@ -889,7 +901,7 @@ function handleShortcut(event: KeyboardEvent): void {
     (target.isContentEditable ||
       target.matches("input[type=text], input:not([type]), textarea, select"));
   const action = shortcut(event, editing || (target !== null && composingInputs.has(target)));
-  if (!source || !action || (target === volume && action.action === "seek")) {
+  if (!source || !action) {
     return;
   }
   if (
@@ -1014,11 +1026,6 @@ backward.addEventListener("click", () => void stepFrame(-1));
 forward.addEventListener("click", () => void stepFrame(1));
 speedDown.addEventListener("click", () => stepSpeed(-1));
 speedUp.addEventListener("click", () => stepSpeed(1));
-volume.addEventListener("input", () => {
-  video.volume = volume.valueAsNumber / 100;
-  volumeValue.value = `${volume.value}%`;
-  volume.setAttribute("aria-valuetext", volumeValue.value);
-});
 tracks.addEventListener("click", (event) => {
   if (!source || (event.target instanceof Element && event.target.closest("button"))) {
     return;

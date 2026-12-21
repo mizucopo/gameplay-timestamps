@@ -95,15 +95,19 @@ describe("startup ZIP download", () => {
     expect(close).toHaveBeenCalledOnce();
   });
 
-  it("lets the user cancel Save As and retry with a custom name", async () => {
+  it("returns silently after cancelling Save As and allows retry with a custom name", async () => {
     await start();
+    const dialog = document.querySelector("dialog")!;
+    const initialText = dialog.textContent;
     const button = getButton(label);
     ipc.mockResolvedValueOnce(null);
     button.click();
-    await vi.waitFor(() => expect(status()).toBe("保存をキャンセルしました。"));
+    await vi.waitFor(() => expect(button.disabled).toBe(false));
+    expect(dialog.open).toBe(true);
+    expect(status()).toBe("");
+    expect(dialog.textContent).toBe(initialText);
     expect(document.querySelector<HTMLElement>("[role=status]")?.dataset.error).toBe("false");
     expect(close).not.toHaveBeenCalled();
-    expect(button.disabled).toBe(false);
     ipc.mockResolvedValueOnce("/custom/別名.zip");
     button.click();
     await vi.waitFor(() => expect(status()).toBe("ZIP を保存しました。/custom/別名.zip"));
