@@ -1,7 +1,7 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
-import { confirmDialog } from "./gui.js";
+import { confirmDialog, gui } from "./gui.js";
 import { dismissSettings, openSettings, settingsDialog } from "./settings.js";
 import { startUpdater } from "./lib/updater.js";
 import { VideoAutosave } from "./lib/autosave.js";
@@ -93,13 +93,8 @@ let menuAnchor: HTMLElement | null = null;
 const composingInputs = new Set<EventTarget>();
 // Keep a typed game name and the active recording safe across pending autosaves.
 const refreshUpdater = startUpdater(
-  () =>
-    source !== null ||
-    game.value !== "" ||
-    busy ||
-    suspending ||
-    settingsDialog.open ||
-    gameChoice.open,
+  () => source !== null || game.value !== "" || busy || suspending || gameChoice.open,
+  gui.version ? { gui } : {},
 );
 gameChoice.addEventListener("close", refreshUpdater);
 const saves = new VideoAutosave(

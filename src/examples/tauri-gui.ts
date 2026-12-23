@@ -1,3 +1,5 @@
+import { mockIPC } from "@tauri-apps/api/mocks";
+import { startUpdater } from "../lib/updater.js";
 import { createApiKeyField, createPreviewVolume, mountGui } from "../lib/tauri-gui.js";
 
 const options = new URLSearchParams(location.search);
@@ -62,6 +64,20 @@ const gui = mountGui({
   ...(options.has("no-settings") ? {} : { settings }),
 });
 
+// Exercise the real updater without a network request, a saved skip or a file dialog.
+mockIPC((command) => {
+  if (command !== "check_update") return null;
+  switch (options.get("update")) {
+    case "available":
+      return { rid: 1, currentVersion: gui.version, version: "1.3.0", skipped: true };
+    case "error":
+      throw new Error("Offline");
+    default:
+      return null;
+  }
+});
+startUpdater(() => false, { gui });
+
 const about = settings.querySelector<HTMLButtonElement>("#about")!;
 about.addEventListener("click", () => {
   // WebKit does not focus buttons on pointer clicks. Restore focus here on dismissal.
@@ -96,7 +112,7 @@ showPercent.addEventListener("change", () => {
   }
 });
 
-start.addEventListener("click", () => {
+function startConversion() {
   progress.value = 0;
   showProgress();
   state.textContent = "変換中";
@@ -119,5 +135,17 @@ start.addEventListener("click", () => {
     if (!gui.settingsDialog?.open) start.focus();
   }
   gui.setStopAction(() => finish("変換を中止しました"));
+}
+
+start.addEventListener("click", () => {
+  const language = options.get("confirm");
+  if (language !== "ja" && language !== "en") return startConversion();
+
+  const labels =
+    language === "ja"
+      ? { title: "変換を開始しますか？", cancelLabel: "いいえ", confirmLabel: "はい" }
+      : { title: "Start conversion?", cancelLabel: "No", confirmLabel: "Yes" };
+  const dialog = gui.confirm({ ...labels, onConfirm: startConversion });
+  dialog.lang = language;
 });
 stop.addEventListener("click", gui.confirmStop);

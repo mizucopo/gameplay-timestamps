@@ -1,3 +1,41 @@
+.gui-version {
+  position: relative;
+}
+
+.gui-version > button {
+  all: unset;
+  cursor: pointer;
+}
+
+.gui-version > button:is(:hover, :focus-visible) {
+  color: var(--gui-primary);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.gui-version > .gui-tip {
+  inset-inline-end: 0;
+  bottom: calc(100% + 10px);
+  padding-inline: var(--gui-space);
+  border: none;
+  background: var(--gui-help);
+  color: var(--gui-on-color);
+  text-align: start;
+}
+
+.gui-version > .gui-tip::after {
+  content: "";
+  position: absolute;
+  inset-inline-end: 1.25rem;
+  top: 100%;
+  border: 6px solid transparent;
+  border-top-color: var(--gui-help);
+}
+
+.gui-version > button:hover + .gui-tip {
+  display: block;
+}
+
 #app-update-dialog {
   box-sizing: border-box;
   width: 39rem;
@@ -37,11 +75,7 @@
 }
 
 #app-update-dialog header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.55rem;
-  padding-block: 0.5rem;
+  padding-block: 0.75rem;
   border-bottom: 1px solid var(--update-line, #d2deee);
   color: var(--update-muted, #52657c);
   font-weight: 650;
@@ -96,6 +130,7 @@
 }
 
 #app-update-dialog footer {
+  justify-content: space-between;
   padding-block: 1rem;
   border-top: 1px solid var(--update-line, #d2deee);
 }
@@ -129,23 +164,6 @@
   outline-offset: 3px;
 }
 
-#app-update-dialog header button {
-  flex: none;
-  border-color: transparent;
-  background: transparent;
-  font-size: 1.2rem;
-  line-height: 1;
-}
-
-#app-update-dialog header button:hover:enabled {
-  border-color: transparent;
-  background: var(--update-surface, #f5f8fc);
-}
-
-#app-update-dialog .app-update-skip {
-  margin-inline-end: auto;
-}
-
 #app-update-dialog .app-update-primary {
   border-color: transparent;
   background: var(--update-primary, #1758b4);
@@ -162,9 +180,5 @@
   #app-update-dialog footer div {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-  }
-
-  #app-update-dialog .app-update-skip {
-    margin-inline-end: 0;
   }
 }

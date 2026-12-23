@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 
 import { invoke, Resource } from "@tauri-apps/api/core";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { mountGui } from "../src/lib/tauri-gui.js";
 import { startUpdater } from "../src/lib/updater.js";
 
 vi.mock("@tauri-apps/api/core", { spy: true });
@@ -17,6 +18,7 @@ Object.defineProperties(HTMLDialogElement.prototype, {
   close: {
     value(this: HTMLDialogElement) {
       this.open = false;
+      this.dispatchEvent(new Event("close"));
     },
   },
 });
@@ -31,8 +33,8 @@ function getButton(label: string): HTMLButtonElement {
 
 const ipc = vi.mocked(invoke);
 const close = vi.mocked(Resource.prototype.close);
-const offer = { rid: 7, currentVersion: "1.2.2", version: "1.2.3" };
-const label = "ZIP をダウンロード";
+const offer = { rid: 7, currentVersion: "1.2.2", version: "1.2.3", skipped: false };
+const label = "ダウンロード";
 const status = () => document.querySelector("[role=status]")?.textContent;
 
 async function start(isBusy = () => false, options = {}): Promise<() => void> {
@@ -41,7 +43,7 @@ async function start(isBusy = () => false, options = {}): Promise<() => void> {
   return refresh;
 }
 
-describe("startup ZIP download", () => {
+describe("ZIP updater", () => {
   beforeEach(() => {
     document.body.replaceChildren();
     localStorage.clear();
@@ -57,6 +59,114 @@ describe("startup ZIP download", () => {
     expect(document.querySelector("dialog")).toBeNull();
   });
 
+  describe("manual checks", () => {
+    let gui: ReturnType<typeof mountGui>;
+    const click = () => gui.versionBadge.querySelector("button")!.click();
+
+    beforeEach(() => {
+      gui = mountGui({
+        main: document.body,
+        header: document.createElement("header"),
+        version: offer.currentVersion,
+      });
+    });
+    afterEach(() => gui.dispose());
+
+    it("reports a confirmed current version separately from a failed retry", async () => {
+      ipc.mockResolvedValue(null);
+      await start(undefined, { gui });
+      expect(document.querySelector("dialog")).toBeNull();
+      click();
+      click();
+      await vi.waitFor(() => expect(getButton("OK").autofocus).toBe(true));
+      const notice = document.querySelector(".gui-notice")!;
+      expect(notice.textContent).toContain("最新版を使用しています");
+      expect(notice.textContent).toContain("現在のバージョン：v1.2.2");
+      click();
+      expect(ipc).toHaveBeenCalledTimes(2);
+      getButton("OK").click();
+      ipc.mockRejectedValueOnce(new Error("timeout"));
+      click();
+      await vi.waitFor(() => expect(getButton("OK")).toBeDefined());
+      expect(document.querySelector(".gui-notice")?.textContent).toContain(
+        "バージョンを確認できませんでした",
+      );
+      expect(document.body.textContent).not.toContain("最新版を使用しています");
+      expect(ipc).toHaveBeenCalledTimes(3);
+    });
+
+    it("can download a skipped version without clearing the startup preference", async () => {
+      const key = "tauri-updater.skipped-version";
+      localStorage.setItem(key, "1.2.1");
+      await start();
+      ipc.mockResolvedValueOnce(undefined);
+      getButton("このバージョンはスキップ").click();
+      await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
+
+      ipc.mockResolvedValue({ ...offer, skipped: true });
+      await start(undefined, { gui });
+      expect(document.querySelector("dialog")).toBeNull();
+      expect(close).toHaveBeenCalledTimes(2);
+      click();
+      await vi.waitFor(() => expect(getButton(label)).toBeDefined());
+      getButton("あとで").click();
+      click();
+      await vi.waitFor(() => expect(getButton(label)).toBeDefined());
+      expect(document.querySelector("#app-update-dialog")?.textContent).toContain(offer.version);
+      expect(ipc.mock.calls.map(([command]) => command)).toEqual([
+        "check_update",
+        "skip_update",
+        "check_update",
+        "check_update",
+        "check_update",
+      ]);
+      ipc.mockResolvedValueOnce("/Downloads/app.zip");
+      getButton(label).click();
+      expect(ipc).toHaveBeenLastCalledWith("download_update", { rid: offer.rid });
+      await vi.waitFor(() => expect(status()).toContain("app.zip"));
+      getButton("閉じる").click();
+      expect(localStorage.getItem(key)).toBe("1.2.1");
+      await start();
+      expect(document.querySelector("dialog")).toBeNull();
+      expect(close).toHaveBeenCalledTimes(5);
+    });
+
+    it("shares an in-flight startup check and its deferred dialog with repeated clicks", async () => {
+      let busy = true;
+      ipc.mockResolvedValue({ ...offer, skipped: true });
+      const refresh = startUpdater(() => busy, { gui });
+      click();
+      click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(document.querySelector("dialog")).toBeNull();
+      click();
+      busy = false;
+      refresh();
+      click();
+      expect(ipc).toHaveBeenCalledOnce();
+      expect(document.querySelectorAll("#app-update-dialog[open]")).toHaveLength(1);
+      getButton("あとで").click();
+      expect(close).toHaveBeenCalledOnce();
+    });
+  });
+
+  it.each(["あとで", "Escape"])("dismisses on %s without an update action", async (action) => {
+    const refresh = await start();
+    const dialog = document.querySelector("dialog")!;
+    expect([...dialog.querySelectorAll("button")].map((button) => button.textContent)).toEqual([
+      "あとで",
+      "このバージョンはスキップ",
+      label,
+    ]);
+    expect(getButton("あとで").autofocus).toBe(true);
+    if (action === "Escape") dialog.dispatchEvent(new Event("cancel", { cancelable: true }));
+    else getButton(action).click();
+    refresh();
+    expect(document.querySelector("dialog")).toBeNull();
+    expect(ipc.mock.calls).toEqual([["check_update", { legacySkip: null }]]);
+    expect(close).toHaveBeenCalledOnce();
+  });
+
   it("defers while busy, reads legacy skips and persists only an explicit skip", async () => {
     localStorage.setItem("tauri-updater.skipped-version", "1.2.1");
     let busy = true;
@@ -68,6 +178,11 @@ describe("startup ZIP download", () => {
     const skip = getButton("このバージョンはスキップ");
     ipc.mockRejectedValueOnce("write failed");
     skip.click();
+    const dialog = document.querySelector("dialog")!;
+    expect(getButton("あとで").disabled).toBe(true);
+    dialog.dispatchEvent(new Event("cancel", { cancelable: true }));
+    expect(dialog.open).toBe(true);
+    expect(close).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(status()).toContain("保存できませんでした"));
     skip.click();
     expect(ipc).toHaveBeenLastCalledWith("skip_update", { rid: 7, version: "1.2.3" });
