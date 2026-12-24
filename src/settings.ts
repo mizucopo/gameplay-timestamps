@@ -93,6 +93,20 @@ let failureCount = 0;
 let session = 0;
 const checks = new Map<Field, symbol>();
 const maskedKeys = new Set<Field>();
+let refreshUpdater: (() => void) | undefined;
+
+export function setSettingsUpdaterRefresh(refresh: () => void): void {
+  refreshUpdater = refresh;
+}
+
+export function settingsAreBusy(): boolean {
+  return choosingPath || (settingsDialog.open && closing) || !!deletion || checks.size > 0;
+}
+
+function refreshUpdateState(): void {
+  const refresh = refreshUpdater;
+  if (refresh) queueMicrotask(refresh);
+}
 
 function input(field: Field): HTMLInputElement {
   return element(ids[field], HTMLInputElement);
@@ -172,6 +186,7 @@ const saves = new SettingsSaves<Field>(async (field, value) => {
 function resetCheck(field: CheckField): void {
   checks.delete(field);
   showCheck(field, "unchecked");
+  refreshUpdateState();
 }
 
 // Saved keys stay in the OS store. An empty input may represent a saved key or
@@ -201,6 +216,7 @@ function showCheck(
 async function check(field: CheckField): Promise<void> {
   const token = Symbol();
   checks.set(field, token);
+  refreshUpdateState();
   showCheck(field, "pending", "確認中…");
   try {
     const tool = field === "ffmpegPath" || field === "ffprobePath";
@@ -229,6 +245,7 @@ async function check(field: CheckField): Promise<void> {
     if (checks.get(field) === token) {
       checks.delete(field);
     }
+    refreshUpdateState();
   }
 }
 
@@ -253,6 +270,7 @@ async function browse(field: Tool): Promise<void> {
     return;
   }
   choosingPath = true;
+  refreshUpdateState();
   settingsDialog.setAttribute("closedby", "none");
   try {
     const path = await invoke<string | null>("choose_tool", { field });
@@ -265,6 +283,7 @@ async function browse(field: Tool): Promise<void> {
   } finally {
     settingsDialog.removeAttribute("closedby");
     choosingPath = false;
+    refreshUpdateState();
   }
 }
 
@@ -284,6 +303,7 @@ export async function dismissSettings(): Promise<void> {
     return;
   }
   closing = true;
+  refreshUpdateState();
   // Another Escape during the flush may issue a non-cancelable close request.
   settingsDialog.setAttribute("closedby", "none");
   const focused = document.activeElement;
@@ -309,6 +329,7 @@ export async function dismissSettings(): Promise<void> {
     settingsDialog.removeAttribute("closedby");
   }
   closing = false;
+  refreshUpdateState();
   enableFields(loaded);
   if (loaded) {
     void checkGpu();
@@ -508,5 +529,7 @@ deleteAutosaves.addEventListener("click", () => {
   if (deletion) return;
   deletion = deleteSavedWork().finally(() => {
     deletion = undefined;
+    refreshUpdateState();
   });
+  refreshUpdateState();
 });
