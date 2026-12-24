@@ -4,7 +4,7 @@ import { element } from "./lib/dom.js";
 import { mountGui } from "./lib/tauri-gui.js";
 
 const version = await getVersion().catch(() => "");
-const gui = mountGui({
+export const gui = mountGui({
   main: element("editor", HTMLElement),
   header: element("workspace-bar", HTMLElement),
   settings: element("settings", HTMLElement),

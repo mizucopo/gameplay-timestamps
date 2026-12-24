@@ -198,10 +198,12 @@ def verify_settings(execute, request, base_url):
         if request("GET", "/window/handles") != [main]:
             raise RuntimeError("Settings opened another WebView")
         wait_for(
-            f"the running app version {version}",
+            f"the manual update button for version {version}",
             lambda: execute("""
-                const label = document.querySelector('#settings-dialog .gui-version');
-                return label?.offsetHeight > 0 && label.innerText === arguments[0];
+                const button = document.querySelector('#settings-dialog .gui-version button');
+                return button?.offsetHeight > 0 && button.innerText === arguments[0] &&
+                    !button.disabled && button.tabIndex === 0 &&
+                    button.getAttribute('aria-label') === `新しいバージョンを確認 (${arguments[0]})`;
             """, f"v{version}"),
         )
 
@@ -415,7 +417,14 @@ def verify_preview_volume(execute):
         const mute = control.querySelector('button');
         const slider = control.querySelector('input[type=range]');
         const value = control.querySelector('output');
-        const layout = () => [mute, slider, value].map(element => {
+        const icon = mute.querySelector('svg');
+        const buttonBox = mute.getBoundingClientRect();
+        const iconBox = icon.getBoundingClientRect();
+        if (buttonBox.width !== 42 || buttonBox.height !== 42 ||
+            iconBox.width !== 16 || iconBox.height !== 16 ||
+            iconBox.left - buttonBox.left !== buttonBox.right - iconBox.right ||
+            iconBox.top - buttonBox.top !== buttonBox.bottom - iconBox.bottom) return false;
+        const layout = () => [mute, icon, slider, value].map(element => {
             const {left, top, width, height} = element.getBoundingClientRect();
             return [left, top, width, height];
         }).join();
@@ -423,6 +432,7 @@ def verify_preview_volume(execute):
         const matches = (percent, muted) => {
             const shown = muted ? 0 : percent;
             return video.muted === muted && Math.round(video.volume * 100) === percent &&
+                getComputedStyle(mute).backgroundColor === 'rgba(0, 0, 0, 0)' &&
                 mute.getAttribute('aria-pressed') === String(muted) && slider.valueAsNumber === shown &&
                 value.value === shown + '%' && layout() === initial;
         };
@@ -437,7 +447,7 @@ def verify_preview_volume(execute):
         }
         return slider.getBoundingClientRect().width > 0 && !video.seeking;
     """):
-        raise RuntimeError("Muting must keep the controls in place and restore the previous preview volume")
+        raise RuntimeError("Muting must preserve volume, layout and the centered speaker on a transparent button")
 
 
 def verify_volume_keys(execute, position):
