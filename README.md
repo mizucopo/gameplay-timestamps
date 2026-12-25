@@ -31,7 +31,7 @@ brew upgrade --cask mizucopo/tap/gameplay-timestamps
 
 [最新安定版の Assets](https://github.com/mizucopo/gameplay-timestamps/releases/latest) から、お使いの PC に合う `gameplay-timestamps-<バージョン>-<対象環境>.zip` をダウンロードします。GitHub が表示する「Source code」には起動用のアプリが入っていません。
 
-ZIP 版では [FFmpeg](https://ffmpeg.org/download.html) を別途用意してください。ZIP を新しいフォルダに展開し、表のファイルを開きます。
+ZIP 版では [FFmpeg](https://ffmpeg.org/download.html) を別途用意してください。Windows と macOS では ZIP を新しいフォルダに展開し、表のファイルを開きます。Linux では ZIP を展開せずに、表のリンクから起動手順に進んでください。
 
 | OS                     | ZIP の末尾          | 展開後に起動するファイル                         |
 | ---------------------- | ------------------- | ------------------------------------------------ |
@@ -89,7 +89,7 @@ mkdir "${zip%.zip}" && unzip "$zip" -d "${zip%.zip}" && cd "${zip%.zip}" &&
 
 ZIP 版は起動時に最新の安定版を確認します。設定画面右下のバージョン番号にカーソルを合わせて「新しいバージョンを確認」と表示されたら、クリックして[手動で更新を確認](docs/tauri-updater.md#手動で更新を確認する)できます。動画を開いている間やゲーム名が入力されている間は新版の案内を保留するため、作業を始める前に確認してください。
 
-更新画面で「ダウンロード」を選び、ZIP を保存して新しいフォルダに展開します。作業を保存してアプリを終了し、展開したアプリを起動してください。アプリの自動置換や再起動はありません。[保存に失敗したときの確認事項](docs/tauri-updater.md#保存と失敗時の動作)
+更新画面で「ダウンロード」を選び、ZIP を保存します。作業を保存してアプリを終了し、[OS 別の手順](#github-releases-の-zip)に従って新しい版を展開・起動してください。アプリの自動置換や再起動はありません。[保存に失敗したときの確認事項](docs/tauri-updater.md#保存と失敗時の動作)
 
 ## タイムスタンプを作成する
 
