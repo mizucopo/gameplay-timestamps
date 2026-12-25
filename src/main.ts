@@ -2,7 +2,13 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
 import { confirmDialog, gui } from "./gui.js";
-import { dismissSettings, openSettings, settingsDialog } from "./settings.js";
+import {
+  dismissSettings,
+  openSettings,
+  settingsDialog,
+  settingsAreBusy,
+  setSettingsUpdaterRefresh,
+} from "./settings.js";
 import { startUpdater } from "./lib/updater.js";
 import { VideoAutosave } from "./lib/autosave.js";
 import { createPreviewVolume } from "./lib/tauri-gui.js";
@@ -93,10 +99,19 @@ let menuAnchor: HTMLElement | null = null;
 const composingInputs = new Set<EventTarget>();
 // Keep a typed game name and the active recording safe across pending autosaves.
 const refreshUpdater = startUpdater(
-  () => source !== null || game.value !== "" || busy || suspending || gameChoice.open,
+  () =>
+    source !== null ||
+    game.value !== "" ||
+    busy ||
+    suspending ||
+    gameChoice.open ||
+    settingsAreBusy() ||
+    !!document.querySelector(".gui-confirm[open], .gui-notice[open]"),
   gui.version ? { gui } : {},
 );
-gameChoice.addEventListener("close", refreshUpdater);
+setSettingsUpdaterRefresh(refreshUpdater);
+// Dialog close does not bubble; let the closing dialog restore focus first.
+document.addEventListener("close", () => queueMicrotask(refreshUpdater), true);
 const saves = new VideoAutosave(
   () => ({
     version: 1,
