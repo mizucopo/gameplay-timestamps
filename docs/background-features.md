@@ -68,7 +68,7 @@ GAMEPLAY_GPU_TEST_VIDEO="$work/recording.mp4" cargo test --locked --lib \
 | 編集内容         | アプリのローカルデータの `autosaves/`。パス、ファイル情報、録画の一部などで識別する。移動・更新すると復元対象が変わる場合がある。一括削除時は開いている録画を残す。                                                              |
 | 辞書             | `gameplay-timestamps/dictionaries/` 内の `local.json` と作品・検索先・用途別 JSON。検索解除後も残る。[基点の選び方と移行方法](dictionary.md#既存の辞書を移す)                                                                    |
 | 推論応答         | OS の一時領域に解析単位で保存し、終了時に片付ける。旧共有キャッシュの走査結果・画像は読み込まず、自動削除もしない。                                                                                                              |
-| 編集前の解析結果 | アプリのローカルデータの `analysis/recording-…/timestamps/`。`timestamps.txt`、`evidence.jsonl`、`frames/`、必要に応じて `timestamps-full.txt` と `evidence-full.jsonl` が残る。作業内容の一括削除とは別。                       |
+| 編集前の解析結果 | アプリのローカルデータの `analysis/recording-…/timestamps/`。完了から168時間を超えた結果と根拠画像を整理する。最新の成功結果、使用中のもの、完了記録と照合できないものは残す。[対象と例外](../README.md#解析結果と根拠画像)      |
 | サムネイル       | 候補と生成履歴は動画を開いている間だけ保持する。書き出した PNG・JPEG は選んだ場所に残る。                                                                                                                                        |
 
 [作業の保存と復元](../src-tauri/src/autosave.rs)・[解析結果の確定](../src-tauri/src/editor.rs)・[設定](../src-tauri/src/settings.rs)

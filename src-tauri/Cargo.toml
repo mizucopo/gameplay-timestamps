@@ -24,6 +24,8 @@ semver = "1"
 sha2 = "0.11"
 anyhow = "1"
 base64 = "0.23"
+cap-fs-ext = "4"
+cap-std = "4"
 gameplay-timestamps = { package = "gameplay-timestamps-core", path = ".." }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "rustls"] }
