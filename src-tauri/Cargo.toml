@@ -52,9 +52,9 @@ tokio = { version = "1", features = ["net"] }
 [target.'cfg(target_os = "linux")'.dependencies]
 keyring = { package = "keyring-core", version = "1.1" }
 # Keep these types aligned with the store for settings::missing_secret_service.
-secret-service = { version = "5.2", default-features = false }
-zbus = { version = "5", default-features = false, features = ["async-io"] }
-zbus-secret-service-keyring-store = { version = "1.0.1", features = ["rt-async-io-crypto-rust"] }
+secret-service = { version = "6", default-features = false }
+zbus = { version = "6", default-features = false }
+zbus-secret-service-keyring-store = { version = "2", features = ["crypto-rust"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
