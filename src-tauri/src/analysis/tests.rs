@@ -114,6 +114,42 @@ fn unrecognized_or_changed_content_is_never_collected() -> Result<()> {
 }
 
 #[test]
+fn preserve_edits_even_when_the_file_size_and_modification_time_match() -> Result<()> {
+    let data = tempfile::tempdir()?;
+    let first = UNIX_EPOCH + WEEK;
+    let old = completed(data.path(), first)?;
+    let latest = completed(data.path(), first + SECOND)?;
+    let text = old.join("timestamps/timestamps.txt");
+    let before = fs::metadata(&text)?;
+    fs::write(&text, "0:00 edit\n")?;
+    File::options()
+        .write(true)
+        .open(&text)?
+        .set_modified(before.modified()?)?;
+    let after = fs::metadata(&text)?;
+    assert_eq!(after.len(), before.len());
+    assert_eq!(after.modified()?, before.modified()?);
+    assert_eq!(clean(data.path(), first + WEEK * 2)?.deleted, 0);
+    assert_eq!(fs::read_to_string(text)?, "0:00 edit\n");
+    assert!(latest.exists());
+    Ok(())
+}
+
+#[test]
+fn never_remove_a_replacement_marker() -> Result<()> {
+    let data = tempfile::tempdir()?;
+    let path = completed(data.path(), UNIX_EPOCH + WEEK)?;
+    let batch = Dir::open_ambient_dir(&path, cap_std::ambient_authority())?;
+    let lock = regular_file(&batch, MARKER)?.into_std();
+    lock.try_lock()?;
+    fs::rename(path.join(MARKER), path.join("original"))?;
+    fs::write(path.join(MARKER), "keep")?;
+    assert!(remove_marker(&batch, lock).is_err());
+    assert_eq!(fs::read_to_string(path.join(MARKER))?, "keep");
+    Ok(())
+}
+
+#[test]
 fn tracking_failure_preserves_the_successful_output() -> Result<()> {
     let data = tempfile::tempdir()?;
     let (_, output) = Artifacts::default().run(data.path(), |output| {

@@ -9,7 +9,7 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result, ensure};
 use cap_fs_ext::{DirExt, FollowSymlinks, MetadataExt, OpenOptionsFollowExt};
-use cap_std::fs::{Dir, OpenOptions};
+use cap_std::fs::{Dir, Metadata, OpenOptions};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -188,14 +188,33 @@ fn check_batch(
     );
     if delete {
         files.remove(&batch, report)?;
-        let size = lock.metadata()?.len();
-        batch.remove_file(MARKER)?;
-        report.bytes += size;
-        drop(lock);
-        drop(batch);
-        root.remove_dir(name)?;
+        report.bytes += remove_marker(&batch, lock)?;
+        remove_empty(root, name, batch)?;
         report.deleted += 1;
     }
+    Ok(())
+}
+
+fn remove_marker(batch: &Dir, lock: File) -> Result<u64> {
+    let locked = Metadata::from_file(&lock)?;
+    let current = regular_file(batch, MARKER)?.metadata()?;
+    ensure_same(&locked, &current)?;
+    batch.remove_file(MARKER)?;
+    Ok(locked.len())
+}
+
+fn remove_empty(parent: &Dir, name: &str, dir: Dir) -> Result<()> {
+    let current = parent.open_dir_nofollow(name)?.dir_metadata()?;
+    ensure_same(&dir.dir_metadata()?, &current)?;
+    drop(dir);
+    Ok(parent.remove_dir(name)?)
+}
+
+fn ensure_same(known: &Metadata, current: &Metadata) -> Result<()> {
+    ensure!(
+        (known.dev(), known.ino()) == (current.dev(), current.ino()),
+        "entry replaced during cleanup"
+    );
     Ok(())
 }
 
@@ -221,16 +240,35 @@ struct Stamp {
     id: u64,
     modified: SystemTime,
     bytes: u64,
+    digest: [u8; 32],
 }
 
 impl Stamp {
     fn read(dir: &Dir, name: &str) -> Result<Self> {
-        let meta = regular_file(dir, name)?.metadata()?;
+        let mut file = regular_file(dir, name)?;
+        let meta = file.metadata()?;
+        // Image and text editors can preserve both length and timestamps.
+        let mut hash = Sha256::new();
+        let mut buffer = [0; 64 * 1024];
+        let mut remaining = meta.len();
+        while remaining != 0 {
+            let size = remaining.min(buffer.len() as u64) as usize;
+            file.read_exact(&mut buffer[..size])?;
+            hash.update(&buffer[..size]);
+            remaining -= size as u64;
+        }
+        let current = regular_file(dir, name)?.metadata()?;
+        ensure_same(&meta, &current)?;
+        ensure!(
+            meta.len() == current.len() && meta.modified()? == current.modified()?,
+            "file changed while reading"
+        );
         Ok(Self {
             name: name.to_owned(),
             id: meta.ino(),
             modified: meta.modified()?.into_std(),
             bytes: meta.len(),
+            digest: hash.finalize().into(),
         })
     }
 
@@ -318,7 +356,7 @@ impl Files {
 
     fn fingerprint(&self, batch: &str, at: SystemTime, marker: &File) -> Result<[u8; 32]> {
         // A copied marker must not stand in for the file holding the lease.
-        let id = cap_std::fs::Metadata::from_file(marker)?.ino();
+        let id = Metadata::from_file(marker)?.ino();
         let inventory = serde_json::to_vec(&(batch, at, id, &self.documents, &self.images))?;
         Ok(Sha256::digest(inventory).into())
     }
@@ -327,13 +365,11 @@ impl Files {
         for image in self.images {
             image.remove(&self.frames, report)?;
         }
-        drop(self.frames);
-        self.output.remove_dir("frames")?;
+        remove_empty(&self.output, "frames", self.frames)?;
         for document in self.documents {
             document.remove(&self.output, report)?;
         }
-        drop(self.output);
-        batch.remove_dir("timestamps")?;
+        remove_empty(batch, "timestamps", self.output)?;
         Ok(())
     }
 }
