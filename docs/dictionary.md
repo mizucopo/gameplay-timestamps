@@ -8,15 +8,11 @@
 
 新規検索には `curl` が必要です。作品名に公式資料向けと攻略向けの固定語を添え、未取得のものだけを最大2件照会します。Brave Search に渡すデータはこの検索文と検索オプションです。疎通確認では「brave」を1回検索します。プランに応じて検索や疎通確認に料金が発生します。検索失敗時も取得済みの用語とローカル映像で続行します。[Brave Search API](https://api-dashboard.search.brave.com/app/documentation/web-search)
 
-旧版の Tavily API キー、独自検索コマンド、検索用の環境変数は、設定が残っていても使用しません。Tavily や独自検索コマンドで取得済みの語は引き続き利用できます。[保存形式と旧版へ戻す手順](../README.md#旧版からの移行)
+## 辞書の保存先
 
-## 既存の辞書を移す
+保存先は `gameplay-timestamps/dictionaries` です。基点は `XDG_CACHE_HOME`、`LOCALAPPDATA`、`HOME/.cache`、OS の一時フォルダの順に選びます。一般的な Windows では `%LOCALAPPDATA%\gameplay-timestamps\dictionaries`、macOS や Linux で前の2つが未設定なら `~/.cache/gameplay-timestamps/dictionaries` です。
 
-保存先は `gameplay-timestamps/dictionaries` です。基点は `XDG_CACHE_HOME`、`LOCALAPPDATA`、`HOME/.cache`、OS の一時フォルダの順に選びます。一般的な Windows では `%LOCALAPPDATA%\gameplay-timestamps\dictionaries`、macOS や Linux で前の2つが未設定なら `~/.cache/gameplay-timestamps/dictionaries` です。これまで標準の保存先を使っていた場合は移動不要です。
-
-1. アプリを閉じ、旧 `GAMEPLAY_DICTIONARIES` のフォルダと移行先をバックアップします。移行先がなければ作成します。
-2. 手動辞書 `local.json` と、取得済みの `<作品ID>-<検索先>-official.json`、`<作品ID>-<検索先>-guide.json` を名前を変えずにコピーします。同名ファイルは上書きせず、手動辞書は作品と版ごとに `entries` を統合し、検索結果は出典と内容を比較して残す版を選びます。
-3. 新規検索を止めた状態で同じゲーム名を入力して解析し、既知の表記が使われることを確認します。検索を再開する場合は設定画面で Brave Search API キーを登録します。旧推論キャッシュや走査画像はコピー不要です。
+手動辞書は `local.json` です。検索結果は公式情報向けの `<作品ID>-<検索先>-official.json` と攻略向けの `<作品ID>-<検索先>-guide.json` に分けて保存します。
 
 ## 画面との照合
 
@@ -30,13 +26,13 @@
 
 ### 画面文字の読み取り
 
-標準では Tesseract の日本語・英語データ（`jpn` と `eng`）を使用します。`tesseract --list-langs` でインストール状況を確認できます。認識した単語を画面上の行にまとめ、信頼度の低い行と記号だけの行を除きます。[Tesseract のコマンドラインと TSV 出力](https://tesseract-ocr.github.io/tessdoc/Command-Line-Usage.html)
+OCR を使うには、`PATH` 上の `tesseract` と日本語・英語の言語データ（`jpn` と `eng`）を用意します。`tesseract --list-langs` でインストール状況を確認できます。認識した単語を画面上の行にまとめ、信頼度の低い行と記号だけの行を除きます。[Tesseract のコマンドラインと TSV 出力](https://tesseract-ocr.github.io/tessdoc/Command-Line-Usage.html)
 
-`GAMEPLAY_OCR_COMMAND` で Apple Vision などを呼び出していた場合も、アプリからは `PATH` 上の `tesseract` を起動します。言語データ不足などで OCR が失敗しても映像推論を続けますが、文字に基づく補正が減ります。
+言語データ不足などで OCR が失敗しても映像推論を続けますが、文字に基づく補正が減ります。
 
 ## 確認済みの別名を取り込む
 
-検索キャッシュには作品・提供元・照会の種類ごとに JSON ファイルができます。新版の資料で再検索するときは該当する検索キャッシュを退避して再実行してください。手元で確認した表記は、辞書ディレクトリの `local.json` にも追加できます。`game` に画面で入力するゲーム名を指定し、`edition` を空文字列にします。次の例の2件は別の Part でも使えます。
+資料の更新後に再検索するときは、[辞書の保存先](#辞書の保存先)から該当する検索結果の JSON ファイルを退避して再度解析してください。手元で確認した表記は、辞書ディレクトリの `local.json` にも追加できます。`game` に画面で入力するゲーム名を指定し、`edition` を空文字列にします。次の例の2件は別の Part でも使えます。
 
 ```json
 [
