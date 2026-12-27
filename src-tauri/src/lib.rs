@@ -1,6 +1,7 @@
 mod update_commands;
 mod update_policy;
 
+mod analysis;
 mod autosave;
 pub mod credentials;
 mod editor;
@@ -57,7 +58,9 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .setup(|app| {
             app.manage(Editor::default());
-            app.manage(autosave::Autosave::new(app.path().app_local_data_dir()?));
+            let data = app.path().app_local_data_dir()?;
+            app.manage(autosave::Autosave::new(data.clone()));
+            analysis::schedule_cleanup(data);
             app.manage(settings::Settings::new(
                 app.path().app_config_dir()?,
                 app.config().identifier.clone(),

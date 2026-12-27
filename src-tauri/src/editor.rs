@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -15,6 +15,7 @@ use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_dialog::{DialogExt, FileDialogBuilder};
 
 use crate::{
+    analysis::{self, Artifacts},
     autosave::{Autosave, Deletion, VideoKey},
     settings::Settings,
     thumbnail::{self, Thumbnails},
@@ -43,6 +44,7 @@ struct Recording {
     duration: f64,
     frames: Mutex<FrameTimes>,
     thumbnails: Mutex<Thumbnails>,
+    artifacts: Artifacts,
     gpu_checks: Mutex<GpuChecks>,
 }
 
@@ -265,6 +267,7 @@ impl Recording {
                 duration,
                 frames: Mutex::default(),
                 thumbnails: Mutex::default(),
+                artifacts: Artifacts::default(),
                 gpu_checks: Mutex::default(),
             },
             media,
@@ -430,22 +433,19 @@ pub async fn analyze_video(app: AppHandle, game: String) -> Response<Analysis> {
         let recording = app.state::<Editor>().get()?;
         let (tools, model, search, gpu_assist) = app.state::<Settings>().analysis_with_gpu()?;
         let gpu_assist = recording.gpu_checks()?.enabled(&tools, gpu_assist);
-        let directory = app.path().app_local_data_dir()?.join("analysis");
-        fs::create_dir_all(&directory)?;
-        let batch = tempfile::Builder::new()
-            .prefix("recording-")
-            .tempdir_in(directory)?;
-        let output = batch.path().join("timestamps");
-        let (markers, extraction) = review::analyze_with_frame_assist(
-            game.trim(),
-            &recording.path,
-            &output,
-            &tools,
-            &model,
-            &search,
-            gpu_assist,
-        )?;
-        let _ = batch.keep();
+        let data = app.path().app_local_data_dir()?;
+        let ((markers, extraction), output) = recording.artifacts.run(&data, |output| {
+            review::analyze_with_frame_assist(
+                game.trim(),
+                &recording.path,
+                output,
+                &tools,
+                &model,
+                &search,
+                gpu_assist,
+            )
+        })?;
+        analysis::schedule_cleanup(data);
         Ok(Analysis {
             markers,
             output,
@@ -579,6 +579,7 @@ pub async fn save_description(app: AppHandle, rows: Vec<ReviewRow>) -> Response<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
     fn latest_gpu_check_overrides_saved_on_only_for_the_checked_tools() {
