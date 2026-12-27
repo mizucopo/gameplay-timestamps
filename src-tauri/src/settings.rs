@@ -730,38 +730,38 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn linux_accepts_only_the_structured_missing_service_errors() {
+        use zbus_secret_service_keyring_store::errors::platform_failure;
+
         let directory = tempfile::tempdir().unwrap();
         let guard = directory.path().join("field");
         let shared = directory.path().join("shared");
-        let error = |error| {
-            Err(keyring::Error::PlatformFailure(Box::new(
-                secret_service::Error::ZbusFdo(error),
-            )))
+        // zbus 6 wraps recognized D-Bus method errors in Error::FDO.
+        // Secret Service can also return the FDO error directly.
+        let failures = |error: zbus::fdo::Error| {
+            [
+                secret_service::Error::ZbusFdo(error.clone()),
+                secret_service::Error::Zbus(error.into()),
+            ]
+            .map(|error| Err(platform_failure(error)))
         };
         for missing in [
             zbus::fdo::Error::ServiceUnknown("not installed".into()),
             zbus::fdo::Error::NameHasNoOwner("not running".into()),
         ] {
-            assert!(
-                key_for_operation(error(missing), &guard, false, &shared)
-                    .unwrap()
-                    .is_none()
-            );
+            for failure in failures(missing) {
+                assert!(
+                    key_for_operation(failure, &guard, false, &shared)
+                        .unwrap()
+                        .is_none()
+                );
+            }
+        }
+        for failure in failures(zbus::fdo::Error::NoReply("timeout".into())) {
+            assert!(key_for_operation(failure, &guard, false, &shared).is_err());
         }
         assert!(
             key_for_operation(
-                error(zbus::fdo::Error::NoReply("timeout".into())),
-                &guard,
-                false,
-                &shared
-            )
-            .is_err()
-        );
-        assert!(
-            key_for_operation(
-                Err(keyring::Error::PlatformFailure(Box::new(
-                    secret_service::Error::Unavailable
-                ))),
+                Err(platform_failure(secret_service::Error::Unavailable)),
                 &guard,
                 false,
                 &shared
@@ -769,15 +769,9 @@ mod tests {
             .is_err()
         );
         fs::write(&shared, "").unwrap();
-        assert!(
-            key_for_operation(
-                error(zbus::fdo::Error::ServiceUnknown("not installed".into())),
-                &guard,
-                false,
-                &shared
-            )
-            .is_err()
-        );
+        for failure in failures(zbus::fdo::Error::ServiceUnknown("not installed".into())) {
+            assert!(key_for_operation(failure, &guard, false, &shared).is_err());
+        }
     }
 
     #[test]
