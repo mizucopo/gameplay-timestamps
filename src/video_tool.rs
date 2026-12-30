@@ -9,9 +9,24 @@ use std::{
 
 use anyhow::{Context, Result, bail, ensure};
 
+pub(crate) fn background_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+
+        // The desktop app has no console for these command-line tools to inherit.
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let mut command = Command::new(program);
+        command.creation_flags(CREATE_NO_WINDOW);
+        command
+    }
+    #[cfg(not(windows))]
+    Command::new(program)
+}
+
 pub(crate) fn command(configured: Option<&Path>, name: &str) -> Command {
     if let Some(path) = configured {
-        return Command::new(path);
+        return background_command(path);
     }
 
     #[cfg(target_os = "macos")]
@@ -27,11 +42,11 @@ pub(crate) fn command(configured: Option<&Path>, name: &str) -> Command {
             .as_deref()
             .unwrap_or(std::ffi::OsStr::new("/usr/bin:/bin"));
         if let Some(candidate) = homebrew_fallback(name, search, bin) {
-            return Command::new(candidate);
+            return background_command(candidate);
         }
     }
 
-    Command::new(name)
+    background_command(name)
 }
 
 pub(crate) fn version(configured: Option<&Path>, name: &str) -> Result<String> {
@@ -97,6 +112,51 @@ mod tests {
     use crate::media::VideoTools;
     #[cfg(unix)]
     use std::fs;
+
+    #[cfg(windows)]
+    #[test]
+    fn tools_start_without_a_console_window() -> Result<()> {
+        use std::os::windows::process::CommandExt;
+
+        const STAGE: &str = "GAMEPLAY_TEST_CONSOLE_STAGE";
+        const TEST: &str = "tools_start_without_a_console_window";
+        let exe = std::env::current_exe()?;
+        let stage = std::env::var(STAGE).unwrap_or_default();
+        if stage == "tool" {
+            #[link(name = "kernel32")]
+            unsafe extern "system" {
+                fn GetConsoleWindow() -> *mut std::ffi::c_void;
+            }
+            // SAFETY: GetConsoleWindow takes no arguments and the handle is only compared.
+            assert!(unsafe { GetConsoleWindow() }.is_null());
+            println!("no console");
+            return Ok(());
+        }
+
+        // Start the parent without a console, just like the Windows GUI.
+        if stage != "gui" {
+            const DETACHED_PROCESS: u32 = 0x0000_0008;
+            let output = Command::new(exe)
+                .creation_flags(DETACHED_PROCESS)
+                .env(STAGE, "gui")
+                .arg(TEST)
+                .output()?;
+            assert!(output.status.success(), "{output:?}");
+            return Ok(());
+        }
+
+        // Reuse the test executable as a console tool, by name and by full path.
+        let name = exe.file_name().unwrap().to_str().unwrap();
+        for path in [None, Some(exe.as_path())] {
+            let output = command(path, name)
+                .env(STAGE, "tool")
+                .args([TEST, "--nocapture"])
+                .output()?;
+            assert!(output.status.success(), "{output:?}");
+            assert!(String::from_utf8(output.stdout)?.contains("no console"));
+        }
+        Ok(())
+    }
 
     #[test]
     fn automatic_version_checks_identify_both_installed_tools() -> Result<()> {
