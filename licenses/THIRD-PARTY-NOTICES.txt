@@ -3997,9 +3997,9 @@ DEALINGS IN THE SOFTWARE.
 ========================================================================
 MIT
 
-zbus 6.9.0: https://crates.io/api/v1/crates/zbus/6.9.0/download
-zbus_macros 6.9.0: https://crates.io/api/v1/crates/zbus_macros/6.9.0/download
-zbus_utils 6.2.0: https://crates.io/api/v1/crates/zbus_utils/6.2.0/download
+zbus 6.10.0: https://crates.io/api/v1/crates/zbus/6.10.0/download
+zbus_macros 6.10.0: https://crates.io/api/v1/crates/zbus_macros/6.10.0/download
+zbus_utils 6.2.1: https://crates.io/api/v1/crates/zbus_utils/6.2.1/download
 
 Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
 
@@ -4185,6 +4185,44 @@ DEALINGS IN THE SOFTWARE.
 The broadcast channel (`src/broadcast.rs`), its tests (`src/tests/broadcast.rs`) and its
 benchmark (`benches/broadcast.rs`) come from the async-broadcast crate
 (https://github.com/smol-rs/async-broadcast), under the license above and this notice:
+
+Copyright (c) 2020 Yoshua Wuyts, Stjepan Glavina & Zeeshan Ali Khan
+
+========================================================================
+MIT
+
+zruntime 0.3.0: https://crates.io/api/v1/crates/zruntime/0.3.0/download
+
+Copyright (c) 2026 Zeeshan Ali Khan & zruntime contributors
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+The broadcast channel (`src/broadcast/` and `src/sync/broadcast.rs`), its tests
+(`src/tests/broadcast.rs`) and its benchmark (`benches/broadcast.rs`) come from the
+async-broadcast crate (https://github.com/smol-rs/async-broadcast), under the license above and
+this notice:
 
 Copyright (c) 2020 Yoshua Wuyts, Stjepan Glavina & Zeeshan Ali Khan
 
