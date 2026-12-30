@@ -53,14 +53,16 @@
               </button>
             </div>
             <time id="clock">00:00:00.000</time>
-            <div class="speed" role="group" aria-label="再生速度">
-              <button id="speed-down" type="button" aria-label="再生速度を下げる" disabled>
-                &lt;&lt;
-              </button>
-              <output id="speed-value" aria-label="現在の再生速度">1.00</output>
-              <button id="speed-up" type="button" aria-label="再生速度を上げる" disabled>
-                &gt;&gt;
-              </button>
+            <div class="speed">
+              <select id="playback-speed" aria-label="再生速度" disabled></select>
+              <svg width="10" height="14" viewBox="0 0 10 14" aria-hidden="true">
+                <path
+                  d="M1 5l4-4 4 4M1 9l4 4 4-4"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                />
+              </svg>
             </div>
           </div>
         </section>

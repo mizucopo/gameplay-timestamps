@@ -12,6 +12,7 @@ import {
 import { startUpdater } from "./lib/updater.js";
 import { VideoAutosave } from "./lib/autosave.js";
 import { createPreviewVolume } from "./lib/tauri-gui.js";
+import { mountPreviewSpeed } from "./lib/preview-speed.js";
 import { element, errorMessage } from "./lib/dom.js";
 import { composing, formatTime, parseTime, quantizeTime, Review, shortcut } from "./lib/review.js";
 import type { Marker, Session } from "./lib/review.js";
@@ -52,9 +53,7 @@ const autosaveError = element("autosave-error", HTMLElement);
 const play = element("play", HTMLButtonElement);
 const backward = element("step-back", HTMLButtonElement);
 const forward = element("step-forward", HTMLButtonElement);
-const speedDown = element("speed-down", HTMLButtonElement);
-const speedValue = element("speed-value", HTMLOutputElement);
-const speedUp = element("speed-up", HTMLButtonElement);
+const speed = mountPreviewSpeed(video, element("playback-speed", HTMLSelectElement));
 const volume = createPreviewVolume(video);
 element("transport", HTMLElement).append(volume.element);
 window.addEventListener("pagehide", (event) => {
@@ -84,11 +83,9 @@ const playhead = element("playhead", HTMLElement);
 const menu = element("marker-menu", HTMLElement);
 
 const review = new Review();
-const playbackRates = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
 let source: VideoInfo | null = null;
 let sourceVersion = 0;
 let playbackRevision = 0;
-let playbackRate: (typeof playbackRates)[number] = 1;
 let frameStepPending = false;
 let busy = false;
 let suspending = false;
@@ -205,8 +202,7 @@ function transportState(): void {
   play.disabled = !loaded;
   backward.disabled = !loaded || !video.paused || frameStepPending;
   forward.disabled = backward.disabled;
-  speedDown.disabled = !loaded || playbackRate === playbackRates[0];
-  speedUp.disabled = !loaded || playbackRate === playbackRates.at(-1);
+  speed.setDisabled(!loaded);
   volume.setDisabled(!loaded);
   const playing = !video.paused;
   play.toggleAttribute("data-playing", playing);
@@ -297,22 +293,6 @@ function resumeEditor(wasPlaying: boolean): void {
   }
 }
 
-function applySpeed(): void {
-  video.defaultPlaybackRate = playbackRate;
-  video.playbackRate = playbackRate;
-  speedValue.value = playbackRate.toFixed(2);
-}
-
-function stepSpeed(direction: -1 | 1): void {
-  const next = playbackRates[playbackRates.indexOf(playbackRate) + direction];
-  if (next === undefined) {
-    return;
-  }
-  playbackRate = next;
-  applySpeed();
-  transportState();
-}
-
 function loadVideo({ session, autosave_error: loadError, ...next }: OpenedVideo): void {
   game.value = session?.game ?? (source ? "" : game.value);
   broadGameQuery = null;
@@ -340,7 +320,7 @@ function loadVideo({ session, autosave_error: loadError, ...next }: OpenedVideo)
     },
     loadError,
   );
-  applySpeed();
+  speed.apply();
   renderMarkers();
   renderClock();
   populateTimeline(sourceVersion);
@@ -916,10 +896,7 @@ function handleShortcut(event: KeyboardEvent): void {
   }
   if (
     action.action === "play" &&
-    (target === speedDown ||
-      target === speedUp ||
-      target === lookupGame ||
-      (target instanceof HTMLInputElement && target.type === "checkbox"))
+    (target === lookupGame || (target instanceof HTMLInputElement && target.type === "checkbox"))
   ) {
     return;
   }
@@ -1006,7 +983,7 @@ saveText.addEventListener("click", () => void exportDescription("save_descriptio
 
 video.addEventListener("loadedmetadata", () => {
   seek(pendingPosition);
-  applySpeed();
+  speed.apply();
   renderRuler();
   renderPins(review.visible, review.selected?.id);
   transportState();
@@ -1034,8 +1011,6 @@ setInterval(() => {
 play.addEventListener("click", togglePlayback);
 backward.addEventListener("click", () => void stepFrame(-1));
 forward.addEventListener("click", () => void stepFrame(1));
-speedDown.addEventListener("click", () => stepSpeed(-1));
-speedUp.addEventListener("click", () => stepSpeed(1));
 tracks.addEventListener("click", (event) => {
   if (!source || (event.target instanceof Element && event.target.closest("button"))) {
     return;
