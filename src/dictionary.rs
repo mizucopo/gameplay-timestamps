@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{ErrorKind, Read, Seek, Write};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::LazyLock;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -236,7 +236,7 @@ fn save(cache: &Path, path: &Path, glossary: &Glossary) -> Result<()> {
 
 fn brave_search(key: &str, query: &str) -> Result<Value> {
     ensure!(!key.chars().any(char::is_control), "検索設定の値が不正です");
-    let mut command = Command::new("curl");
+    let mut command = crate::video_tool::background_command("curl");
     command.args([
         "--disable",
         "--fail",

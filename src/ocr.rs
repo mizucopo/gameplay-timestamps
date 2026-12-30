@@ -1,5 +1,5 @@
 use std::io::Write;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::thread;
 
 use anyhow::{Context, Result, ensure};
@@ -11,7 +11,7 @@ pub fn read(jpeg: &[u8], reader: Reader<'_>) -> Result<String> {
     if let Some(reader) = reader {
         return reader(jpeg);
     }
-    let mut child = Command::new("tesseract")
+    let mut child = crate::video_tool::background_command("tesseract")
         .args(["stdin", "stdout", "-l", "jpn+eng", "--psm", "11", "tsv"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
