@@ -201,10 +201,7 @@ function showCheck(
   const configured = isKey && (maskedKeys.has(field) || !!input(field).value.trim());
   if (isKey) {
     const error = element(`${ids[field]}-error`, HTMLElement);
-    input(field).setAttribute(
-      "aria-invalid",
-      String(!error.hidden || (configured && state !== "verified")),
-    );
+    input(field).setAttribute("aria-invalid", String(!error.hidden || state === "failed"));
   }
   element(`check-${ids[field]}`, HTMLButtonElement).disabled =
     state === "pending" || (isKey && !configured && field !== "analysisKey");

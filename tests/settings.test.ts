@@ -206,58 +206,109 @@ it("flushes edits before testing credentials and ignores stale results after edi
   finish("古い結果");
   await vi.advanceTimersByTimeAsync(0);
   expect(element("analysis-key-result", HTMLElement).textContent).toBe("未確認");
-  expect(element("analysis-key", HTMLInputElement).getAttribute("aria-invalid")).toBe("true");
+  expect(element("analysis-key", HTMLInputElement).getAttribute("aria-invalid")).toBe("false");
   document.querySelector<HTMLButtonElement>(".gui-close")!.click();
   await vi.advanceTimersByTimeAsync(0);
   expect(element("analysis-key", HTMLInputElement).value).toBe("");
 });
 
-it("marks only configured keys as unverified until the current check succeeds", async () => {
-  const ipc = vi.mocked(invoke).mockResolvedValueOnce({ braveKeySet: true, errors: {} });
-  await openDialog();
-  const key = element("brave-key", HTMLInputElement);
-  const result = element("brave-key-result", HTMLElement);
-  const check = element("check-brave-key", HTMLButtonElement);
-  expect(element("check-gemini-key", HTMLButtonElement).disabled).toBe(true);
-  expect(element("check-analysis-key", HTMLButtonElement).disabled).toBe(false);
-  expect(key.value).toBe("");
-  expect(result.textContent).toBe("未確認");
-  expect(key.getAttribute("aria-invalid")).toBe("true");
+const credentials = [
+  { field: "braveKey", id: "brave-key" },
+  { field: "geminiKey", id: "gemini-key" },
+  { field: "analysisKey", id: "analysis-key" },
+];
+
+it.each(credentials)("checks $field only on demand and resets on reopen", async ({ field, id }) => {
+  const saved = { [`${field}Set`]: true, errors: {} };
+  const ipc = vi.mocked(invoke).mockResolvedValueOnce(saved);
+  const dialog = await openDialog();
+  const key = element(id, HTMLInputElement);
+  const result = element(`${id}-result`, HTMLElement);
+  const check = element(`check-${id}`, HTMLButtonElement);
+  function expectUnchecked() {
+    expect(key.type).toBe("password");
+    expect(key.value).toBe("");
+    expect(key.placeholder).toBe("••••••••");
+    expect(result.textContent).toBe("未確認");
+    expect(key.getAttribute("aria-invalid")).toBe("false");
+    expect(check.disabled).toBe(false);
+  }
+  expectUnchecked();
+  expect(ipc.mock.calls.map(([name]) => name)).toEqual(["read_settings", "check_gpu_assist"]);
   ipc.mockRejectedValueOnce(new Error("接続できません"));
   check.click();
   expect(result.textContent).toBe("確認中…");
   expect(check.disabled).toBe(true);
+  expect(key.getAttribute("aria-invalid")).toBe("false");
   await vi.advanceTimersByTimeAsync(0);
-  expect(ipc).toHaveBeenCalledWith("check_setting", { field: "braveKey", value: null });
+  expect(ipc).toHaveBeenCalledWith("check_setting", { field, value: null });
   expect(result.textContent).toBe("接続できません");
   expect(key.getAttribute("aria-invalid")).toBe("true");
   ipc.mockResolvedValueOnce("接続できました");
   check.click();
+  expect(key.getAttribute("aria-invalid")).toBe("false");
   await vi.advanceTimersByTimeAsync(0);
   expect(key.getAttribute("aria-invalid")).toBe("false");
   expect(result.textContent).toBe("接続できました");
-  change("brave-key", "replacement");
-  expect(result.textContent).toBe("未確認");
-  expect(key.getAttribute("aria-invalid")).toBe("true");
-  change("brave-key", "");
-  expect(result.hidden).toBe(true);
-  expect(key.getAttribute("aria-invalid")).toBe("false");
-  expect(check.disabled).toBe(true);
+
+  dialog.querySelector<HTMLButtonElement>(".gui-close")!.click();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(dialog.open).toBe(false);
+  ipc.mockResolvedValueOnce(saved);
+  await openDialog();
+  expectUnchecked();
+  expect(ipc.mock.calls.slice(2).map(([name]) => name)).toEqual([
+    "check_setting",
+    "check_setting",
+    "read_settings",
+    "check_gpu_assist",
+  ]);
 });
 
-it("does not check the previous credential after a failed save", async () => {
-  const ipc = vi.mocked(invoke);
-  await openGpuSettings(false);
+it.each(credentials)("preserves $field storage errors until edited", async ({ field, id }) => {
+  const ipc = vi.mocked(invoke).mockResolvedValueOnce({ errors: { [field]: "読込失敗" } });
+  await openDialog();
+  const key = element(id, HTMLInputElement);
+  const check = element(`check-${id}`, HTMLButtonElement);
+  const error = element(`${id}-error`, HTMLElement);
+  expect(error.textContent).toBe("読込失敗");
+  expect(key.getAttribute("aria-invalid")).toBe("true");
+  expect(check.disabled).toBe(field !== "analysisKey");
   ipc.mockRejectedValueOnce(new Error("保存失敗"));
-  change("brave-key", "replacement");
-  element("check-brave-key", HTMLButtonElement).click();
+  change(id, "replacement");
+  expect(key.getAttribute("aria-invalid")).toBe("false");
+  check.click();
   await vi.advanceTimersByTimeAsync(0);
   expect(ipc.mock.calls.map(([name]) => name)).toEqual([
     "read_settings",
     "check_gpu_assist",
     "update_setting",
   ]);
-  expect(element("brave-key-error", HTMLElement).textContent).toBe("保存失敗");
+  expect(error.textContent).toBe("保存失敗");
+  expect(key.getAttribute("aria-invalid")).toBe("true");
+  change(id, "");
+  expect(error.hidden).toBe(true);
+  expect(element(`${id}-result`, HTMLElement).hidden).toBe(true);
+  expect(key.getAttribute("aria-invalid")).toBe("false");
+  expect(check.disabled).toBe(field !== "analysisKey");
+});
+
+it.each(credentials)("ignores a stale $field failure after editing", async ({ field, id }) => {
+  const ipc = vi.mocked(invoke).mockResolvedValueOnce({ [`${field}Set`]: true, errors: {} });
+  await openDialog();
+  let rejectCheck!: (error: Error) => void;
+  const pending = new Promise<string>((_, reject) => {
+    rejectCheck = reject;
+  });
+  ipc.mockReturnValueOnce(pending);
+  element(`check-${id}`, HTMLButtonElement).click();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(ipc).toHaveBeenCalledWith("check_setting", { field, value: null });
+  change(id, "replacement");
+  rejectCheck(new Error("古い結果"));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(element(`${id}-result`, HTMLElement).textContent).toBe("未確認");
+  expect(element(id, HTMLInputElement).getAttribute("aria-invalid")).toBe("false");
 });
 
 it("checks each current tool path without saving or replacing it", async () => {
