@@ -268,23 +268,36 @@ button.secondary-danger {
 }
 
 .speed {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  white-space: nowrap;
+  position: relative;
 }
 
-.speed button {
-  min-width: 36px;
-  min-height: 29px;
-  padding: 4px 6px;
+.speed select {
+  appearance: none;
+  padding: 2px 24px 2px var(--gui-gap);
+  border: 1px solid var(--gui-control-line);
+  border-radius: 5px;
+  background: var(--gui-background);
+  color: var(--gui-text);
+  font: var(--gui-control) / 1.25 var(--gui-font);
 }
 
-.speed output {
-  min-width: 4ch;
-  color: var(--gui-success);
-  font: 600 var(--gui-note) var(--mono);
-  text-align: center;
+.speed select:disabled {
+  opacity: 1;
+  border-color: var(--gui-line);
+  background: var(--gui-surface);
+  color: var(--gui-disabled);
+}
+
+.speed svg {
+  position: absolute;
+  right: var(--gui-gap);
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.speed select:disabled + svg {
+  color: var(--gui-disabled);
 }
 
 .transport .gui-volume {

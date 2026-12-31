@@ -398,6 +398,128 @@ def verify_long_text_import(execute, work):
     )
 
 
+def check_speed_rate(execute, rate):
+    return execute("""
+        const video = document.querySelector('#video');
+        const speed = document.querySelector('#playback-speed');
+        return speed.value === arguments[0] &&
+            video.playbackRate === Number(arguments[0]) &&
+            video.defaultPlaybackRate === Number(arguments[0]);
+    """, rate)
+
+
+def verify_preview_speed(execute):
+    if not execute("""
+        const video = document.querySelector('#video');
+        const speed = document.querySelector('#playback-speed');
+        const values = ['0.25', '0.5', '0.75', '1', '1.25', '1.5', '1.75', '2', '3', '4'];
+        const labels = ['0.25×','0.5×','0.75×','1.0×','1.25×','1.5×','1.75×','2.0×','3.0×','4.0×'];
+        return !speed.disabled && video.paused && speed.value === '1' &&
+           Array.from(speed.options, option => option.value).join() === values.join() &&
+           Array.from(speed.options, option => option.text).join() === labels.join();
+    """):
+        raise RuntimeError("The preview must offer all ten ordered rates at 1.0×")
+    position = execute("return document.querySelector('#video').currentTime;")
+    for rate in ["0.25", "0.5", "0.75", "1", "1.25", "1.5", "1.75", "2", "3", "4"]:
+        execute("""
+            const speed = document.querySelector('#playback-speed');
+            speed.value = arguments[0];
+            speed.dispatchEvent(new Event('change', { bubbles: true }));
+        """, rate)
+        if not check_speed_rate(execute, rate) or not execute("""
+            const video = document.querySelector('#video');
+            return video.paused && video.currentTime === arguments[0];
+        """, position):
+            raise RuntimeError(f"Changing preview speed to {rate} altered paused playback or the position")
+    execute("""
+        const speed = document.querySelector('#playback-speed');
+        speed.value = '1.5';
+        speed.dispatchEvent(new Event('change', { bubbles: true }));
+        speed.focus();
+    """)
+    press_app_key("Down")
+    wait_for("keyboard-selected speed 1.75×", lambda: check_speed_rate(execute, "1.75"))
+    if not execute("""
+        const video = document.querySelector('#video');
+        return video.paused && video.currentTime === arguments[0];
+    """, position):
+        raise RuntimeError("The speed selector intercepted playback or seek")
+    # Restore the rate before starting the existing volume/playback check.
+    execute("""
+        const speed = document.querySelector('#playback-speed');
+        speed.value = '1';
+        speed.dispatchEvent(new Event('change', { bubbles: true }));
+    """)
+    if not check_speed_rate(execute, "1"):
+        raise RuntimeError("The default preview speed could not be restored")
+
+
+def preview_state(execute):
+    return execute("""
+        const video = document.querySelector('#video');
+        return {
+            time: video.currentTime, duration: video.duration, paused: video.paused,
+            ended: video.ended, seeking: video.seeking, readyState: video.readyState,
+            rate: video.playbackRate, defaultRate: video.defaultPlaybackRate,
+            selectedRate: document.querySelector('#playback-speed').value,
+            seekable: Array.from({length: video.seekable.length}, (_, i) =>
+                [video.seekable.start(i), video.seekable.end(i)]),
+            error: video.error?.message || null,
+        };
+    """)
+
+
+def wait_preview(execute, description, predicate):
+    try:
+        wait_for(description, lambda: predicate(preview_state(execute)))
+    except RuntimeError as error:
+        raise RuntimeError(f"{error}; preview={preview_state(execute)!r}") from error
+
+
+def verify_playing_speed(execute):
+    wait_preview(execute, "video playback before speed change", lambda state:
+        not state["paused"] and not state["seeking"] and state["time"] > 0.05)
+    before = execute("""
+        const video = document.querySelector('#video');
+        const speed = document.querySelector('#playback-speed');
+        const position = video.currentTime;
+        speed.value = '1.5';
+        speed.dispatchEvent(new Event('change', { bubbles: true }));
+        return !video.paused && video.currentTime >= position &&
+            video.currentTime < position + 0.5 && video.playbackRate === 1.5
+            ? position : null;
+    """)
+    if before is None:
+        raise RuntimeError(f"Changing preview speed interrupted playback: {preview_state(execute)!r}")
+    # The native media engine can change rate asynchronously. Require actual
+    # forward playback at the new rate before performing another operation.
+    wait_preview(execute, "continued playback at 1.5×", lambda state:
+        not state["paused"] and not state["seeking"] and state["time"] > before + 0.05
+        and state["rate"] == state["defaultRate"] == 1.5 and state["selectedRate"] == "1.5")
+
+
+def verify_speed_seek(execute):
+    # Settings has paused the preview. Exercise a normal app timeline seek at
+    # the changed rate, rather than an immediate raw zero-seek used as cleanup.
+    before = preview_state(execute)
+    if not before["paused"] or before["rate"] != 1.5:
+        raise RuntimeError(f"Unexpected state before timeline seek: {before!r}")
+    fraction = 0.25 if before["time"] > before["duration"] / 2 else 0.75
+    target = execute("""
+        const tracks = document.querySelector('#tracks');
+        const video = document.querySelector('#video');
+        const box = tracks.getBoundingClientRect();
+        const x = Math.round(box.left + box.width * arguments[0]);
+        tracks.dispatchEvent(new MouseEvent('click', {bubbles: true, clientX: x}));
+        return (x - box.left) / box.width * video.duration;
+    """, fraction)
+    # At most one 24fps source frame of seek rounding is permitted.
+    wait_preview(execute, "timeline seek while paused at 1.5×", lambda state:
+        state["paused"] and not state["seeking"] and abs(state["time"] - target) <= 1 / 24
+        and state["rate"] == state["defaultRate"] == 1.5 and state["selectedRate"] == "1.5")
+    return preview_state(execute)["time"]
+
+
 def verify_preview_volume(execute):
     if not execute("""
         const video = document.querySelector('#video');
@@ -410,7 +532,7 @@ def verify_preview_volume(execute):
         return video.muted && slider.value === '0';
     """):
         raise RuntimeError("The loaded preview must start at 100% and allow muting")
-    wait_for("video playback", lambda: execute("return document.querySelector('#video').currentTime > 0;"))
+    verify_playing_speed(execute)
     if not execute("""
         const video = document.querySelector('#video');
         const control = document.querySelector('.transport .gui-volume');
@@ -511,9 +633,11 @@ def verify(executable, work, fixture):
         verify_settings(execute, request, f"http://127.0.0.1:{fixture.server_port}/v1")
         if not execute("""
             const control = document.querySelector('.transport .gui-volume');
-            return control.querySelector('button').disabled && control.querySelector('input').disabled;
+            const speed = document.querySelector('#playback-speed');
+            return control.querySelector('button').disabled && control.querySelector('input').disabled &&
+                speed.disabled && speed.value === '1';
         """):
-            raise RuntimeError("Both volume controls must be disabled before loading a video")
+            raise RuntimeError("Volume and speed controls must be disabled before loading a video")
         # Emulate an old installation without offering the legacy field in the UI.
         settings = next((work / "config").rglob("settings.json"))
         values = json.loads(settings.read_text(encoding="utf-8"))
@@ -537,6 +661,7 @@ def verify(executable, work, fixture):
             return preview["width"] == 160
 
         wait_for("the H.264 video preview", preview_loaded)
+        verify_preview_speed(execute)
         verify_preview_volume(execute)
         position = execute("""
             document.querySelector('#open-settings').click();
@@ -553,8 +678,12 @@ def verify(executable, work, fixture):
         )
         if not position or execute("return document.querySelector('#video').currentTime;") != position:
             raise RuntimeError("Opening settings did not preserve the video position")
+        position = verify_speed_seek(execute)
         verify_volume_keys(execute, position)
         execute("""
+            const speed = document.querySelector('#playback-speed');
+            speed.value = '1.5';
+            speed.dispatchEvent(new Event('change', { bubbles: true }));
             const title = document.querySelector('#game');
             title.value = 'Linux CI';
             title.dispatchEvent(new Event('input', { bubbles: true }));
@@ -600,6 +729,8 @@ def verify(executable, work, fixture):
             raise RuntimeError(f"Unexpected timestamp export: {saved!r}")
         verify_text_import(execute, video, output)
         verify_long_text_import(execute, work)
+        if not check_speed_rate(execute, "1.5"):
+            raise RuntimeError("Changing video did not preserve the session speed")
     print("Verified Linux settings, MP4 preview, frame analysis, TXT export and import, and restored markers.")
 
 
