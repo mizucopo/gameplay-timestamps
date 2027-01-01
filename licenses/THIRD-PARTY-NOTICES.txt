@@ -3997,9 +3997,9 @@ DEALINGS IN THE SOFTWARE.
 ========================================================================
 MIT
 
-zbus 6.10.0: https://crates.io/api/v1/crates/zbus/6.10.0/download
-zbus_macros 6.10.0: https://crates.io/api/v1/crates/zbus_macros/6.10.0/download
-zbus_utils 6.2.1: https://crates.io/api/v1/crates/zbus_utils/6.2.1/download
+zbus 6.12.0: https://crates.io/api/v1/crates/zbus/6.12.0/download
+zbus_macros 6.12.0: https://crates.io/api/v1/crates/zbus_macros/6.12.0/download
+zbus_utils 6.3.0: https://crates.io/api/v1/crates/zbus_utils/6.3.0/download
 
 Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
 
@@ -4123,7 +4123,7 @@ DEALINGS IN THE SOFTWARE.
 ========================================================================
 MIT
 
-zocket 0.2.1: https://crates.io/api/v1/crates/zocket/0.2.1/download
+zocket 0.3.0: https://crates.io/api/v1/crates/zocket/0.3.0/download
 
 Copyright (c) 2026 Zeeshan Ali Khan & zocket contributors
 
@@ -4191,7 +4191,7 @@ Copyright (c) 2020 Yoshua Wuyts, Stjepan Glavina & Zeeshan Ali Khan
 ========================================================================
 MIT
 
-zruntime 0.3.0: https://crates.io/api/v1/crates/zruntime/0.3.0/download
+zruntime 0.3.1: https://crates.io/api/v1/crates/zruntime/0.3.1/download
 
 Copyright (c) 2026 Zeeshan Ali Khan & zruntime contributors
 
